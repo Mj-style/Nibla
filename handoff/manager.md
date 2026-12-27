@@ -2,7 +2,7 @@
 
 **Written:** 2026-12-27, by the planning thread.
 
-**Works:** plan of 48 versions, glossary, first three decisions, consent form.
+**Works:** plan of 49 versions, glossary, first three decisions, consent form.
 
 **Plan approved by MananJ:** not yet.
 

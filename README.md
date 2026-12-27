@@ -6,7 +6,7 @@ Nibla is a free, open-source math notes app for iPad. It reads your handwriting,
 
 **Status:** planning. There is no app to install yet.
 
-- [Plan: 48 versions, with the test each must pass](docs/plan.md)
+- [Plan: 49 versions, with the test each must pass](docs/plan.md)
 - [Glossary](GLOSSARY.md)
 - [Decisions and why we made them](docs/adr/)
 - [Licenses of everything we use](docs/licenses.md)

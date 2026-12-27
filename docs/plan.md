@@ -1,8 +1,8 @@
 # Nibla plan
 
-Nibla becomes a native iPad notes app with a math engine inside, plus a Chrome site for viewing and exporting. One or two testers join at version 15, most people at version 24, and it reaches the App Store at version 48.
+Nibla becomes a native iPad notes app with a math engine inside, plus a Chrome site for viewing and exporting. One or two testers join at version 15, most people at version 24, and it reaches the App Store at version 49.
 
-## The 48 versions
+## The 49 versions
 
 The numbers are the release order, and teams build ahead in parallel. A version ships only when it passes its test. The speed and accuracy targets are my starting proposals.
 
@@ -47,7 +47,7 @@ The numbers are the release order, and teams build ahead in parallel. A version 
 | 30 | ODEs: first order, and linear with constant coefficients | Every answer is checked by putting it back into the equation |
 | 31 | Text boxes, highlighter, saved pens, fading pointer, stopwatch and timer | Mixed pages export correctly |
 
-### Versions 32 to 48: courses, sync and launch
+### Versions 32 to 49: courses, sync and launch
 
 | Version | What gets added | Test it must pass |
 | --- | --- | --- |
@@ -67,6 +67,7 @@ The numbers are the release order, and teams build ahead in parallel. A version 
 | 45 | Speed and battery pass on every iPad size | An hour of writing measured on real devices |
 | 46 | Left-handed mode, VoiceOver, larger text | Apple’s accessibility checks pass |
 | 47 | Import from Goodnotes and Notability | 20 real notebooks arrive intact |
-| 48 | App Store release | Apple approves it, and the license list is complete |
+| 48 | Search for handwritten words | Finds at least 90 of 100 words across real handwritten pages |
+| 49 | App Store release | Apple approves it, and the license list is complete |
 
 **Testing on every iPad:** simulators can check the layout on each M-series size. They can’t test Pencil feel, speed or battery, so those need real devices.
