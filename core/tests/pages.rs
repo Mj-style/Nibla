@@ -182,6 +182,10 @@ fn changes_that_make_no_sense_are_rejected() {
         add(&stroke(), Place::After(Uuid::new_v4())),
         add(&Entry::parse(r#"{"kind":"new"}"#).unwrap(), Place::End),
         Change::Replace { list: List::Items, entry: stroke() },
+        Change::Add { list: List::Lines, entry: there.clone(), place: Place::End },
+        add(&there.with("id", &format!("\"{}\"", page.id())).unwrap(), Place::End),
+        Change::Replace { list: List::Items, entry: there.with("width", "0").unwrap() },
+        add(&stroke().with("points", r#"{"x":[1,2],"y":[1],"t":[0,1]}"#).unwrap(), Place::End),
         set("id", Some("1")),
         set("items", Some("[]")),
         set("paper", None),
@@ -212,6 +216,8 @@ fn broken_pages_are_refused() {
         (r#""lines":[],"#, ""),
         (r#""lines":[]"#, r#""lines":[3]"#),
         (r#""items":[]"#, &twice),
+        (r#""items":[]"#, r#""items":[{"id":1}],"items":[]"#),
+        (r#""items":[]"#, r#""items":[{"a":1,"a":2}]"#),
         ("}", ""),
     ] {
         let bad = good.replace(from, to);
@@ -285,6 +291,54 @@ fn impossible_strokes_are_refused() {
     assert!(Stroke::from_entry(&stroke().with("points", &huge).unwrap()).is_err());
 }
 
+#[test]
+fn a_typed_line_shares_its_id_with_the_item_that_draws_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let newer = Page::parse(&example("from-a-newer-app.json")).unwrap();
+    let line = &newer.list(List::Lines)[0];
+    let drawn = &newer.list(List::Items)[2];
+    let add_line = Change::Add { list: List::Lines, entry: line.clone(), place: Place::End };
+    for changes in [vec![add_line.clone(), add(drawn, Place::End)], vec![add(drawn, Place::End), add_line]] {
+        let page = blank();
+        library.add_page(&page).unwrap();
+        library.change(page.id(), changes);
+        library.save().unwrap();
+        assert!(library.take_rejected().is_empty());
+        assert_eq!(library.page(page.id()).unwrap().list(List::Lines).len(), 1);
+    }
+}
+
+#[test]
+fn moving_a_stroke_keeps_what_a_newer_nibla_added() {
+    let points = r#"{"x":[5,1],"y":[5,1],"t":[0,4],"hover":[7,1]}"#;
+    let old = stroke().with("points", points).unwrap().with("sparkle", "true").unwrap();
+    let mut moved = Stroke::from_entry(&old).unwrap();
+    moved.points.insert(Channel::X, vec![100, 101]);
+    let new: Value = serde_json::from_str(moved.update(&old).unwrap().json()).unwrap();
+    assert_eq!(new["points"]["x"], serde_json::json!([100, 1]));
+    assert_eq!(new["points"]["hover"], serde_json::json!([7, 1]));
+    assert_eq!(new["sparkle"], true);
+
+    // With another point, the old hover values no longer line up.
+    for (channel, value) in [(Channel::X, 102), (Channel::Y, 9), (Channel::T, 8)] {
+        moved.points.get_mut(&channel).unwrap().push(value);
+    }
+    let longer: Value = serde_json::from_str(moved.update(&old).unwrap().json()).unwrap();
+    assert_eq!(longer["points"]["hover"], Value::Null);
+    assert!(moved.update(&stroke()).is_err(), "it must not turn one stroke into another");
+}
+
+#[test]
+fn a_whole_number_may_be_written_as_a_decimal() {
+    let page = Page::parse(&blank().to_json().replace(r#""version":1"#, r#""version":1.0"#)).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    library.add_page(&page).unwrap();
+    library.change(page.id(), vec![add(&stroke(), Place::End)]);
+    assert_eq!(library.page(page.id()).unwrap().list(List::Items).len(), 1);
+}
+
 /// Makes thousands of random edits and compares the page with a plain list
 /// after each batch. Many land in the same spot, so places run out and are respaced.
 #[test]
@@ -310,7 +364,7 @@ fn random_edits_match_a_plain_list() {
             }
             2..=3 if !model.is_empty() => {
                 let i = random(model.len());
-                model[i] = model[i].with("width", &random(900).to_string()).unwrap();
+                model[i] = model[i].with("width", &(1 + random(900)).to_string()).unwrap();
                 Change::Replace { list: List::Items, entry: model[i].clone() }
             }
             4 => {

@@ -1,17 +1,17 @@
-//! The database. Each stroke, line and hint is its own row, so saving one
-//! stroke writes one row and never touches the rest of the page.
+//! The database. Each stroke, line and hint is its own row, so saving a stroke
+//! writes that row and the page's date, and never touches the rest of the page.
 
 use std::io::{Read, Write};
 use std::path::Path;
 
 use flate2::Compression;
-use flate2::read::DeflateDecoder;
-use flate2::write::DeflateEncoder;
+use flate2::read::ZlibDecoder;
+use flate2::write::ZlibEncoder;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use uuid::Uuid;
 
 use crate::page::{self, Change, Entry, List, Page, Place};
-use crate::{Error, Result};
+use crate::{Error, Result, Stroke};
 
 /// "Nibl" in ASCII. It marks the file as ours.
 const APPLICATION_ID: i64 = 0x4e69_626c;
@@ -32,7 +32,7 @@ const UPGRADES: [&str; 1] = ["
         id BLOB,
         body BLOB NOT NULL,
         UNIQUE (page, list, place),
-        UNIQUE (page, list, id)
+        UNIQUE (page, id, list)
     ) STRICT;
 "];
 
@@ -43,18 +43,27 @@ const GAP: i64 = 1 << 32;
 /// Changes to one page that are saved together or not at all.
 #[derive(Debug)]
 pub(crate) struct Edit {
+    pub number: u64,
     pub page: Uuid,
     pub changes: Vec<Change>,
 }
 
 pub(crate) struct Store {
     db: Connection,
+    #[cfg(test)]
+    pub panic_next: bool,
 }
 
 impl Store {
     pub fn open(folder: &Path) -> Result<Store> {
         std::fs::create_dir_all(folder)?;
-        let mut db = Connection::open(folder.join("library.sqlite"))?;
+        let file = folder.join("library.sqlite");
+        let size = |path: &Path| std::fs::metadata(path).map_or(0, |file| file.len());
+        // SQLite would throw the side file away here, and it may hold ink.
+        if size(&file) == 0 && size(&folder.join("library.sqlite-wal")) > 0 {
+            return Err(Error::Damaged("library.sqlite is missing, but library.sqlite-wal is still there".into()));
+        }
+        let mut db = Connection::open(&file)?;
         db.busy_timeout(std::time::Duration::from_secs(5))?;
 
         let number = |db: &Connection, name| db.pragma_query_value(None, name, |row| row.get::<_, i64>(0));
@@ -66,6 +75,9 @@ impl Store {
             return Err(Error::NewerLibrary);
         }
 
+        // Lets a later version give the space of deleted notes back to the device.
+        // It only works if it's set before anything is stored.
+        db.pragma_update(None, "auto_vacuum", "incremental")?;
         // Write new data to a side file first, so a crash can't damage old data.
         db.pragma_update(None, "journal_mode", "wal")?;
         // Wait until the data is really on the disk, so losing power is safe too.
@@ -85,7 +97,11 @@ impl Store {
             tx.pragma_update(None, "user_version", UPGRADES.len() as i64)?;
         }
         tx.commit()?;
-        Ok(Store { db })
+        Ok(Store {
+            db,
+            #[cfg(test)]
+            panic_next: false,
+        })
     }
 
     pub fn add_page(&mut self, page: &Page) -> Result<()> {
@@ -93,10 +109,11 @@ impl Store {
         if find_page(&tx, page.id()).is_ok() {
             return Err(Error::PageExists(page.id()));
         }
-        let number = |field| page.field(field).and_then(|json| json.parse::<i64>().ok()).unwrap_or(0);
+        // A newer page may not have this field. Its own copy is what counts.
+        let changed = page::number(&page.head, "changed").unwrap_or(0);
         tx.execute(
             "INSERT INTO page (id, version, changed, head) VALUES (?1, ?2, ?3, ?4)",
-            params![page.id(), number("version"), number("changed"), page::write(&page.head)],
+            params![page.id(), page.version() as i64, changed as i64, page::write(&page.head)],
         )?;
         let num = tx.last_insert_rowid();
         for list in List::ALL {
@@ -124,7 +141,7 @@ impl Store {
         let mut rows = rows.query([num])?;
         while let Some(row) = rows.next()? {
             let list: i64 = row.get(0)?;
-            let entries = lists.get_mut(list as usize).ok_or_else(|| Error::Broken(format!("unknown list {list}")))?;
+            let entries = lists.get_mut(list as usize).ok_or_else(|| Error::Damaged(format!("unknown list {list}")))?;
             entries.push(Entry::parse(&unpack(row.get_ref(1)?.as_blob().map_err(rusqlite::Error::from)?)?)?);
         }
         Ok(Page::from_store(id, version, head, lists))
@@ -139,13 +156,17 @@ impl Store {
     /// Saves every edit, in order, and gives back those that made no sense.
     /// If the device fails, nothing is saved and all of them can be tried again.
     pub fn apply<'a>(&mut self, edits: impl Iterator<Item = &'a Edit>) -> Result<Vec<(usize, Error)>> {
+        #[cfg(test)]
+        if std::mem::take(&mut self.panic_next) {
+            panic!("a test asked for this");
+        }
         let mut rejected = vec![];
         let mut tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         for (i, edit) in edits.enumerate() {
             let entry = tx.savepoint()?;
             match apply_edit(&entry, edit) {
                 Ok(()) => entry.commit()?,
-                Err(error @ Error::Storage(_)) => return Err(error),
+                Err(error @ (Error::Storage(_) | Error::Full)) => return Err(error),
                 Err(error) => rejected.push((i, error)), // Dropping `entry` undoes this edit alone.
             }
         }
@@ -186,14 +207,14 @@ fn apply_change(db: &Connection, page: i64, change: &Change) -> Result<()> {
     match change {
         Change::Add { list, entry, place } => {
             let id = entry.id().ok_or_else(|| Error::Broken("a new entry needs an id".into()))?;
-            if place_of(db, page, *list, id)?.is_some() {
-                return Err(Error::EntryExists(id));
-            }
+            check_stroke(entry)?;
+            check_id_is_new(db, page, *list, entry, id)?;
             let place = make_room(db, page, *list, *place)?;
             insert(db, page, *list, place, entry)
         }
         Change::Replace { list, entry } => {
             let id = entry.id().ok_or_else(|| Error::Broken("a changed entry needs an id".into()))?;
+            check_stroke(entry)?;
             let rows = db
                 .prepare_cached("UPDATE entry SET body = ?4 WHERE page = ?1 AND list = ?2 AND id = ?3")?
                 .execute(params![page, *list as i64, id, pack(entry.json())?])?;
@@ -222,6 +243,35 @@ fn apply_change(db: &Connection, page: i64, change: &Change) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// Stops the app from saving ink that can't be drawn.
+fn check_stroke(entry: &Entry) -> Result<()> {
+    if entry.kind() == Some("stroke") { Stroke::from_entry(entry).map(|_| ()) } else { Ok(()) }
+}
+
+/// Nothing on a page shares an id, except a typed line and the item that draws it.
+fn check_id_is_new(db: &Connection, page: i64, list: List, entry: &Entry, id: Uuid) -> Result<()> {
+    let page_id: Uuid = db.prepare_cached("SELECT id FROM page WHERE num = ?1")?.query_row([page], |row| row.get(0))?;
+    if id == page_id {
+        return Err(Error::EntryExists(id));
+    }
+    let mut find = db.prepare_cached("SELECT list, body FROM entry WHERE page = ?1 AND id = ?2")?;
+    let mut rows = find.query(params![page, id])?;
+    while let Some(row) = rows.next()? {
+        let other_list: i64 = row.get(0)?;
+        let other = Entry::parse(&unpack(&row.get::<_, Vec<u8>>(1)?)?)?;
+        let pair = |item: &Entry, other: i64, wanted: List| item.kind() == Some("line") && other == wanted as i64;
+        let drawn = match list {
+            List::Items => pair(entry, other_list, List::Lines),
+            List::Lines => pair(&other, other_list, List::Items),
+            List::Hints => false,
+        };
+        if !drawn {
+            return Err(Error::EntryExists(id));
+        }
+    }
+    Ok(())
 }
 
 fn insert(db: &Connection, page: i64, list: List, place: i64, entry: &Entry) -> Result<()> {
@@ -269,15 +319,49 @@ fn free_place(db: &Connection, page: i64, list: List, place: Place) -> Result<Op
     })
 }
 
+/// Zlib rather than plain deflate, because it adds a checksum. Without one,
+/// damaged ink could open as different ink.
 fn pack(json: &str) -> Result<Vec<u8>> {
-    let mut packed = DeflateEncoder::new(Vec::new(), Compression::default());
+    let mut packed = ZlibEncoder::new(Vec::new(), Compression::default());
     packed.write_all(json.as_bytes())?;
     Ok(packed.finish()?)
 }
 
 fn unpack(packed: &[u8]) -> Result<String> {
     let mut json = String::new();
-    let damaged = |error| Error::Broken(format!("a saved entry is damaged: {error}"));
-    DeflateDecoder::new(packed).read_to_string(&mut json).map_err(damaged)?;
+    let damaged = |error| Error::Damaged(format!("an entry can't be read: {error}"));
+    ZlibDecoder::new(packed).read_to_string(&mut json).map_err(damaged)?;
     Ok(json)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_settings_that_keep_ink_safe_are_on() {
+        let folder = tempfile::tempdir().unwrap();
+        drop(Store::open(folder.path()).unwrap());
+        let store = Store::open(folder.path()).unwrap();
+        let number = |name| store.db.pragma_query_value(None, name, |row| row.get::<_, i64>(0)).unwrap();
+        assert_eq!(number("synchronous"), 2, "full");
+        assert_eq!(number("fullfsync"), 1);
+        assert_eq!(number("checkpoint_fullfsync"), 1);
+        assert_eq!(number("auto_vacuum"), 2, "incremental");
+        let journal: String = store.db.pragma_query_value(None, "journal_mode", |row| row.get(0)).unwrap();
+        assert_eq!(journal, "wal");
+    }
+
+    #[test]
+    fn any_damage_to_saved_ink_is_noticed() {
+        let json = r#"{"kind":"stroke","points":{"x":[9000,210,-10],"y":[10,-15,5],"t":[0,4,4]}}"#;
+        let packed = pack(json).unwrap();
+        for bit in 0..packed.len() * 8 {
+            let mut damaged = packed.clone();
+            damaged[bit / 8] ^= 1 << (bit % 8);
+            if let Ok(read) = unpack(&damaged) {
+                assert_eq!(read, json, "flipping bit {bit} changed the ink");
+            }
+        }
+    }
 }

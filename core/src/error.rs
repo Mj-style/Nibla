@@ -4,14 +4,14 @@ use uuid::Uuid;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     /// The page or stroke breaks the shared format. Says how.
     Broken(String),
     NoSuchPage(Uuid),
     /// The page is already in the library.
     PageExists(Uuid),
-    /// A change named an item, line or hint that isn't on the page.
+    /// A change named an item, line or hint that isn't in that list.
     NoSuchEntry(Uuid),
     /// A change added something whose id is already on the page.
     EntryExists(Uuid),
@@ -21,7 +21,11 @@ pub enum Error {
     NewerLibrary,
     /// The file is a database, but not one of ours.
     NotALibrary,
-    /// The device couldn't read or write, for example because it is full.
+    /// Something saved earlier was damaged on the disk. Says what.
+    Damaged(String),
+    /// The device has no room left.
+    Full,
+    /// The device couldn't read or write for another reason.
     Storage(String),
 }
 
@@ -36,6 +40,8 @@ impl fmt::Display for Error {
             Error::NewerPage => write!(f, "this page needs a newer Nibla"),
             Error::NewerLibrary => write!(f, "this library needs a newer Nibla"),
             Error::NotALibrary => write!(f, "this file isn't a Nibla library"),
+            Error::Damaged(why) => write!(f, "something saved is damaged: {why}"),
+            Error::Full => write!(f, "the device is full"),
             Error::Storage(why) => write!(f, "the device couldn't save or read: {why}"),
         }
     }
@@ -45,7 +51,10 @@ impl std::error::Error for Error {}
 
 impl From<rusqlite::Error> for Error {
     fn from(error: rusqlite::Error) -> Self {
-        Error::Storage(error.to_string())
+        match error.sqlite_error_code() {
+            Some(rusqlite::ErrorCode::DiskFull) => Error::Full,
+            _ => Error::Storage(error.to_string()),
+        }
     }
 }
 

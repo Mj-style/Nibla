@@ -2,10 +2,11 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 use uuid::Uuid;
 
-use crate::{Entry, Error, Result};
+use crate::{Entry, Error, Result, page};
 
 /// What was measured at each point. `formats/README.md` gives the units.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -37,7 +38,8 @@ impl Channel {
 
 /// One mark of the pen, with plain values in `points`. They're saved as differences.
 ///
-/// To change a saved stroke, use [`Entry::with`], which keeps fields from a newer Nibla.
+/// To change a saved stroke, read it with [`Stroke::from_entry`] and write it back
+/// with [`Stroke::update`], which keeps what a newer Nibla added.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stroke {
     pub id: Uuid,
@@ -46,6 +48,7 @@ pub struct Stroke {
     pub width: i64,
     pub dash: String,
     pub start: u64,
+    #[serde(deserialize_with = "known_channels")]
     pub points: BTreeMap<Channel, Vec<i64>>,
 }
 
@@ -60,6 +63,25 @@ impl Stroke {
             }
         }
         Entry::parse(&serde_json::to_string(&saved)?)?.with("kind", "\"stroke\"")
+    }
+
+    /// The saved stroke `old` with this one's values. Fields this version doesn't know
+    /// are kept. So are unknown channels, unless the number of points has changed.
+    pub fn update(&self, old: &Entry) -> Result<Entry> {
+        let before = Stroke::from_entry(old)?;
+        if before.id != self.id {
+            return Err(Error::Broken(format!("stroke {} can't replace stroke {}", self.id, before.id)));
+        }
+        let mut new = page::fields(self.to_entry()?.json())?;
+        let mut merged = page::fields(old.json())?;
+        if before.points[&Channel::X].len() == self.points[&Channel::X].len() {
+            let mut points = page::fields(&merged["points"])?;
+            points.retain(|name, _| channel(name).is_none());
+            points.extend(page::fields(&new["points"])?);
+            new.insert("points".into(), page::write(&points));
+        }
+        merged.extend(new);
+        Entry::parse(&page::write(&merged))
     }
 
     pub fn from_entry(entry: &Entry) -> Result<Stroke> {
@@ -112,4 +134,15 @@ impl Stroke {
         }
         Ok(())
     }
+}
+
+fn channel(name: &str) -> Option<Channel> {
+    serde_json::from_value(name.into()).ok()
+}
+
+/// Skips channels from a newer Nibla, so its strokes can still be drawn.
+fn known_channels<'de, D: Deserializer<'de>>(json: D) -> std::result::Result<BTreeMap<Channel, Vec<i64>>, D::Error> {
+    let all = BTreeMap::<String, Value>::deserialize(json)?;
+    let known = all.into_iter().filter_map(|(name, values)| Some((channel(&name)?, values)));
+    known.map(|(channel, values)| Ok((channel, Vec::deserialize(values).map_err(serde::de::Error::custom)?))).collect()
 }

@@ -2,14 +2,19 @@
 //! fields this version doesn't know are saved back exactly as they were.
 
 use std::collections::{BTreeMap, HashSet};
+use std::fmt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use serde::de::{Deserialize, Deserializer, Error as _, MapAccess, Visitor};
 use serde_json::value::RawValue;
 use uuid::Uuid;
 
 use crate::{Error, Result};
 
 /// The page version this code writes. Newer pages can be read, not changed.
+///
+/// Newer pages are stored whole, not as rows. So when this number goes up, add an
+/// upgrade in `store.rs` that splits those pages, or they'll look empty.
 pub(crate) const VERSION: u64 = 1;
 
 /// Field names, each with its value as JSON text.
@@ -40,16 +45,17 @@ impl List {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     id: Option<Uuid>,
+    kind: Option<String>,
     json: String,
 }
 
 impl Entry {
     pub fn parse(json: &str) -> Result<Entry> {
         let fields = fields(json)?;
+        let kind: Option<String> = fields.get("kind").and_then(|kind| serde_json::from_str(kind).ok());
         // A typed line sits among the items as {"kind":"line","line":id}.
-        let drawn_line = fields.get("kind").is_some_and(|kind| kind == "\"line\"");
-        let id = fields.get(if drawn_line { "line" } else { "id" });
-        Ok(Entry { id: id.and_then(|id| parse_id(id)), json: compact(json) })
+        let id = fields.get(if kind.as_deref() == Some("line") { "line" } else { "id" });
+        Ok(Entry { id: id.and_then(|id| parse_id(id)), kind, json: compact(json) })
     }
 
     /// How a [`Change`] names this entry. `None` only for something from a newer Nibla.
@@ -57,11 +63,18 @@ impl Entry {
         self.id
     }
 
+    /// What sort of item it is, such as `stroke`. Lines and hints have none.
+    pub fn kind(&self) -> Option<&str> {
+        self.kind.as_deref()
+    }
+
     pub fn json(&self) -> &str {
         &self.json
     }
 
     /// The same entry with one field changed and every other field kept.
+    ///
+    /// To change a stroke's points, use [`Stroke::update`](crate::Stroke::update).
     pub fn with(&self, field: &str, json: &str) -> Result<Entry> {
         let mut fields = fields(&self.json)?;
         fields.insert(field.to_owned(), checked(json)?);
@@ -158,6 +171,10 @@ impl Page {
         self.id
     }
 
+    pub(crate) fn version(&self) -> u64 {
+        self.version
+    }
+
     /// True if a newer Nibla made this page, so it can be shown but not changed.
     pub fn is_newer(&self) -> bool {
         self.version > VERSION
@@ -206,10 +223,12 @@ fn take_list(head: &mut Fields, list: List) -> Result<Vec<Entry>> {
     Ok(entries)
 }
 
-fn number(head: &Fields, field: &str) -> Result<u64> {
-    let value = head.get(field).and_then(|json| json.parse().ok());
-    // SQLite's whole numbers stop at i64::MAX.
-    value.filter(|n| *n <= i64::MAX as u64).ok_or_else(|| Error::Broken(format!("{field} is not a whole number")))
+pub(crate) fn number(head: &Fields, field: &str) -> Result<u64> {
+    let value: Option<f64> = head.get(field).and_then(|json| json.parse().ok());
+    // JSON has one kind of number, so 1.0 is a whole number too. Above 2^53,
+    // whole numbers stop being exact, and the format doesn't allow them.
+    let whole = value.filter(|n| n.fract() == 0.0 && (0.0..=9_007_199_254_740_991.0).contains(n));
+    whole.map(|n| n as u64).ok_or_else(|| Error::Broken(format!("{field} is not a whole number")))
 }
 
 /// Only the exact form the shared format allows, so that one id has one spelling.
@@ -218,9 +237,33 @@ fn parse_id(json: &str) -> Option<Uuid> {
     Uuid::parse_str(&text).ok().filter(|id| id.to_string() == text)
 }
 
+/// Splits a JSON object into its fields. A repeated field is an error, because
+/// keeping only one copy could silently lose ink.
 pub(crate) fn fields(json: &str) -> Result<Fields> {
-    let raw: BTreeMap<String, &RawValue> = serde_json::from_str(json)?;
-    Ok(raw.into_iter().map(|(name, value)| (name, compact(value.get()))).collect())
+    struct Unique(Fields);
+    impl<'de> Deserialize<'de> for Unique {
+        fn deserialize<D: Deserializer<'de>>(json: D) -> std::result::Result<Self, D::Error> {
+            json.deserialize_map(Collect).map(Unique)
+        }
+    }
+    struct Collect;
+    impl<'de> Visitor<'de> for Collect {
+        type Value = Fields;
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            f.write_str("a JSON object")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> std::result::Result<Fields, A::Error> {
+            let mut fields = Fields::new();
+            while let Some((name, value)) = map.next_entry::<String, &RawValue>()? {
+                if fields.contains_key(&name) {
+                    return Err(A::Error::custom(format!("{name} appears twice")));
+                }
+                fields.insert(name, compact(value.get()));
+            }
+            Ok(fields)
+        }
+    }
+    Ok(serde_json::from_str::<Unique>(json)?.0)
 }
 
 pub(crate) fn write(fields: &Fields) -> String {

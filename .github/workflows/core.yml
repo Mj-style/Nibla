@@ -19,7 +19,7 @@ jobs:
         working-directory: core
     steps:
       - uses: actions/checkout@v4
-      - run: rustup update stable && rustup default stable
+      - run: rustup toolchain install # The version in rust-toolchain.toml.
       - run: cargo test --locked
       # The iPad app will need the core built for a real iPad and for the simulator.
       - if: matrix.os == 'macos-latest'
@@ -34,7 +34,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: rustup update stable && rustup default stable && rustup component add clippy rustfmt
+      - run: rustup toolchain install # The version in rust-toolchain.toml.
+        working-directory: core
       - run: cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings
         working-directory: core
       # Pages that have been through the core must still be valid shared pages.

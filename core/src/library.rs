@@ -1,7 +1,8 @@
 //! Autosave. Changes are saved on a thread of their own, so the pen never
 //! waits for the disk.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -14,6 +15,9 @@ use crate::{Change, Error, Page, Result};
 
 /// How long to wait before trying again when the device can't save.
 const RETRY: Duration = Duration::from_secs(1);
+
+/// After this many pages fail in a row, the device is the problem, not the pages.
+const GIVE_UP: usize = 20;
 
 /// Everything one person has stored in Nibla, kept in one folder.
 ///
@@ -42,18 +46,16 @@ struct Shared {
 
 #[derive(Default)]
 struct Queue {
-    /// Edits stay here until they're on the disk.
+    /// Edits stay here, in order, until they're on the disk.
     waiting: VecDeque<Arc<Edit>>,
-    /// Counts every edit ever sent, and every one dealt with.
+    /// Counts every edit ever sent. The newest edit has this number.
     sent: u64,
-    done: u64,
     /// Counts failed attempts, so that `save` can tell when one fails.
     failures: u64,
-    trouble: Option<String>,
+    trouble: Option<Error>,
     /// Someone is waiting, so try again now.
     hurry: bool,
     closing: bool,
-    saver_gone: bool,
     rejected: Vec<Rejected>,
 }
 
@@ -66,10 +68,7 @@ impl Library {
             news: Condvar::new(),
         });
         let theirs = shared.clone();
-        let saver = std::thread::Builder::new().name("nibla-autosave".into()).spawn(move || {
-            let _gone = Gone(&theirs);
-            theirs.keep_saving();
-        })?;
+        let saver = std::thread::Builder::new().name("nibla-autosave".into()).spawn(move || theirs.keep_saving())?;
         Ok(Library { shared, saver: Some(saver) })
     }
 
@@ -95,19 +94,22 @@ impl Library {
     /// Changes a page. Returns at once, before anything is saved.
     pub fn change(&self, page: Uuid, changes: Vec<Change>) {
         let mut queue = self.shared.queue();
-        queue.waiting.push_back(Arc::new(Edit { page, changes }));
         queue.sent += 1;
+        let number = queue.sent;
+        queue.waiting.push_back(Arc::new(Edit { number, page, changes }));
         self.shared.news.notify_all();
     }
 
     /// Waits until every change so far is on the disk. Call this when the app
     /// goes to the background. After an error, the changes are kept and tried again.
+    ///
+    /// Rejected changes count as dealt with, so check [`Library::take_rejected`] too.
     pub fn save(&self) -> Result<()> {
         let mut queue = self.shared.queue();
         let (target, failures) = (queue.sent, queue.failures);
-        while queue.done < target {
-            if queue.failures > failures || queue.saver_gone {
-                return Err(Error::Storage(queue.trouble.clone().unwrap_or("autosave stopped".into())));
+        while queue.waiting.front().is_some_and(|edit| edit.number <= target) {
+            if let Some(error) = queue.trouble.clone().filter(|_| queue.failures > failures) {
+                return Err(error);
             }
             queue.hurry = true;
             self.shared.news.notify_all();
@@ -117,7 +119,7 @@ impl Library {
     }
 
     /// Why changes aren't being saved right now, if they aren't. The app should show this.
-    pub fn trouble(&self) -> Option<String> {
+    pub fn trouble(&self) -> Option<Error> {
         self.shared.queue().trouble.clone()
     }
 
@@ -167,44 +169,66 @@ impl Shared {
             let batch: Vec<Arc<Edit>> = queue.waiting.iter().cloned().collect();
             drop(queue);
 
-            let outcome = self.store().apply(batch.iter().map(|edit| &**edit));
+            let outcome = self.save_batch(&batch);
 
             let mut queue = self.queue();
-            match outcome {
-                Ok(rejected) => {
-                    queue.waiting.drain(..batch.len());
-                    queue.done += batch.len() as u64;
-                    queue.trouble = None;
-                    for (i, why) in rejected {
-                        let edit = &batch[i];
-                        queue.rejected.push(Rejected { page: edit.page, changes: edit.changes.clone(), why });
-                    }
-                    self.news.notify_all();
+            queue.waiting.retain(|edit| !outcome.finished.contains(&edit.number));
+            queue.rejected.extend(outcome.rejected);
+            queue.failures += u64::from(outcome.trouble.is_some());
+            queue.trouble = outcome.trouble;
+            self.news.notify_all();
+            if queue.trouble.is_some() {
+                if queue.closing {
+                    return;
                 }
-                Err(error) => {
-                    queue.trouble = Some(error.to_string());
-                    queue.failures += 1;
-                    self.news.notify_all();
-                    let give_up = queue.closing;
-                    let pause = self.news.wait_timeout_while(queue, RETRY, |q| !q.hurry && !q.closing);
-                    drop(pause);
-                    if give_up {
-                        return;
-                    }
-                }
+                let _ = self.news.wait_timeout_while(queue, RETRY, |q| !q.hurry && !q.closing);
             }
         }
     }
+
+    /// Saves everything in one go if it can. If that fails, saves what it can one by
+    /// one, so that a single damaged page can't stop the others from being saved.
+    fn save_batch(&self, batch: &[Arc<Edit>]) -> Outcome {
+        let mut outcome = Outcome::default();
+        if self.try_to_save(batch, &mut outcome).is_ok() {
+            return outcome;
+        }
+        let mut stuck = HashSet::new();
+        for edit in batch {
+            // Later edits to a stuck page must wait, or they'd be saved out of order.
+            if stuck.contains(&edit.page) {
+                continue;
+            }
+            if let Err(error) = self.try_to_save(std::slice::from_ref(edit), &mut outcome) {
+                outcome.trouble = Some(error);
+                stuck.insert(edit.page);
+                if stuck.len() == GIVE_UP {
+                    break;
+                }
+            }
+        }
+        outcome
+    }
+
+    fn try_to_save(&self, edits: &[Arc<Edit>], outcome: &mut Outcome) -> Result<()> {
+        // A bug that panics here must not end autosave for good.
+        let saved = catch_unwind(AssertUnwindSafe(|| self.store().apply(edits.iter().map(|edit| &**edit))));
+        let rejected = saved.unwrap_or_else(|_| Err(Error::Storage("saving crashed".into())))?;
+        for (i, why) in rejected {
+            let Edit { page, changes, .. } = &*edits[i];
+            outcome.rejected.push(Rejected { page: *page, changes: changes.clone(), why });
+        }
+        outcome.finished.extend(edits.iter().map(|edit| edit.number));
+        Ok(())
+    }
 }
 
-/// Tells anyone waiting if the saver ever stops, so that `save` can't wait forever.
-struct Gone<'a>(&'a Shared);
-
-impl Drop for Gone<'_> {
-    fn drop(&mut self) {
-        self.0.queue().saver_gone = true;
-        self.0.news.notify_all();
-    }
+#[derive(Default)]
+struct Outcome {
+    /// Numbers of the edits that were saved or rejected.
+    finished: HashSet<u64>,
+    rejected: Vec<Rejected>,
+    trouble: Option<Error>,
 }
 
 #[cfg(test)]
@@ -243,8 +267,14 @@ mod tests {
         for _ in 0..5 {
             write_some(&library, page);
         }
-        assert!(matches!(library.save(), Err(Error::Storage(_))));
-        assert!(library.trouble().unwrap().contains("full"));
+        let started = std::time::Instant::now();
+        assert_eq!(library.save(), Err(Error::Full));
+        assert_eq!(library.save(), Err(Error::Full));
+        assert!(started.elapsed() < RETRY / 2, "save must not wait for the next retry");
+        assert_eq!(library.trouble(), Some(Error::Full));
+        let failures = library.shared.queue().failures;
+        std::thread::sleep(RETRY / 2);
+        assert!(library.shared.queue().failures <= failures + 1, "it must pause between tries");
         assert!(library.page(page).is_err(), "it must not show a page with ink missing");
         library.page(other.id()).expect("other pages still open");
 
@@ -306,5 +336,48 @@ mod tests {
         let before = std::fs::read(&file).unwrap();
         assert!(matches!(Library::open(folder.path()), Err(Error::NewerLibrary)));
         assert_eq!(std::fs::read(&file).unwrap(), before);
+    }
+    /// Damages one page so that saving to it fails, as a bad spot on the disk would.
+    fn damage(folder: &tempfile::TempDir, page: Uuid) {
+        let db = rusqlite::Connection::open(folder.path().join("library.sqlite")).unwrap();
+        db.execute("UPDATE page SET head = CAST(x'ff' AS TEXT) WHERE id = ?1", [page]).unwrap();
+    }
+
+    #[test]
+    fn one_damaged_page_does_not_stop_the_others() {
+        let (folder, library, bad) = library_with_page();
+        let good = Page::blank("null", "{}").unwrap();
+        library.add_page(&good).unwrap();
+        damage(&folder, bad);
+        library.change(bad, vec![Change::Set { field: "bookmark".into(), json: None }]);
+        write_some(&library, bad);
+        write_some(&library, good.id());
+        assert!(library.save().is_err());
+        assert!(library.trouble().is_some());
+        assert_eq!(library.shared.queue().waiting.len(), 2, "both edits to the bad page wait, in order");
+        drop(library);
+        assert_eq!(count(&Library::open(folder.path()).unwrap(), good.id()), 1);
+    }
+
+    #[test]
+    fn a_crash_while_saving_does_not_end_autosave() {
+        let (_folder, library, page) = library_with_page();
+        library.shared.store().panic_next = true;
+        write_some(&library, page);
+        library.shared.store().panic_next = true;
+        write_some(&library, page);
+        let _ = library.save();
+        library.save().unwrap();
+        assert_eq!(library.trouble(), None);
+        assert_eq!(count(&library, page), 2);
+    }
+
+    #[test]
+    fn a_side_file_with_ink_is_never_thrown_away() {
+        let folder = tempfile::tempdir().unwrap();
+        let wal = folder.path().join("library.sqlite-wal");
+        std::fs::write(&wal, "ink").unwrap();
+        assert!(matches!(Library::open(folder.path()), Err(Error::Damaged(_))));
+        assert_eq!(std::fs::read(&wal).unwrap(), b"ink");
     }
 }
