@@ -14,6 +14,7 @@ from fractions import Fraction as F
 import mpmath as mp
 import sympy as sp
 
+from make_steps import CONTINUES, proof_of
 from physics import CONSTANTS
 from prover import judge
 from reader import read, read_line, symbol
@@ -22,7 +23,7 @@ ROOT = pathlib.Path(__file__).parent.parent
 EXPECTED = {
     "steps/algebra-signs": (500, 300), "steps/algebra-equations": (500, 300), "steps/derivatives": (300, 200),
     "steps/integrals": (300, 200), "steps/row-operations": (300, 200), "steps/odes": (200, 150), "steps/units": (60, 60),
-    "steps/stay-quiet": 460, "problems/arithmetic-and-systems": 100, "problems/matrices": 100,
+    "steps/stay-quiet": 600, "steps/may-miss": 60, "problems/arithmetic-and-systems": 100, "problems/matrices": 100,
     "problems/derivatives-and-integrals": 200, "problems/graphs": 50, "problems/limits-series-eigen": 100,
     "problems/calculus-3": 100, "problems/odes": 100, "problems/physics": 100,
 }
@@ -304,33 +305,57 @@ def check_problem(p):
         need(close(brute(read(p["latex"])), want, 8), f"numbers give {brute(read(p['latex']))}")
 
 
+def unpack(record):
+    """The arguments judge() takes: rule, first line, second line, and anything else the step was given."""
+    step = record["step"]
+    first, *others = (q["latex"] for q in step["from"])
+    after = step["to"]["latex"]
+    if record["rule"] in CONTINUES:
+        need(after.startswith("="), "the second line should start with =")
+        after = after[1:]
+    return record["rule"], first, after, others + ([record["note"]] if "note" in record else [])
+
+
+def truth_with(record, line):
+    rule, first, _, others = unpack(record)
+    return judge(rule, first, line.removeprefix("=") if rule in CONTINUES else line, others)
+
+
 def check_step(s):
-    if s["topic"] in ("misread", "half-written", "new-problem"):
-        need(s["expect"] in ("quiet", "ask"), "wrong label")
-        truth = s.get("written") or s.get("finished")
-        if truth:
-            need(judge(s["relation"], s["before"], truth) is None, "the full line is not correct")
-            need(truth != s["after"], "nothing was changed")
-        if s["topic"] == "half-written":
-            need(truth.startswith(s["after"]), "not the start of the line")
-        if s["topic"] == "misread":
-            i, k = s["symbol"]["at"], s["symbol"]
-            need(truth[:i] + k["read_as"] + truth[i + 1:] == s["after"] and truth[i] == k["written"], "wrong symbol")
-        return
-    proof = judge(s["relation"], s["before"], s["after"], s.get("given", ()))
-    if s["expect"] == "correct":
-        need(proof is None, f"called correct, but {proof}")
+    texts = json.dumps({k: v for k, v in s.items() if k != "id"})
+    need(texts.isascii(), "LaTeX must be plain ASCII")
+    topic = s["topic"]
+    if topic == "new-problem":
+        need(s["expect"] == "no-step" and len(s["lines"]) == 2, "wrong label")
+    elif topic == "half-written":
+        need(s["verdict"] == "unsure" and truth_with(s, s["finished"]) is None, "the full line is not correct")
+        after = s["step"]["to"]["latex"]
+        need(s["finished"].startswith(after) and s["finished"] != after, "not the start of the line")
+    elif topic == "misread":
+        need(s["verdict"] == "unsure" and truth_with(s, s["written"]) is None, "the written line is not correct")
+        (i, end), k = s["symbol"]["at"], s["symbol"]
+        need(s["written"][i:end] == k["written"], "wrong symbol")
+        need(s["written"][:i] + k["read_as"] + s["written"][end:] == s["step"]["to"]["latex"], "wrong reading")
+    elif "rule" not in s:
+        need(s["verdict"] == ("slip" if "must_catch" in s else "unsure"), "wrong label")
     else:
+        proof = judge(*unpack(s))
+        if s["verdict"] == "holds":
+            need(proof is None, f"called correct, but {proof}")
+            return
         need(proof, "called a slip, but no proof")
-        need(proof == s["proof"], f"proof is now {proof}")
-        if "corrected" in s:
-            need(judge(s["relation"], s["before"], s["corrected"], s.get("given", ())) is None, "the corrected line is wrong")
+        if "proof" in s:
+            need(proof_of(s["step"], proof["at"]) == s["proof"], "the proof has changed")
+        else:
+            need(proof == s["evidence"], f"the evidence is now {proof}")
+        if "fix" in s:
+            need(truth_with(s, s["fix"]) is None, "the fix is wrong")
 
 
 def check_record(line):
     record = json.loads(line)
     try:
-        (check_step if "expect" in record else check_problem)(record)
+        (check_problem if "ask" in record else check_step)(record)
     except Exception as e:  # report every bad record, whatever went wrong with it
         return f"{record['id']}: {type(e).__name__}: {e}"
     return None
@@ -343,13 +368,14 @@ def check_file(path):
     bad = []
     if len({r["id"] for r in records}) != len(records):
         bad.append(f"{name}: repeated id")
-    asked = [(r["before"], r["after"]) if "before" in r else r.get("latex", r.get("question")) for r in records]
+    asked = [str([q["latex"] for q in r["step"]["from"]] + [r["step"]["to"]["latex"]]) if "step" in r
+             else str(r.get("lines") or r.get("latex") or r["question"]) for r in records]
     if len(set(asked)) != len(asked):
         bad.append(f"{name}: repeated entry")
     if name in EXPECTED:
         want = EXPECTED[name]
         have = len(records) if isinstance(want, int) else tuple(
-            sum(r["expect"] == e for r in records) for e in ("correct", "slip"))
+            sum(r["verdict"] == e for r in records) for e in ("holds", "slip"))
         if have != want:
             bad.append(f"{name}: has {have} entries, should have {want}")
     return bad

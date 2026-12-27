@@ -1,5 +1,5 @@
 import pytest
-from prover import judge
+from prover import Undecided, judge
 
 CORRECT = [
     ("same-value", "2(x+3)", "2x+6", []),
@@ -57,3 +57,10 @@ def test_correct_steps_have_no_proof_against_them(step):
 @pytest.mark.parametrize("step", SLIPS)
 def test_every_slip_comes_with_a_proof(step):
     assert judge(*step)
+
+
+def test_a_step_with_no_usable_numbers_is_left_undecided():
+    with pytest.raises(Undecided):
+        judge("follows", "x^2=-4", "x=2", [])
+    with pytest.raises(Undecided):
+        judge("follows", "2x=4", "y=1", [])

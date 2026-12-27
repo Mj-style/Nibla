@@ -3,6 +3,8 @@ import re
 from fractions import Fraction as F
 from math import gcd
 
+import sympy as sp
+
 
 def num(v):
     """3, -3 or \\frac{3}{4}."""
@@ -66,3 +68,17 @@ def tidy(latex):
     if re.search(r"y'|\\frac\{d\}\{dx\}\\left\[.*y", latex) and not latex.startswith("y''="):
         latex = re.sub(r"(?:(?<![a-z\\])|(?<=x))y'*(?![('])", lambda m: m.group() + "(x)", latex)
     return latex
+
+
+def exact(value):
+    """An answer as LaTeX our own reader can read back."""
+    text = sp.latex(sp.sympify(value), ln_notation=True, inv_trig_style="full")
+    text = text.replace(r"\left|{", "|").replace(r"}\right|", "|").replace(r"\left", "").replace(r"\right", "")
+    # SymPy writes \sin{(x )}. Drop the extra braces.
+    while (end := text.find(" )}")) >= 0:
+        depth, start = 1, end + 2
+        while depth:
+            start -= 1
+            depth += {"}": 1, "{": -1}.get(text[start], 0)
+        text = text[:start] + text[start + 1:end] + ")" + text[end + 3:]
+    return re.sub(r"(^|[(\[{])- ", r"\1-", text)

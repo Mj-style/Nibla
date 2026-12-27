@@ -6,7 +6,6 @@ for example by putting a solution back into its equations.
 import argparse
 import pathlib
 import random
-import re
 from fractions import Fraction as F
 
 import sympy as sp
@@ -15,23 +14,9 @@ from make_steps import ROOT, write
 from physics import PHYSICS
 from reader import read, read_line, symbol
 from steps_algebra import nz
-from writing import matrix, num, over, poly, power, terms, tidy, times
+from writing import exact, matrix, num, over, poly, power, terms, tidy, times
 
 x, y, z, C = (symbol(s) for s in "xyzC")
-
-
-def exact(value):
-    """An answer as LaTeX our own reader can read back."""
-    text = sp.latex(sp.sympify(value), ln_notation=True, inv_trig_style="full")
-    text = text.replace(r"\left|{", "|").replace(r"}\right|", "|").replace(r"\left", "").replace(r"\right", "")
-    # SymPy writes \sin{(x )}. Drop the extra braces.
-    while (end := text.find(" )}")) >= 0:
-        depth, start = 1, end + 2
-        while depth:
-            start -= 1
-            depth += {"}": 1, "{": -1}.get(text[start], 0)
-        text = text[:start] + text[start + 1:end] + ")" + text[end + 3:]
-    return re.sub(r"(^|[(\[{])- ", r"\1-", text)
 
 
 def decimal(value):

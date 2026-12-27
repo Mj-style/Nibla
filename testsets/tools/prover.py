@@ -45,9 +45,12 @@ def complex_value(value, digits):
 
 
 def points(symbols, count=60, seed=5):
-    """Rational test points: small, both signs, never the same twice."""
+    """Test points: a few small whole numbers a person can check, then awkward fractions."""
     rng = random.Random(seed)
     names = sorted(symbols, key=str)
+    small = [2, 3, -1, 5, -2]
+    for k in range(len(small)):
+        yield {s: sp.Integer(small[(k + j) % len(small)]) for j, s in enumerate(names)}
     for _ in range(count):
         yield {s: sp.Rational(rng.randint(-60, 60), rng.choice([7, 11, 13])) for s in names}
 
@@ -153,22 +156,39 @@ def solutions(line):
 
 
 def breaks(line, other):
-    """A solution of line that does not solve other."""
-    points_ = solutions(line)
-    if not points_:
+    """A solution of line that makes other false, or None if other always holds."""
+    found = solutions(line)
+    if not found:
         raise Undecided("the first line has no solution to try")
     letters = set().union(*((l - r).free_symbols for o in other for _, l, r in o))
-    for p in points_:
+    unclear = False
+    for p in found:
         if letters - set(p):
             raise Undecided(f"{letters - set(p)} appear only in the second line")
-        if holds(other, p) is not True:
+        truth = holds(other, p)
+        if truth is False:
             return p
+        unclear |= truth is None
+    if unclear:
+        raise Undecided("the second line has no value at some solutions")
     return None
 
 
 def follows(before, after, _given):
     p = breaks(read_line(before), read_line(after))
     return p and {"at": show(p), "before": "true", "after": "false"}
+
+
+def worked(latex, point, borrowed=None):
+    """A line worked out exactly, the way the shared hint format writes it."""
+    def value(e):
+        return sp.simplify(sp.sympify(e).doit().subs(point))
+
+    if latex.startswith("="):
+        return [[borrowed, value(read(latex[1:]))]]
+    if not any(sign in latex for sign in ("=", "<", ">", r"\le ", r"\ge ")):
+        return [[value(read(latex))]]
+    return [[value(l), value(r)] for option in read_line(latex) for _, l, r in option]
 
 
 def reversible(before, after):

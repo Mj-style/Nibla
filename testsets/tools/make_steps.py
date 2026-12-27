@@ -11,10 +11,16 @@ import argparse
 import json
 import pathlib
 import random
+import re
+import uuid
 
 import steps_algebra as alg
 import steps_courses as crs
-from prover import Undecided, judge, reversible
+import sympy as sp
+
+from prover import Undecided, judge, reversible, worked
+from reader import symbol
+from writing import exact, tidy
 
 ROOT = pathlib.Path(__file__).parent.parent
 
@@ -30,54 +36,117 @@ SETS = [
 ]
 
 
+# Our names for mistakes, and the reason codes in the shared hint format.
+REASONS = {
+    "flipped-sign": "sign", "distributed-once": "expansion", "missing-middle-term": "expansion",
+    "squared-each-term": "expansion", "multiplied-one-term": "expansion", "moved-without-flipping": "moved-term",
+    "lost-solution": "lost-solution", "inequality-not-flipped": "inequality-direction", "wrong-arithmetic": "arithmetic",
+}
+# Rules whose second line carries on from the first, so it starts with an equals sign.
+CONTINUES = ("same-value", "antiderivative", "units")
+# Slips in these can be shown by putting numbers into both lines.
+BY_NUMBERS = ("same-value", "follows")
+
+
+def quote(name, k, latex):
+    """A line of math with an id, as the shared step format wants."""
+    return {"line": str(uuid.uuid5(uuid.NAMESPACE_URL, f"nibla-testset/{name}/{k}")), "latex": latex}
+
+
+def step_of(name, before, after, extra=(), **more):
+    lines = {"from": [before, *extra], "to": [after], **more}
+    k, out = 0, {}
+    for part, texts in lines.items():
+        out[part] = []
+        for t in texts:
+            out[part].append(quote(name, k, t))
+            k += 1
+    out["to"] = out["to"][0]
+    return out
+
+
+def proof_of(step, point):
+    """The proof in the shared hint format: numbers, and what every line comes to."""
+    point = {symbol(k): sp.sympify(v, locals={k: symbol(k)}) for k, v in point.items()}
+    out = {"values": {str(k): exact(v) for k, v in point.items()}}
+    out["from"] = [worked(q["latex"], point) for q in step["from"]]
+    for part in ("earlier", "beside"):
+        if part in step:
+            out[part] = [worked(q["latex"], point) for q in step[part]]
+    out["to"] = worked(step["to"]["latex"], point, borrowed=out["from"][0][-1][-1])
+
+    def spell(rows):
+        return [[tidy(exact(v)) for v in row] for row in rows]
+
+    out["values"] = {k: tidy(v) for k, v in out["values"].items()}
+    return {k: v if k == "values" else spell(v) if k == "to" else [spell(line) for line in v] for k, v in out.items()}
+
+
+def letters(latex):
+    return set(re.sub(r"\\[a-zA-Z]+|[^a-zA-Z]", "", latex)) - {"e"}
+
+
 def draw(template, rng):
     relation, before, after, slips, *given = template(rng)
-    return relation, before, after, slips, given[0] if given else []
+    slips = [tuple(tidy(t) if k else t for k, t in enumerate(slip)) for slip in slips]
+    return relation, tidy(before), tidy(after), slips, [tidy(g) for g in given[0]] if given else []
 
 
 def make(name, version, templates, correct, slips, seed):
     rng = random.Random(f"{seed}-{name}")
+    algebra = version in (16, 25)
     seen, out = set(), []
-    for expect, wanted in (("correct", correct), ("slip", slips)):
+    for verdict, wanted in (("holds", correct), ("slip", slips)):
         kept = tried = 0
         while kept < wanted:
             template = templates[tried % len(templates)]
             tried += 1
             if tried > 60 * wanted:
-                raise SystemExit(f"{name}: templates ran out at {kept} {expect} steps")
-            relation, before, after, wrong, given = draw(template, rng)
-            kind = template.__name__.split("_", 1)[-1] if templates not in (alg.SIGNS, alg.EQUATIONS) else template.__name__
-            step = {"id": "", "version": version, "topic": kind.replace("_", "-"), "expect": expect,
-                    "relation": relation, "before": before, "after": after}
-            if given:
-                step["given"] = given
-            if expect == "slip":
-                if not wrong:
-                    continue
-                step["slip"], step["after"], *changed = rng.choice(wrong)
-                if changed:  # the slip is in the first line, so there is no corrected second line
-                    step["before"] = changed[0]
-                else:
-                    step["corrected"] = after
-            key = (step["before"], step["after"])
-            if key in seen or key[0] == key[1]:
-                continue
-            fault = judge(relation, before, after, given)
+                raise SystemExit(f"{name}: templates ran out at {kept} {verdict} steps")
+            rule, before, right, wrong, given = draw(template, rng)
+            topic = template.__name__ if algebra else template.__name__.split("_", 1)[1]
+            fault = judge(rule, before, right, given)
             if fault:
-                raise SystemExit(f"{template.__name__} wrote a wrong step: {before} -> {after}: {fault}")
-            if expect == "slip":
+                raise SystemExit(f"{template.__name__} wrote a wrong step: {before} -> {right}: {fault}")
+            first, second, mistake = before, right, None
+            if verdict == "slip":
+                mistake, second, *changed = rng.choice(wrong)
+                first = changed[0] if changed else before
+            if (first, second, *given) in seen or first == second:
+                continue
+            if mistake:
                 try:
-                    step["proof"] = judge(relation, step["before"], step["after"], given)
+                    evidence = judge(rule, first, second, given)
                 except Undecided:
                     continue
-                if not step["proof"]:
+                if not evidence:
                     continue
-            elif relation == "follows" and not reversible(before, after):
-                step["adds_solutions"] = True
-            seen.add(key)
+                # A slip that makes a letter vanish must be "unsure", so it can't be in this set.
+                if algebra and r"\begin" not in first and not (
+                        letters(first) == letters(second) == set(evidence["at"])):
+                    continue
+            seen.add((first, second, *given))
             kept += 1
-            step["id"] = f"{name}-{'c' if expect == 'correct' else 's'}{kept:03}"
-            out.append(step)
+            sign = "=" if rule in CONTINUES else ""
+            record = {"id": f"{name}-{'c' if verdict == 'holds' else 's'}{kept:03}", "version": version,
+                      "topic": topic.replace("_", "-"), "rule": rule}
+            is_note = rule == "row-equivalent"  # a label such as R_1 -> R_1 + 2R_2, not a line of math
+            record["step"] = step_of(record["id"], first, sign + second, () if is_note else given)
+            if is_note:
+                record["note"] = given[0]
+            record["verdict"] = verdict
+            if mistake:
+                record["reason"] = REASONS.get(mistake, "other")
+                record["mistake"] = mistake
+                if rule in BY_NUMBERS:
+                    record["proof"] = proof_of(record["step"], evidence["at"])
+                else:
+                    record["evidence"] = evidence
+                if first == before:
+                    record["fix"] = sign + right
+            elif rule == "follows" and not reversible(before, right):
+                record["adds_solutions"] = True
+            out.append(record)
     return out
 
 
