@@ -44,17 +44,50 @@ for (const [what, change, complaint] of wrong) {
   });
 }
 
-test('rejects a proof when another case covers the numbers', () => {
-  const hint = structuredClone(hints[1]);
-  hint.step.beside[0].latex = 'x=-2';
-  hint.proof.beside = [[['-2', '-2']]];
-  assert.match(proofProblems(hint).join('\n'), /covers these numbers/);
-});
+// A step, numbers for it, and what each line comes to. Lines are joined by arrows in the test name.
+const replay = (from, to, values, fromWorked, toWorked, more = {}) => {
+  const quote = (latex) => ({ latex });
+  const step = { from: from.map(quote), to: quote(to) };
+  const proof = { values, from: fromWorked, to: toWorked };
+  for (const [group, [lines, worked]] of Object.entries(more)) {
+    step[group] = lines.map(quote);
+    proof[group] = worked;
+  }
+  return proofProblems({ step, proof }).join('\n');
+};
 
-test('setting an expression equal to something is not a slip', () => {
-  const hint = structuredClone(hints[0]);
-  hint.step.from[0].latex = 'x^{2}-4';
-  hint.step.to.latex = 'x^{2}-4=0';
-  hint.proof = { values: { x: '3' }, from: [[['5']]], to: [['5', '0']] };
-  assert.match(proofProblems(hint).join('\n'), /does not continue/);
-});
+const realSlips = [
+  [['\\begin{cases}x+y=3\\\\x-y=1\\end{cases}'], 'x=1', { x: '2', y: '1' }, [[['3', '3'], ['1', '1']]], [['2', '1']]],
+  [['x+y=3', 'x-y=1'], '2x=5', { x: '2', y: '1' }, [[['3', '3']], [['1', '1']]], [['4', '5']]],
+  [['x^{2}=2'], 'x=2', { x: '-\\sqrt{2}' }, [[['2', '2']]], [['-\\sqrt{2}', '2']]],
+  [['x^{2}=9'], 'x=\\pm2', { x: '3' }, [[['9', '9']]], [['3', '2'], ['3', '-2']]],
+  [['a(b+c)'], '=ab+c', { a: '2', b: '1', c: '1' }, [[['4']]], [['4', '3']]],
+  [['f(x)=(x+1)^{2}'], '=x^{2}+1', { x: '1', 'f(x)': '4' }, [[['4', '4']]], [['4', '2']]],
+  [['y=2(x+3)'], '=2x+5', { x: '1', y: '8' }, [[['8', '8']]], [['8', '7']]],
+  [['y=2x+3'], 'x=\\frac{y+3}{2}', { x: '0', y: '3' }, [[['3', '3']]], [['0', '3']]],
+];
+for (const [from, to, ...rest] of realSlips) {
+  test(`confirms a real slip: ${from.join(' and ')} then ${to}`, () => assert.equal(replay(from, to, ...rest), ''));
+}
+
+// Correct work, or work we can't judge. No numbers may turn any of these into a slip.
+const notSlips = [
+  ['a second case covers it', ['x^{2}=4'], 'x=2', { x: '-2' }, [[['4', '4']]], [['-2', '2']], /covers these/, { beside: [['x=-2'], [[['-2', '-2']]]] }],
+  ['an extra root was dropped', ['(x-2)(x+1)=0'], 'x=2', { x: '-1' }, [[['0', '0']]], [['-1', '2']], /is false/, { earlier: [['\\sqrt{x+2}=x'], [[['1', '-1']]]] }],
+  ['plus or minus is right', ['x^{2}=4'], 'x=\\pm2', { x: '2' }, [[['4', '4']]], [['2', '2'], ['2', '-2']], /is true/],
+  ['an expression is set to zero', ['x^{2}-4'], 'x^{2}-4=0', { x: '3' }, [[['5']]], [['5', '0']], /does not continue/],
+  ['numbers are put into an expression', ['x=2'], 'x^{2}+1', { x: '2' }, [[['2', '2']]], [['5']], /bare/],
+  ['an equation is loosely continued', ['2x+6=10'], '=2x', { x: '2' }, [[['10', '10']]], [['10', '4']], /not a definition/],
+  ['an inequality is loosely continued', ['x<5'], '=3', { x: '2' }, [[['2', '5']]], [['5', '3']], /not a definition/],
+  ['a new variable appears', ['2x+6=10'], 'y=x+1', { x: '2', y: '0' }, [[['10', '10']]], [['0', '3']], /new variable/],
+  ['an intercept is found', ['y=2x+3'], 'x=0', { x: '1', y: '5' }, [[['5', '5']]], [['1', '0']], /loses y/],
+  ['a critical point is found', ['y=x^{2}-4x'], '2x-4=0', { x: '1', y: '-3' }, [[['-3', '-3']]], [['-2', '0']], /loses y/],
+  ['a number is put in for x', ['x^{2}+1'], '=2^{2}+1', { x: '1' }, [[['2']]], [['2', '5']], /loses x/],
+  ['an inverse is set up', ['y=2x+3'], 'x=2y+3', { x: '1', y: '5' }, [[['5', '5']]], [['1', '13']], /swaps/],
+  ['a derivative is taken', ['y=x^{2}'], '\\frac{dy}{dx}=2x', { x: '1', y: '1' }, [[['1', '1']]], [['0', '2']], /unsure for now/],
+  ['the numbers are rounded', ['x^{5}-x-1=0'], 'x=1', { x: '1.1673039782614187' }, [[['0', '0']]], [['1.1673039782614187', '1']], /exact/],
+  ['the numbers are only nearly right', ['x^{2}=0'], 'x=0', { x: '\\frac{1}{100000}' }, [[['0', '0']]], [['\\frac{1}{100000}', '0']], /is false/],
+];
+for (const [what, from, to, values, fromWorked, toWorked, complaint, more] of notSlips) {
+  test(`never a slip when ${what}`, () => assert.match(replay(from, to, values, fromWorked, toWorked, more), complaint));
+}

@@ -12,8 +12,8 @@ Everything is JSON, so Swift, Rust, JavaScript and a person can all read it. The
 
 To test the formats: `npm ci && npm test`. To check your own page: `node validate.mjs page.json`.
 
-- `validate.mjs` finds mistakes in how a page or hint is put together. It doesn't redo any math.
-- `proof.mjs` redoes the math in a hint's proof. **The math team must run every hint its checker makes through both.**
+- `validate.mjs` finds mistakes in how a page or hint is put together, such as a hint that leaves out a line it depends on. It doesn't redo any math.
+- `proof.mjs` redoes the math in a hint's proof, and rejects the `unsure` cases below. **The math team must run every hint its checker makes through both.**
 
 ## Rules for all three
 
@@ -101,13 +101,14 @@ A range such as `[2, 3]` marks part of the LaTeX. It counts characters from 0 an
 
 [examples/latex.json](examples/latex.json) lists forms Compute Engine reads correctly, and the tests run every one. Leave out `$` signs. For ODEs write `y(x)`, not plain `y`.
 
-It also lists **traps**, which the engine misreads. Three are misread without any error, so the math team must handle them before checking anything:
+It also lists **traps**, which the engine misreads. Four are misread without any error, so the math team must handle them before checking anything:
 
 | Written | What the engine does |
 | --- | --- |
 | `x=\pm2` | Reads 0 give or take 2, as a measurement |
 | `a(b+c)` | Reads a function called a |
 | `\vec{a}\times\vec{b}` | Reads the same as a dot product |
+| `\frac{dy}{dx}=2x` | Treats y as a constant, so the left side becomes 0 |
 | `=2x+6`, `\approx0.5` | Reports an error, because the left side is missing |
 | `\nabla f` | Reports an error |
 
@@ -125,7 +126,7 @@ A step quotes the LaTeX of each line, so a hint can tell when it's out of date. 
 
 ### The proof
 
-A hint can't exist without numbers that prove it. `values` holds the number tried for each variable. `from` and `to` hold what each line came to:
+A hint can't exist without numbers that prove it. `values` holds the number tried for each variable, or for a name like `f(x)`. `from` and `to` hold what each line came to:
 
 > 2(x-3) = 10, then 2x+6 = 10. Try x = 8: the first line gives 10 = 10, but the second gives 22 = 10.
 
@@ -152,15 +153,19 @@ One false alarm costs more trust than one missed slip, so the checker stays quie
 | A bare expression is followed by a full equation | `x^{2}-4`, then `x^{2}-4=0` |
 | The new line starts with a relation, and the first line in `from` is an inequality, or an equation whose left side is more than a name like `y` or `f(x)` | `2x+6=10`, then `=2x` |
 | The new line has a variable that `from` doesn't | `2x+6=10`, then `y=x+1` |
-| The new line picks a value, and `from` has other variables | `y=2x+3`, then `x=0` |
+| The new line loses a variable. This is fine when `from` has several lines or a system | `y=2x+3`, then `x=0` for an intercept. `x^{2}+1`, then `=2^{2}+1` |
+| The new line swaps two variables | `y=2x+3`, then `x=2y+3` for an inverse |
+| Any line has a derivative, integral, limit or cross product. Versions 33 to 36 will add these | `y=x^{2}`, then `\frac{dy}{dx}=2x` |
 | The page defines a variable in the step, but `follows` doesn't name that line | `a=5` higher up |
 | A side has no real value, such as division by zero. Use complex numbers only if the work has an i | `x^{3}=8` has complex roots, so ignore them |
 | The numbers can't be written exactly | A solution of `x^{5}-x-1=0` |
 | The slip is inside a line that follows nothing | `2(x-3)=2x-3` on its own |
 
+**Work further up** matters too. From √(x+2) = x, a writer may reach (x-2)(x+1) = 0 and then rightly drop x = -1. So `earlier` lists every full equation or inequality above `from` in the same work, and the numbers must make those true as well. After one slip, later steps often become `unsure` until it's fixed.
+
 **Separate cases** need care. After x² = 4, a writer may put x = 2 on one line and x = -2 on the next. When several lines follow the same lines, `beside` lists the others, and it's a slip only if they are all false too. When such a line is added, check its neighbors again, because an earlier hint may no longer be true.
 
-These rules can be loosened later without changing the format.
+These rules miss some real slips on purpose. They can be loosened later without changing the format.
 
 ### What the writer reads
 

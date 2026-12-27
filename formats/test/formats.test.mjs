@@ -38,6 +38,16 @@ const breaks = [
   ['typed-slip', 'two hints on one line', (p) => p.hints.push({ ...p.hints[0], id: otherId }), /already has a hint/],
   ['typed-slip', 'a hint naming the wrong page', (p) => (p.hints[0].step.from[0].page = otherId), /no longer matches/],
   ['more-slips', 'a hint that misses another case', (p) => { delete p.hints[0].step.beside; delete p.hints[0].proof.beside; }, /beside/],
+  ['typed-slip', 'a hint that ignores an equation further up', (p) => {
+    p.lines.push({ ...p.lines[0], id: otherId, reading: { latex: '2x-6=10' } });
+    p.items.push({ kind: 'line', line: otherId });
+    p.lines[0].follows = [{ line: otherId }];
+  }, /earlier must list/],
+  ['more-slips', 'a hint that ignores a definition on the page', (p) => {
+    p.lines[5].follows.pop();
+    p.hints[1].step.from.pop();
+    p.hints[1].proof.from.pop();
+  }, /defines a/],
 ];
 for (const [name, what, change, complaint] of breaks) {
   test(`catches ${what}`, () => {

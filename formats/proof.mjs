@@ -1,103 +1,123 @@
-// Redoes the math in a hint's proof with Compute Engine.
-// Every checker's hints must pass this. It is a test tool, not the checker.
+// Redoes the math in a hint's proof with Compute Engine, and rejects steps the
+// README says must be `unsure`. Every checker's hints must pass this.
+// It is a test tool, not the checker: it can't find slips, only confirm them.
 import { ComputeEngine } from '@cortex-js/compute-engine';
+import { definedName, isBare, isContinued, isStatement, readLine } from './latex.mjs';
 
+// 100 digits, so rounding can't be mistaken for a real difference.
 const engine = new ComputeEngine();
-const relation = /^(?:=|<|>|\\leq?|\\geq?|\\neq?)$/;
-const holds = {
-  '=': (a, b) => close(a, b),
-  '<': (a, b) => a < b && !close(a, b),
-  '>': (a, b) => a > b && !close(a, b),
-  '\\le': (a, b) => a < b || close(a, b),
-  '\\ge': (a, b) => a > b || close(a, b),
-  '\\ne': (a, b) => !close(a, b),
-};
-const close = (a, b) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
+engine.precision = 100;
+engine.tolerance = 1e-60;
 
-/** Splits LaTeX wherever `isSplit` matches outside braces and brackets. */
-function split(latex, isSplit) {
-  const pieces = [''];
-  const splitters = [];
-  let depth = 0;
-  for (const [token] of latex.matchAll(/\\(?:begin|end)\{[^}]*\}|\\[a-zA-Z]+|\\.|./g)) {
-    if (/^(?:[{([]|\\begin\{.*)$/.test(token)) depth += 1;
-    if (/^(?:[})\]]|\\end\{.*)$/.test(token)) depth -= 1;
-    if (depth === 0 && isSplit(token)) {
-      splitters.push(token);
-      pieces.push('');
-    } else pieces[pieces.length - 1] += token;
-  }
-  return { pieces: pieces.map((p) => p.trim()), splitters };
-}
+const notYet = /\\frac\{(?:d|\\partial)|\\partial|\\int|\\iint|\\oint|\\lim|'|\\nabla|\\approx|\\times/;
+const functions = new Set(['f', 'g', 'h', 'y', 'F', 'G', 'H']);
 
-/** The relations in a line, and whether all of them must be true or just one. */
-function readLine(latex) {
-  const system = latex.match(/^\\begin\{cases\}(.*)\\end\{cases\}$/);
-  const parts = system
-    ? split(system[1], (t) => t === '\\\\').pieces.filter(Boolean)
-    : split(latex, (t) => t === '\\lor').pieces;
-  return {
-    every: Boolean(system),
-    relations: parts.map((part) => {
-      const { pieces, splitters } = split(part, (t) => relation.test(t));
-      return { sides: pieces, signs: splitters.map((s) => s.replace(/^(\\[lgn]e)q$/, '$1')) };
-    }),
-  };
-}
-
-function number(latex, values = {}) {
+function parse(latex) {
   const parsed = engine.parse(latex);
   if (!parsed.isValid) throw new Error(`the engine can't read ${latex}`);
-  for (const name of parsed.unknowns) if (!(name in values)) throw new Error(`no value for ${name}`);
-  const result = parsed.subs(values).N();
-  if (!Number.isFinite(result.re) || result.im !== 0) throw new Error(`${latex} is not a real number here`);
-  return result.re;
+  return parsed;
 }
 
-const isTrue = ({ sides, signs }) => signs.every((sign, i) => holds[sign](sides[i], sides[i + 1]));
+/** Makes a(b+c) a product, and gives each f(x) in the proof a plain name. */
+function plain(latex, calls) {
+  let text = latex;
+  calls.forEach((call, i) => (text = text.replaceAll(call, `Q_{${i}}`)));
+  return text.replace(/(^|[^\\a-zA-Z]|(?<!\\[a-zA-Z]*)[a-zA-Z])([a-zA-Z])\(/g, (all, before, letter) =>
+    functions.has(letter) ? all : `${before}${letter}\\cdot(`,
+  );
+}
+
+function difference(a, b) {
+  const { re, im } = parse(`(${a})-(${b})`).N();
+  if (!Number.isFinite(re) || im !== 0) throw new Error(`${a} or ${b} is not a real number`);
+  if (Math.abs(re) < 1e-50) return 0;
+  if (Math.abs(re) < 1e-30) throw new Error(`${a} and ${b} are too close to tell apart`);
+  return re;
+}
+
+const holds = {
+  '=': (d) => d === 0,
+  '<': (d) => d < 0,
+  '>': (d) => d > 0,
+  '\\le': (d) => d <= 0,
+  '\\ge': (d) => d >= 0,
+  '\\ne': (d) => d !== 0,
+};
+const isTrue = ({ sides, signs }) => signs.every((sign, i) => holds[sign](difference(sides[i], sides[i + 1])));
+
+function unsureReasons({ from, to }, unknowns, symbolOf) {
+  const found = [];
+  const [before] = from;
+  const known = new Set(from.flatMap((quote) => [...unknowns(quote.latex)]));
+  const used = unknowns(to.latex);
+  if (isBare(to.latex)) found.push('the new line is a bare expression');
+  if (isBare(before.latex) && isStatement(to.latex)) found.push('a full equation does not continue a bare expression');
+  if (isContinued(to.latex) && isStatement(before.latex) && !definedName(before.latex)) {
+    found.push('the new line continues an equation that is not a definition');
+  }
+  if ([...used].some((v) => !known.has(v))) found.push('the new line has a new variable');
+  const single = from.length === 1 && !readLine(before.latex).every;
+  // In y=2(x+3), then =2x+5, the y is still there, on the left.
+  const defined = isContinued(to.latex) && definedName(before.latex);
+  const lost = [...known].filter((v) => !used.has(v) && !(defined && v === symbolOf(defined)));
+  if (single && lost.length) found.push(`the new line loses ${lost.join(' and ')}`);
+  if (single && used.size === 2) {
+    const [a, b] = used;
+    const swapped = to.latex.replace(/\\[a-zA-Z]+|./g, (t) => (t === a ? b : t === b ? a : t));
+    if (swapped === before.latex) found.push(`the new line swaps ${a} and ${b}`);
+  }
+  return found;
+}
 
 export function proofProblems({ step, proof }) {
-  const found = [];
-  const values = {};
-  try {
-    for (const [name, value] of Object.entries(proof.values)) values[engine.parse(name).symbol] = engine.number(number(value));
+  const beside = step.beside ?? [];
+  const earlier = step.earlier ?? [];
+  const everyLine = [...step.from, ...earlier, ...beside, step.to];
+  const skipped = everyLine.filter((quote) => notYet.test(quote.latex));
+  if (skipped.length) return skipped.map((quote) => `${quote.latex} is a kind of math that must be unsure for now`);
 
-    // Works a line out and compares it with the numbers written in the proof.
-    const work = (quote, written, before) => {
-      const line = readLine(quote.latex);
-      const worked = line.relations.map(({ sides, signs }) => ({
-        signs,
-        sides: sides.map((side, i) => {
-          if (side || i > 0) return number(side, values);
-          if (before === undefined) throw new Error(`${quote.latex} starts with a relation but nothing comes before it`);
-          return before;
-        }),
-      }));
-      const matches =
-        worked.length === written.length &&
-        worked.every(({ sides }, i) => sides.length === written[i].length && sides.every((side, j) => close(side, number(written[i][j]))));
-      if (!matches) found.push(`${quote.latex} does not come to what the proof says`);
-      return { ...line, worked, true: line.every ? worked.every(isTrue) : worked.some(isTrue) };
+  const found = [];
+  try {
+    const calls = Object.keys(proof.values).filter((key) => key.includes('('));
+    const values = {};
+    for (const [key, value] of Object.entries(proof.values)) {
+      if (/\.|\\cdot\s*10\^/.test(value)) found.push(`${value} should be exact, such as a fraction`);
+      values[parse(plain(key, calls)).symbol] = parse(value);
+    }
+    const read = (side) => parse(plain(side, calls));
+    const unknowns = (latex) => new Set(readLine(latex).relations.flatMap((r) => r.sides.filter(Boolean).flatMap((s) => read(s).unknowns)));
+    const work = (side) => {
+      const parsed = read(side);
+      for (const v of parsed.unknowns) if (!(v in values)) throw new Error(`no value for ${v}`);
+      const { latex } = parsed.subs(values);
+      difference(latex, '0');
+      return latex;
     };
 
-    const [to, ...beside] = [step.to, ...(step.beside ?? [])];
-    // A first line that itself starts with a relation has lost its left side, so only its own values count.
-    const from = step.from.map((quote, i) => {
-      const leading = readLine(quote.latex).relations[0].sides[0] === '';
-      return work(quote, proof.from[i], leading ? number(proof.from[i][0][0]) : undefined);
-    });
+    // Works a line out and compares it with the numbers written in the proof.
+    const redo = (quote, written, borrowed) => {
+      const { every, relations } = readLine(quote.latex);
+      const worked = relations.map(({ sides, signs }) => ({ signs, sides: sides.map((side) => (side ? work(side) : borrowed)) }));
+      const matches =
+        worked.length === written.length &&
+        worked.every(({ sides }, i) => sides.length === written[i].length && sides.every((side, j) => difference(side, written[i][j]) === 0));
+      if (!matches) found.push(`${quote.latex} does not come to what the proof says`);
+      return { last: worked.at(-1).sides.at(-1), true: every ? worked.every(isTrue) : worked.some(isTrue) };
+    };
+
+    found.push(...unsureReasons(step, unknowns, (name) => read(name).symbol));
+    // If the first line itself starts with a relation, its left side is taken from the proof.
+    const from = step.from.map((quote, i) => redo(quote, proof.from[i], proof.from[i][0][0]));
     from.forEach((line, i) => {
       if (!line.true) found.push(`${step.from[i].latex} is false for these numbers`);
     });
-    const last = from[0].worked.at(-1).sides.at(-1);
-    beside.forEach((quote, i) => {
-      if (work(quote, proof.beside[i], last).true) found.push(`${quote.latex} covers these numbers`);
+    earlier.forEach((quote, i) => {
+      if (!redo(quote, proof.earlier[i]).true) found.push(`${quote.latex} is false for these numbers`);
     });
-    const result = work(to, proof.to, last);
-    if (result.true) found.push(`${to.latex} is true for these numbers`);
-    if (from[0].worked[0].signs.length === 0 && result.relations[0].sides[0] !== '') {
-      found.push(`${to.latex} does not continue the expression before it`);
-    }
+    beside.forEach((quote, i) => {
+      if (redo(quote, proof.beside[i], from[0].last).true) found.push(`${quote.latex} covers these numbers`);
+    });
+    if (redo(step.to, proof.to, from[0].last).true) found.push(`${step.to.latex} is true for these numbers`);
   } catch (error) {
     found.push(error.message);
   }

@@ -30,6 +30,7 @@
     ["x=\\pm2", "Equal", "Read as a measurement, 0 give or take 2. Rewrite as x=2\\lor x=-2 before parsing."],
     ["a(b+c)", "a", "Read as a function called a, not a times (b+c)."],
     ["\\vec{a}\\times\\vec{b}", "Multiply", "Read the same as the dot product, so the cross product is lost."],
+    ["\\frac{dy}{dx}=2x", "Equal", "Reads y as a constant, so the derivative comes out as 0. Say that y depends on x."],
     ["\\nabla f", "Tuple", "Not understood."]
   ]
 }

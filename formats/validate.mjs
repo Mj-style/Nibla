@@ -5,6 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import Ajv2020 from 'ajv/dist/2020.js';
+import { definedName, isStatement, tokens } from './latex.mjs';
 
 const ajv = new Ajv2020({ allErrors: true });
 for (const name of ['page', 'line', 'hint', 'check']) {
@@ -51,7 +52,7 @@ export function rangeProblem([start, end], latex) {
   let at = 0;
   const open = [];
   const edges = new Set([0]);
-  for (const [token] of latex.matchAll(/\\(?:begin|end)\{[^}]*\}|\\[a-zA-Z]+|\\.|./g)) {
+  for (const token of tokens(latex)) {
     if (at >= start && at < end) {
       if (token === '{' || token.startsWith('\\begin{')) open.push(token);
       if (token === '}' && open.pop() !== '{') return 'closes a brace it did not open';
@@ -69,7 +70,7 @@ export function hintProblems(hint) {
   if (shape.length) return shape;
   const found = [];
   const { step, proof } = hint;
-  const quotes = [...step.from, ...(step.beside ?? []), step.to];
+  const quotes = [...step.from, ...(step.earlier ?? []), ...(step.beside ?? []), step.to];
   if (new Set(quotes.map((q) => q.line)).size !== quotes.length) found.push(`hint ${hint.id}: the step uses a line twice`);
   for (const part of hint.parts) {
     const quote = quotes.find((q) => q.line === part.line);
@@ -79,8 +80,9 @@ export function hintProblems(hint) {
       if (problem) found.push(`hint ${hint.id}: a part ${problem}`);
     }
   }
-  if (proof.from.length !== step.from.length) found.push(`hint ${hint.id}: the proof needs one entry for each line in from`);
-  if ((proof.beside ?? []).length !== (step.beside ?? []).length) found.push(`hint ${hint.id}: the proof needs one entry for each line in beside`);
+  for (const group of ['from', 'earlier', 'beside']) {
+    if ((proof[group] ?? []).length !== (step[group] ?? []).length) found.push(`hint ${hint.id}: the proof needs one entry for each line in ${group}`);
+  }
   return found;
 }
 
@@ -139,11 +141,11 @@ export function pageProblems(page) {
   const marked = new Set();
   for (const hint of page.hints) {
     found.push(...hintProblems(hint));
-    const { from, beside = [], to } = hint.step;
+    const { from, earlier = [], beside = [], to } = hint.step;
     if (marked.has(to.line)) found.push(`hint ${hint.id}: line ${to.line} already has a hint`);
     marked.add(to.line);
     if (to.page) found.push(`hint ${hint.id}: belongs on the page that holds its last line`);
-    for (const quote of [...from, ...beside, to]) {
+    for (const quote of [...from, ...earlier, ...beside, to]) {
       if (quote.page === page.id) found.push(`hint ${hint.id}: leave out page when the line is on this page`);
       if (quote.page) continue;
       const line = lines.get(quote.line);
@@ -158,21 +160,36 @@ export function pageProblems(page) {
     if (names(others.map((l) => ({ line: l.id }))).sort().join() !== names(beside).sort().join()) {
       found.push(`hint ${hint.id}: beside must list the other lines that follow the same lines`);
     }
+
+    const above = [...ancestors(from, lines)].filter((id) => !from.some((quote) => quote.line === id));
+    const latexOf = (id) => lines.get(id)?.reading?.latex;
+    const missing = above.filter((id) => latexOf(id) && isStatement(latexOf(id)) && !earlier.some((quote) => quote.line === id));
+    if (missing.length) found.push(`hint ${hint.id}: earlier must list line ${missing.join(', ')}`);
+
+    const stepLines = new Set([...from, ...earlier, ...beside, to].map((quote) => quote.line));
+    for (const other of page.lines) {
+      const defined = other.follows.length === 0 && other.reading && definedName(other.reading.latex);
+      if (defined && !stepLines.has(other.id) && [...from, to].some((quote) => tokens(quote.latex).includes(defined))) {
+        found.push(`hint ${hint.id}: line ${other.id} defines ${defined}, but the step does not follow it`);
+      }
+    }
   }
   return found;
 }
 
-function followsItself(line, lines) {
+const followsItself = (line, lines) => ancestors(line.follows, lines).has(line.id);
+
+/** Every line reached by following `refs` back up the page. */
+function ancestors(refs, lines) {
   const seen = new Set();
-  const queue = line.follows.map((r) => r.line);
+  const queue = refs.map((r) => r.line);
   while (queue.length) {
     const id = queue.pop();
-    if (id === line.id) return true;
     if (seen.has(id)) continue;
     seen.add(id);
     queue.push(...(lines.get(id)?.follows ?? []).map((r) => r.line));
   }
-  return false;
+  return seen;
 }
 
 // node validate.mjs page.json [more.json]
