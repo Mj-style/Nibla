@@ -1,0 +1,8 @@
+{
+  "name": "nibla-math",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": "./src/calculate.mjs",
+  "scripts": { "test": "node --test" }
+}

@@ -1,0 +1,205 @@
+"""Makes random problems, and checks that Nibla and SymPy give the same exact answers.
+
+Each problem is built twice, as LaTeX for Nibla and as a SymPy expression, so
+neither engine has to trust how the other one reads LaTeX.
+
+    python compare_with_sympy.py [how many] [seed]
+"""
+import json
+import random
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import sympy as sp
+
+LETTERS = sp.symbols("a b k x y z")
+ANSWER_NAMES = {str(s): s for s in (*LETTERS, sp.Symbol("w"))}
+
+
+def read_answer(text):
+    """Reads the small set of LaTeX that Nibla writes in answers."""
+    parts = re.findall(r"\\[a-zA-Z]+|\d+|\S", text)
+
+    def total():
+        value = 0
+        while parts and parts[0] not in ("}", "]"):
+            sign = 1
+            if parts[0] in "+-":
+                sign = -1 if parts.pop(0) == "-" else 1
+            product = sp.Integer(sign)
+            while parts and parts[0] not in ("}", "]", "+", "-"):
+                product *= factor()
+            value += product
+        return value
+
+    def braces():
+        assert parts.pop(0) == "{"
+        value = total()
+        assert parts.pop(0) == "}"
+        return value
+
+    def factor():
+        part = parts.pop(0)
+        if part == r"\frac":
+            top = braces()
+            value = top / braces()
+        elif part == r"\sqrt":
+            index = 2
+            if parts[0] == "[":
+                parts.pop(0)
+                index = int(parts.pop(0))
+                assert parts.pop(0) == "]"
+            value = sp.root(braces(), index)
+        elif part == r"\pi":
+            value = sp.pi
+        else:
+            value = sp.Integer(part) if part.isdigit() else ANSWER_NAMES[part]
+        if parts and parts[0] == "^":
+            parts.pop(0)
+            value **= braces()
+        return value
+
+    return total()
+
+
+def is_zero(expression):
+    if expression == 0:
+        return True
+    expression = sp.expand(expression)
+    if expression.free_symbols:
+        expression = sp.cancel(sp.together(expression))
+        return expression == 0 or sp.radsimp(sp.simplify(expression)) == 0
+    # Exact comparison of roots is slow in SymPy, so compare 60 digits instead.
+    return abs(sp.N(expression, 80, maxn=2000)) < sp.Float("1e-60")
+
+
+def expression(depth, letters, roots):
+    """A random expression as (LaTeX, SymPy, whether it is a sum)."""
+    if depth == 0:
+        kind = random.random()
+        if letters and kind < 0.45:
+            letter = random.choice(letters)
+            return str(letter), letter, False
+        if roots and kind < 0.75:
+            if random.random() < 0.15:
+                return r"\pi", sp.pi, False
+            inside = random.randint(2, 50)
+            if random.random() < 0.3:
+                return rf"\sqrt[3]{{{inside}}}", sp.cbrt(inside), False
+            return rf"\sqrt{{{inside}}}", sp.sqrt(inside), False
+        if kind < 0.85:
+            number = random.randint(0, 12)
+            return str(number), sp.Integer(number), False
+        hundredths = random.randint(1, 999)
+        return f"{hundredths // 100}.{hundredths % 100:02d}", sp.Rational(hundredths, 100), False
+    left, a, left_sum = expression(depth - 1, letters, roots)
+    kind = random.choice(["+", "-", "*", "frac", "negate", "power"])
+    if kind == "power":
+        n = random.choice([-2, -1, 0, 2, 3]) if depth < 3 else 2
+        undefined = a is sp.nan or (n <= 0 and is_zero(a))
+        return rf"\left({left}\right)^{{{n}}}", sp.nan if undefined else a**n, False
+    if kind == "negate":
+        return rf"-\left({left}\right)", -a, True
+    right, b, right_sum = expression(random.randint(0, depth - 1), letters, roots)
+    if kind == "frac":
+        return rf"\frac{{{left}}}{{{right}}}", sp.nan if b is sp.nan or is_zero(b) else a / b, False
+    if kind == "*":
+        wrap = lambda latex, is_sum: f"({latex})" if is_sum else latex
+        return rf"{wrap(left, left_sum)}\cdot {wrap(right, right_sum)}", a * b, False
+    right = f"({right})" if right_sum else right
+    return f"{left}{kind}{right}", a + b if kind == "+" else a - b, True
+
+
+def check_expression(problem, reply):
+    latex, value = problem
+    if value is sp.nan:
+        return "ok" if reply.get("problem") == "undefined" else "answered something undefined"
+    if "problem" in reply:
+        # The engine may give up on something huge.
+        return "gave up" if reply["problem"] == "too-big" else f"refused as {reply['problem']}"
+    return "ok" if is_zero(read_answer(reply["latex"][1:]) - value) else "wrong"
+
+
+def number(simple):
+    top = random.randint(-9, 9)
+    return sp.Rational(top, 1 if simple or random.random() < 0.7 else random.randint(2, 9))
+
+
+def linear_system():
+    """Equations as LaTeX and SymPy. About a third have no solution or endless ones."""
+    size = random.choice([2, 2, 3, 3, 4])
+    unknowns = list(sp.symbols("x y z w")[:size])
+    count = size + random.choice([0, 0, 0, -1, 1])
+    parameter = random.random() < 0.2 and size == 2
+    rows = [[number(False) for _ in range(size + 1)] for _ in range(max(count, 1))]
+    if parameter:
+        for _ in range(random.randint(1, 3)):
+            random.choice(rows)[random.randint(0, size)] = sp.Symbol(random.choice("ak"))
+    if len(rows) > 1 and random.random() < 0.35:
+        times = random.randint(-3, 3)
+        rows[-1] = [rows[0][i] * times + (rows[1][i] if len(rows) > 2 else 0) for i in range(size + 1)]
+        if random.random() < 0.5:
+            rows[-1][-1] += random.randint(1, 5)
+    lines = []
+    for row in rows:
+        left = "+".join(f"({sp.latex(c)}){u}" for c, u in zip(row, unknowns))
+        lines.append(f"{left}={sp.latex(row[-1])}")
+    return lines, rows, unknowns
+
+
+def check_system(problem, reply):
+    lines, rows, unknowns = problem
+    if "problem" in reply:
+        return f"refused as {reply['problem']}"
+    a, b = sp.Matrix([r[:-1] for r in rows]), sp.Matrix([r[-1] for r in rows])
+    rank = a.rank(simplify=True)
+    if a.row_join(b).rank(simplify=True) > rank:
+        return "ok" if reply["outcome"] == "none" else "missed that nothing solves it"
+    expected = "one" if rank == len(unknowns) else "infinite"
+    if reply["outcome"] != expected or len(reply["free"]) != len(unknowns) - rank:
+        return f"said {reply['outcome']}, not {expected}"
+    text = re.sub(r"\\(begin|end)\{cases\}", "", reply["latex"] or "")
+    found = dict(line.split("=") for line in text.split("\\\\") if line)
+    values = [read_answer(found[str(u)]) if str(u) in found else u for u in unknowns]
+    if {str(u) for u in unknowns} - set(found) != set(reply["free"]):
+        return "free letters don't match"
+    for part in a * sp.Matrix(values) - b:
+        if not is_zero(part):
+            return "wrong"
+    return "ok"
+
+
+def main():
+    count = int(sys.argv[1]) if len(sys.argv) > 1 else 1500
+    random.seed(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
+    problems = []
+    for i in range(count):
+        kind = i % 4
+        if kind == 3:
+            system = linear_system()
+            request = {"asked": "solve", "lines": system[0]}
+            problems.append((request, check_system, system))
+            continue
+        latex, value, _ = expression(random.randint(1, 4 if kind == 0 else 3), LETTERS if kind == 2 else (), kind == 1)
+        problems.append(({"asked": "simplify", "lines": [latex]}, check_expression, (latex, value)))
+    sent = "\n".join(json.dumps(request) for request, _, _ in problems)
+    script = Path(__file__).with_name("answer-lines.mjs")
+    replies = subprocess.run(["node", script], input=sent, capture_output=True, text=True, check=True).stdout.splitlines()
+    assert len(replies) == len(problems)
+
+    counts = {}
+    for (request, check, problem), line in zip(problems, replies):
+        reply = json.loads(line)
+        verdict = check(problem, reply)
+        counts[verdict] = counts.get(verdict, 0) + 1
+        if verdict not in ("ok", "gave up"):
+            print(f"{verdict}: {request['lines']}\n    Nibla: {reply}\n    SymPy: {problem[1]}")
+    print(counts)
+    bad = sum(n for verdict, n in counts.items() if verdict not in ("ok", "gave up"))
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    main()

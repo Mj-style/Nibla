@@ -1,0 +1,269 @@
+// Reads LaTeX into a tree, and refuses anything it isn't sure about.
+//
+// Every node has `at`, its place in the LaTeX, so a problem can point at the
+// symbol that caused it. Math with two common meanings, such as 6/2(1+2), is
+// refused as `ambiguous` instead of guessed.
+import { Problem } from './problem.mjs';
+
+const token = /\\(?:begin|end)\{[a-zA-Z]+\*?\}|\\[a-zA-Z]+|\\.|\d+\.\d+|\.\d+|\d+|\s+|[\s\S]/g;
+const skipped = /^(?:\s+|~|\\[,;:!> ]|\\quad|\\qquad|\\displaystyle|\\left|\\right)$/;
+const relations = { '=': '=', '<': '<', '>': '>', '\\le': '<=', '\\leq': '<=', '\\ge': '>=', '\\geq': '>=', '\\ne': '!=', '\\neq': '!=', '\\approx': '~' };
+const greek =
+  /^\\(?:(?:var)?(?:epsilon|theta|rho|phi|sigma)|alpha|beta|gamma|delta|zeta|eta|iota|kappa|lambda|mu|nu|xi|tau|chi|psi|omega|Gamma|Delta|Theta|Lambda|Xi|Phi|Psi|Omega)$/;
+// Function names typed without a backslash, which would otherwise read as letters multiplied together.
+const word = /(?:sin|cos|tan|sec|csc|cot|log|ln|sqrt)|(?:exp|det|lim|max|min)(?=\s*\()/;
+const functions = new Set(['f', 'g', 'h', 'y', 'F', 'G', 'H']);
+const closers = { '(': ')', '[': ']', '\\{': '\\}', '|': '|', '\\lvert': '\\rvert' };
+const deepest = 60;
+const longest = 5000;
+
+class Reader {
+  constructor(latex) {
+    if (latex.length > longest) throw new Problem('too-big', 'too long');
+    this.latex = latex;
+    const typed = latex.replace(/\\(?:begin|end)\{\w+\*?\}|\\[a-zA-Z]+/g, (command) => ' '.repeat(command.length)).match(word);
+    if (typed) throw new Problem('ambiguous', `${typed[0]} could be a function or letters`, [typed.index, typed.index + typed[0].length]);
+    this.tokens = [...latex.matchAll(token)]
+      .map((m) => ({ text: m[0], at: [m.index, m.index + m[0].length] }))
+      .filter(({ text }) => !skipped.test(text));
+    this.next = 0;
+    this.depth = 0;
+    this.bars = [];
+  }
+
+  peek = () => this.tokens[this.next]?.text;
+  here = () => this.tokens[this.next]?.at ?? [this.latex.length, this.latex.length];
+  take = () => this.tokens[this.next++];
+  fail(code, detail, at = this.here()) {
+    throw new Problem(code, detail, at);
+  }
+  expect(text) {
+    if (this.peek() !== text) this.fail('unreadable', `expected ${text}`);
+    return this.take();
+  }
+  node(type, start, more) {
+    return { type, at: [start, this.tokens[this.next - 1].at[1]], ...more };
+  }
+
+  /** A line: sides with relations between them. A side is null if the line starts or ends with a relation. */
+  line(ends = [undefined]) {
+    const start = this.here()[0];
+    const sides = [];
+    const signs = [];
+    for (;;) {
+      const empty = this.peek() in relations || ends.includes(this.peek());
+      sides.push(empty ? null : this.sum());
+      if (!(this.peek() in relations)) break;
+      signs.push(relations[this.take().text]);
+    }
+    if (!ends.includes(this.peek())) this.stray();
+    if (sides.slice(1, -1).includes(null) || (sides.length === 1 && !sides[0])) this.fail('unreadable', 'something is missing');
+    return this.node('line', start, { sides, signs });
+  }
+
+  /** Complains about a token that can't stand where it is. */
+  stray() {
+    const text = this.peek();
+    if (text === undefined || '+-*/^_=.)]}!&'.includes(text) || text === '\\\\') this.fail('unreadable', 'unfinished or misplaced');
+    this.fail('unsupported', `${text} isn't supported yet`);
+  }
+
+  sum() {
+    if (++this.depth > deepest) this.fail('too-big', 'too many brackets inside each other');
+    const start = this.here()[0];
+    let left = this.signed(() => this.product());
+    while (this.peek() === '+' || this.peek() === '-') {
+      const type = this.take().text === '+' ? 'add' : 'subtract';
+      const right = this.signed(() => this.product());
+      left = this.node(type, start, { left, right });
+    }
+    this.depth -= 1;
+    return left;
+  }
+
+  /** One plus or minus in front of something, so -2^2 is -4. */
+  signed(read) {
+    const start = this.here()[0];
+    if (this.peek() !== '+' && this.peek() !== '-') return read();
+    const { text } = this.take();
+    const inside = read();
+    return text === '+' ? inside : this.node('negate', start, { inside });
+  }
+
+  product() {
+    const start = this.here()[0];
+    let left = this.factor();
+    let afterDivide = false;
+    for (;;) {
+      const text = this.peek();
+      if (['*', '\\cdot', '\\times', '/', '\\div'].includes(text)) {
+        this.take();
+        afterDivide = text === '/' || text === '\\div';
+        const right = this.signed(() => this.factor());
+        left = this.node(afterDivide ? 'divide' : 'multiply', start, { left, right });
+      } else if (this.startsFactor(text)) {
+        if (afterDivide) this.fail('ambiguous', 'only the first part, or all of it, could be under the division', [start, this.here()[1]]);
+        const before = this.tokens[this.next - 1];
+        const spot = this.next;
+        const right = this.factor();
+        this.checkNeighbors(before, spot, right);
+        left = this.node('multiply', start, { left, right });
+      } else return left;
+    }
+  }
+
+  startsFactor(text) {
+    if (text === undefined || text === '|') return text === '|' && !this.bars.at(-1);
+    return /^(?:\d|\.\d|[a-zA-Z(]|\[|\\\{|\\(?:lvert|[dt]?frac|sqrt|pi|begin.*)$)/.test(text) || greek.test(text);
+  }
+
+  /** Two things side by side usually multiply, but not always. */
+  checkNeighbors(before, spot, right) {
+    const { text, at } = this.tokens[spot];
+    const between = [before.at[0], right.at[1]];
+    if (/^[\d.]/.test(text) && /^(?:[\d.a-zA-Z]|\\[a-zA-Z])/.test(before.text)) {
+      this.fail('ambiguous', 'a number after this could be a power, a decimal or a product', between);
+    }
+    if (/^\d/.test(before.text) && right.type === 'divide' && right.left.type === 'number' && right.right.type === 'number') {
+      this.fail('ambiguous', 'a mixed number or a product', between);
+    }
+    if (functions.has(before.text) && text === '(') this.fail('ambiguous', 'a function or a product', [before.at[0], at[1]]);
+  }
+
+  factor() {
+    const start = this.here()[0];
+    let base = this.atom();
+    if (this.peek() === '!') {
+      this.take();
+      if (this.peek() === '!') this.fail('unsupported', 'double factorials');
+      base = this.node('factorial', start, { inside: base });
+    }
+    if (this.peek() === "'") this.fail('unsupported', 'derivatives');
+    if (this.peek() === '_') this.fail('unreadable', 'only a letter can have a small number below it');
+    if (this.peek() !== '^') return base;
+    this.take();
+    const exponent = this.argument();
+    if (this.peek() === '^' || this.peek() === '!') this.fail('ambiguous', 'use brackets to say what comes first');
+    return this.node('power', start, { base, exponent });
+  }
+
+  /** What follows ^, _ or \frac: something in braces, or a single symbol. */
+  argument() {
+    const text = this.peek();
+    if (text === '{') return this.inside('{', '}');
+    if (text === undefined) this.fail('unreadable', 'something is missing');
+    // LaTeX shows x^10 as x to the 1, then 0, which is hardly ever what the writer means.
+    if (/^[\d.]{2}/.test(text)) this.fail('ambiguous', 'put braces around the number');
+    if (/^\d$/.test(text)) return this.number();
+    if (/^[a-zA-Z]$/.test(text) || text === '\\pi' || greek.test(text)) return this.letter();
+    return this.fail('unreadable', 'put braces around this');
+  }
+
+  inside(open, close) {
+    this.expect(open);
+    this.bars.push(open === '|');
+    const sum = this.sum();
+    this.bars.pop();
+    if (this.peek() !== close) this.stray();
+    this.take();
+    return sum;
+  }
+
+  number() {
+    const { text, at } = this.take();
+    return { type: 'number', at, text };
+  }
+
+  letter() {
+    const { text, at } = this.take();
+    if (text === '\\pi') return { type: 'constant', at, name: text };
+    if (this.peek() === '_') {
+      this.take();
+      return this.subscript(text, at[0]);
+    }
+    if (text === 'e') return { type: 'constant', at, name: text };
+    if (text === 'i') this.fail('unsupported', 'complex numbers', at);
+    return { type: 'letter', at, name: text };
+  }
+
+  subscript(letter, start) {
+    let below = '';
+    if (this.peek() === '{') {
+      this.take();
+      while (/^(?:[a-zA-Z]|\d+)$/.test(this.peek() ?? '')) below += this.take().text;
+      this.expect('}');
+    } else if (/^(?:[a-zA-Z]|\d)$/.test(this.peek() ?? '')) below = this.take().text;
+    else if (/^\d/.test(this.peek() ?? '')) this.fail('ambiguous', 'put braces around the number');
+    if (!below) this.fail('unreadable', 'something is missing');
+    return this.node('letter', start, { name: `${letter}_{${below}}` });
+  }
+
+  atom() {
+    const start = this.here()[0];
+    const text = this.peek();
+    if (text === undefined) this.fail('unreadable', 'something is missing');
+    if (/^\.?\d/.test(text)) return this.number();
+    if (/^[a-zA-Z]$/.test(text) || text === '\\pi' || greek.test(text)) return this.letter();
+    if (text === '{') return this.inside('{', '}');
+    if (text in closers) {
+      const inside = this.inside(text, closers[text]);
+      const type = text === '|' || text === '\\lvert' ? 'absolute' : 'group';
+      return this.node(type, start, { inside });
+    }
+    if (/^\\[dt]?frac$/.test(text)) return this.fraction(start);
+    if (text === '\\sqrt') return this.root(start);
+    return this.stray();
+  }
+
+  fraction(start) {
+    this.take();
+    // \frac12 is one half in LaTeX.
+    const both = this.tokens[this.next];
+    if (/^\d\d$/.test(both?.text ?? '')) {
+      const [from] = both.at;
+      this.tokens.splice(this.next, 1, { text: both.text[0], at: [from, from + 1] }, { text: both.text[1], at: [from + 1, from + 2] });
+    }
+    const left = this.argument();
+    const right = this.argument();
+    return this.node('divide', start, { left, right });
+  }
+
+  root(start) {
+    this.take();
+    let index = null;
+    if (this.peek() === '[') index = this.inside('[', ']');
+    const inside = this.argument();
+    return this.node('root', start, { index, inside });
+  }
+
+  /** The equations in a cases or aligned block. */
+  system() {
+    const { text } = this.take();
+    const end = text.replace('begin', 'end');
+    // & only lines things up in these blocks.
+    this.tokens = this.tokens.filter((t) => t.text !== '&');
+    const lines = [];
+    while (this.peek() !== end) {
+      if (this.peek() === undefined) this.fail('unreadable', `${end} is missing`);
+      lines.push(this.line(['\\\\', end]));
+      if (this.peek() === '\\\\') this.take();
+    }
+    this.take();
+    if (this.peek() !== undefined) this.stray();
+    if (!lines.length) this.fail('unreadable', 'an empty system');
+    return lines;
+  }
+}
+
+/** One line of math as a list of lines, because a system holds several. */
+export function read(latex) {
+  const reader = new Reader(latex);
+  return /^\\begin\{(?:cases|aligned|align\*?)\}$/.test(reader.peek() ?? '') ? reader.system() : [reader.line()];
+}
+
+/** Every letter in a tree, even one that later cancels out. */
+export function lettersIn(tree) {
+  if (tree === null || typeof tree !== 'object') return new Set();
+  if (tree.type === 'letter') return new Set([tree.name]);
+  return new Set(Object.values(tree).flatMap((part) => [...lettersIn(part)]));
+}

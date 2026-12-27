@@ -1,0 +1,190 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { calculate } from '../src/calculate.mjs';
+
+const simplify = (latex) => calculate({ lines: [latex], asked: 'simplify' });
+const solve = (lines, variable) => calculate({ lines: [lines].flat(), asked: 'solve', variable });
+
+/** Checks a list of [what is written, answer, decimal]. */
+function answers(title, cases) {
+  for (const [latex, answer, decimal = null] of cases) {
+    test(`${title}: ${latex}`, () => {
+      const result = simplify(latex);
+      assert.deepEqual([result.latex, result.decimal], [answer, decimal]);
+    });
+  }
+}
+
+answers('exact', [
+  ['\\frac{1}{4}+\\frac{1}{8}', '=\\frac{3}{8}', '=0.375'],
+  ['0.1+0.2', '=\\frac{3}{10}', '=0.3'],
+  ['\\frac{1}{3}+0.5', '=\\frac{5}{6}', '\\approx0.8333333333'],
+  ['2^{-3}', '=\\frac{1}{8}', '=0.125'],
+  ['2+3=', '=5'],
+  ['2^{100}', '=1267650600228229401496703205376'],
+  ['-\\frac{6}{4}', '=-\\frac{3}{2}', '=-1.5'],
+]);
+answers('order of operations', [
+  ['-2^{2}', '=-4'],
+  ['(-2)^{2}', '=4'],
+  ['2+3\\cdot4', '=14'],
+  ['12\\div3\\cdot2', '=8'],
+  ['1/3/2', '=\\frac{1}{6}', '\\approx0.1666666667'],
+  ['3--2', '=5'],
+  ['3\\cdot-2', '=-6'],
+  ['2|3-5|', '=4'],
+  ['\\left|-3\\right|\\left|2\\right|', '=6'],
+  ['5!-1', '=119'],
+  ['\\frac12', '=\\frac{1}{2}', '=0.5'],
+]);
+answers('roots', [
+  ['\\sqrt{8}+\\sqrt{2}', '=3\\sqrt{2}', '\\approx4.242640687'],
+  ['\\sqrt{2}\\sqrt{3}', '=\\sqrt{6}', '\\approx2.449489743'],
+  ['\\frac{1}{\\sqrt{2}}', '=\\frac{\\sqrt{2}}{2}', '\\approx0.7071067812'],
+  ['\\frac{1}{1+\\sqrt{2}}', '=\\sqrt{2}-1', '\\approx0.4142135624'],
+  ['(1+\\sqrt{2})(1-\\sqrt{2})', '=-1'],
+  ['\\sqrt[3]{-8}', '=-2'],
+  ['8^{\\frac{2}{3}}', '=4'],
+  ['\\sqrt[3]{54}', '=3\\sqrt[3]{2}', '\\approx3.77976315'],
+  ['\\sqrt{2}\\cdot\\sqrt[3]{2}', '=\\sqrt[6]{32}', '\\approx1.781797436'],
+  ['\\frac{1}{1+\\sqrt[3]{2}}-\\frac{1}{1+\\sqrt[3]{2}}', '=0'],
+  ['|1-\\sqrt{2}|', '=\\sqrt{2}-1', '\\approx0.4142135624'],
+  ['\\sqrt{10^{60}}', `=1${'0'.repeat(30)}`],
+]);
+answers('pi and e', [
+  ['\\frac{\\pi}{4}+\\frac{\\pi}{4}', '=\\frac{\\pi}{2}', '\\approx1.570796327'],
+  ['\\sqrt{4\\pi}', '=2\\sqrt{\\pi}', '\\approx3.544907702'],
+  ['e^{-2}', '=\\frac{1}{e^{2}}', '\\approx0.1353352832'],
+]);
+answers('letters', [
+  ['a(b+c)', '=ab+ac'],
+  ['2x+3x', '=5x'],
+  ['x_1+x_{1}', '=2x_{1}'],
+  ['\\pi r^{2}', '=\\pi r^{2}'],
+  ['3-2y', '=3-2y'],
+]);
+answers('rounding', [
+  ['\\frac{2}{3}', '=\\frac{2}{3}', '\\approx0.6666666667'],
+  ['\\frac{99999999999}{7}\\cdot7+\\frac{1}{3}', '=\\frac{299999999998}{3}', '\\approx100000000000'],
+  ['\\frac{1}{3\\cdot2^{40}}', '=\\frac{1}{3298534883328}', '\\approx3.031649006\\cdot10^{-13}'],
+  ['\\frac{1}{30}', '=\\frac{1}{30}', '\\approx0.03333333333'],
+]);
+
+test('says what an answer takes for granted', () => {
+  assert.deepEqual(simplify('\\frac{x^{2}-1}{x-1}'), { latex: '=x+1', decimal: null, assuming: ['x-1\\ne0'] });
+  assert.deepEqual(simplify('\\frac{x}{2}').assuming, []);
+});
+
+const refused = [
+  ['ambiguous', '6/2(1+2)', [0, 4]],
+  ['ambiguous', '1/2x'],
+  ['ambiguous', '2\\frac{1}{2}'],
+  ['ambiguous', 'x^10', [2, 4]],
+  ['ambiguous', '12 345'],
+  ['ambiguous', 'x2'],
+  ['ambiguous', '2^{3}!'],
+  ['ambiguous', 'f(x)', [0, 2]],
+  ['ambiguous', '2xcos(x)', [2, 5]],
+  ['unreadable', ''],
+  ['unreadable', '2+', [2, 2]],
+  ['unreadable', '(3'],
+  ['unreadable', '3)'],
+  ['unreadable', '\\frac{1}{}'],
+  ['unreadable', '1.2.3', undefined, 'ambiguous'],
+  ['undefined', '2+\\frac{1}{3-3}', [2, 15]],
+  ['undefined', '0^{0}'],
+  ['undefined', '(-1)!'],
+  ['not-real', '\\sqrt{1-\\sqrt{2}}'],
+  ['too-big', '9^{9^{9}}'],
+  ['too-big', '('.repeat(2000)],
+  ['too-big', '(a+b+c+d+x+y+z+w)^{60}'],
+  ['unsupported', 'x=\\pm2'],
+  ['unsupported', '\\sin(x)'],
+  ['unsupported', 'i^{2}'],
+  ['unsupported', '\\vec{a}\\times\\vec{b}'],
+  ['unsupported', '\\int x\\,dx'],
+  ['unsupported', '1,234'],
+  ['unsupported', '3\\%'],
+  ['not-an-expression', 'x=2'],
+];
+for (const [problem, latex, at, instead] of refused) {
+  test(`refuses ${latex.slice(0, 40)} as ${instead ?? problem}`, () => {
+    const result = simplify(latex);
+    assert.equal(result.problem, instead ?? problem);
+    if (at) assert.deepEqual(result.at, at);
+  });
+}
+
+test('solves one equation', () => {
+  assert.deepEqual(solve('2x+6=10'), { outcome: 'one', latex: 'x=2', decimal: null, free: [], unknowns: ['x'], assuming: [] });
+  assert.equal(solve('x^{2}+x=x^{2}+3').latex, 'x=3');
+  assert.equal(solve('3x=1').decimal, 'x\\approx0.3333333333');
+});
+test('solves a system on separate lines or in one block', () => {
+  const answer = '\\begin{cases}x=2\\\\y=1\\end{cases}';
+  assert.equal(solve(['x+y=3', 'x-y=1']).latex, answer);
+  assert.equal(solve('\\begin{cases}x+y=3\\\\x-y=1\\end{cases}').latex, answer);
+  assert.equal(solve('\\begin{aligned}x+y&=3\\\\x-y&=1\\end{aligned}').latex, answer);
+  assert.equal(solve('x=y=3').latex, '\\begin{cases}x=3\\\\y=3\\end{cases}');
+});
+test('tells no solution from infinitely many', () => {
+  assert.deepEqual([solve(['x+y=1', 'x+y=2'])].map((r) => [r.outcome, r.latex]), [['none', null]]);
+  const many = solve(['2x+4y=6', 'x+2y=3']);
+  assert.deepEqual([many.outcome, many.latex, many.free], ['infinite', 'x=3-2y', ['y']]);
+  assert.deepEqual([solve('0x=0')].map((r) => [r.outcome, r.latex, r.free]), [['infinite', null, ['x']]]);
+});
+test('treats other letters as fixed numbers, and says when that matters', () => {
+  const result = solve(['kx+y=1', 'x+ky=1']);
+  assert.equal(result.latex, '\\begin{cases}x=\\frac{1}{k+1}\\\\y=\\frac{1}{k+1}\\end{cases}');
+  assert.deepEqual(result.assuming, ['k^{2}-1\\ne0']);
+  assert.deepEqual(solve(['x+y=1', 'x+y=k']).assuming, ['k-1\\ne0']);
+  assert.deepEqual(solve('ax+b=c', 'a').latex, 'a=\\frac{c-b}{x}');
+  assert.deepEqual(solve(['I_1+I_2=3', 'I_1-I_2=1']).unknowns, ['I_{1}', 'I_{2}']);
+});
+test('refuses what is not linear', () => {
+  for (const latex of ['x^{2}=4', 'xy=1', '\\frac{2}{x}=4', '\\frac{x}{x}+y=2']) assert.equal(solve(latex).problem, 'not-linear', latex);
+  assert.equal(solve(['x=1', 'x^{2}=1']).line, 1);
+  assert.equal(solve('x<3').problem, 'unsupported');
+  assert.equal(solve('2=2').problem, 'nothing-to-solve');
+  assert.equal(solve('=2x').problem, 'not-an-equation');
+  assert.equal(solve([]).problem, 'nothing-to-solve');
+});
+test('stays fast on hostile input', () => {
+  const start = Date.now();
+  simplify('(a+b+c+d+x+y+z+w)^{60}');
+  simplify('\\sqrt{1000003\\cdot1000033\\cdot1000037}');
+  simplify('((2^{9000})^{1})(3^{4000})');
+  assert.ok(Date.now() - start < 5000);
+});
+test('answers can be read back in', () => {
+  for (const latex of ['\\frac{1}{1+\\sqrt{2}+\\sqrt{3}}', '\\frac{a}{b}+\\frac{b}{a}', '\\sqrt{2}\\cdot\\sqrt[3]{2}', '\\lambda x+\\pi x', '-\\frac{x+1}{x}']) {
+    const { latex: answer } = simplify(latex);
+    assert.equal(simplify(answer.slice(1)).latex, answer);
+  }
+});
+
+// The shared problem bank, made and checked by the test-set team.
+const bank = (name) => new URL(`../../testsets/problems/${name}.jsonl`, import.meta.url);
+const problems = (name) => (existsSync(bank(name)) ? readFileSync(bank(name), 'utf8').trim().split('\n').map(JSON.parse) : []);
+/** Two answers match if their difference is exactly 0. */
+const same = (a, b) => simplify(`(${a})-(${b})`).latex === '=0';
+
+test('problem bank: arithmetic and systems', { skip: !existsSync(bank('arithmetic-and-systems')) && 'testsets/ is not merged yet' }, () => {
+  const all = problems('arithmetic-and-systems');
+  assert.ok(all.length >= 100);
+  for (const { id, topic, latex, answer, decimal, solutions } of all) {
+    if (topic === 'arithmetic') {
+      const result = simplify(latex);
+      assert.ok(same(result.latex.slice(1), answer), id);
+      const shown = Number((result.decimal ?? result.latex).replace(/^(?:=|\\approx)/, ''));
+      assert.ok(Math.abs(shown - Number(decimal)) <= Math.abs(Number(decimal)) * 1e-9, id);
+      continue;
+    }
+    const result = solve(latex);
+    assert.equal(result.outcome, { one: 'one', none: 'none', 'infinitely-many': 'infinite' }[solutions], id);
+    if (solutions !== 'one') continue;
+    const found = Object.fromEntries([...result.latex.matchAll(/([a-z])=(.*?)(?=\\\\|\\end|$)/g)].map(([, name, value]) => [name, value]));
+    for (const [name, value] of Object.entries(answer)) assert.ok(same(found[name], value), `${id} ${name}`);
+  }
+});
