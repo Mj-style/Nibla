@@ -34,9 +34,19 @@ jobs:
           persist-credentials: false
 
       - name: Build the Rust core
-        run: scripts/build-core.sh ios
+        run: |
+          (cd core && rustup toolchain install) # The version in rust-toolchain.toml.
+          scripts/build-core.sh ios
 
-      - name: Test on a simulated iPad Air
+      # Naming the tests makes this fail if Xcode doesn't find them.
+      - name: Test Swift calling the core on a simulated iPad Air
+        working-directory: ios/NiblaCore
+        run: |
+          xcodebuild test -scheme NiblaCore -only-testing:NiblaCoreTests \
+            -destination 'platform=iOS Simulator,name=iPad Air 11-inch (M3),OS=26.2' \
+            -derivedDataPath ../../build/core-test
+
+      - name: Test the app on a simulated iPad Air
         run: |
           xcodebuild test -project ios/Nibla.xcodeproj -scheme Nibla \
             -destination 'platform=iOS Simulator,name=iPad Air 11-inch (M3),OS=26.2' \

@@ -14,6 +14,8 @@ final class TrialPage {
     private var page = UUID()
     private var saving = false
     private var saveAgain = false
+    private var bug: String?
+    private var leaving = 0
     private var background = UIBackgroundTaskIdentifier.invalid
 
     /// US Letter, in points.
@@ -42,7 +44,7 @@ final class TrialPage {
             isOpen = true
             status = "Saved"
         } catch {
-            status = "Couldn't open the page: \(error)"
+            status = "Couldn't open the page: \(words(for: error))"
         }
     }
 
@@ -55,6 +57,12 @@ final class TrialPage {
 
     func finish(_ stroke: Stroke) {
         strokes.append(stroke)
+    }
+
+    /// The core refused a stroke, which only a bug can cause. Never let it look saved.
+    func refused(_ error: any Error) {
+        bug = words(for: error)
+        status = "Nibla has a bug: \(words(for: error))"
     }
 
     /// Waits until everything is on the disk, and says on screen if that fails.
@@ -73,32 +81,40 @@ final class TrialPage {
                 status = "Saved"
             } catch {
                 // The core keeps the ink and tries again by itself. This finds out when it worked.
-                status = "Not saved yet: \(error)"
+                status = "Not saved yet: \(words(for: error))"
                 saveAgain = true
                 try? await Task.sleep(for: .seconds(1))
             }
         }
-        let rejected = library.takeRejected()
-        if !rejected.isEmpty {
-            status = "Nibla has a bug: \(rejected.map { "\($0.why)" }.joined(separator: ", "))"
+        for rejected in library.takeRejected() {
+            refused(rejected.why)
         }
+        if let bug { status = "Nibla has a bug: \(bug)" }
     }
 
     /// iPadOS pauses an app soon after it leaves the screen. This asks for time to finish saving.
     func saveInBackground() {
         guard let library else { return }
-        endBackgroundTask()
-        background = UIApplication.shared.beginBackgroundTask { [weak self] in self?.endBackgroundTask() }
+        leaving += 1
+        if background == .invalid {
+            background = UIApplication.shared.beginBackgroundTask { [weak self] in self?.endBackgroundTask() }
+        }
         Task {
             // Not `save` above, which returns at once if it is already waiting. If this fails,
             // the ink stays in memory, and the core tries again when the app is back.
             try? await offMain { try library.save() }
-            endBackgroundTask()
+            // The writer may have come back, written more and left again in the meantime.
+            leaving -= 1
+            if leaving == 0 { endBackgroundTask() }
         }
     }
 
     private func endBackgroundTask() {
         UIApplication.shared.endBackgroundTask(background)
         background = .invalid
+    }
+
+    private func words(for error: any Error) -> String {
+        (error as? NiblaError).map { describe(error: $0) } ?? error.localizedDescription
     }
 }

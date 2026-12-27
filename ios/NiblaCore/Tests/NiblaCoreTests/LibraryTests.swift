@@ -120,6 +120,7 @@ final class LibraryTests: XCTestCase {
             guard case .Broken = $0 as? NiblaError else { return XCTFail("\($0)") }
         }
         XCTAssertNil(library.trouble())
+        XCTAssertEqual(describe(error: .Full), "the device is full")
 
         // A change that makes no sense is handed back with its ink.
         let stroke = Stroke(

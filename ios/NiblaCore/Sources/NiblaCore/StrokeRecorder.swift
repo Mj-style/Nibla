@@ -4,12 +4,12 @@ import Foundation
 public struct PenSample {
     /// What only a pencil can measure. A finger has none of it.
     public struct Pencil {
-        /// From 0 to 1, the hardest press the device can measure.
-        public var force: Double
+        /// From 0 to 1, the hardest press the device can measure. Some pencils can't feel it.
+        public var force: Double?
         /// In radians.
         public var altitude, azimuth, roll: Double
 
-        public init(force: Double, altitude: Double, azimuth: Double, roll: Double) {
+        public init(force: Double?, altitude: Double, azimuth: Double, roll: Double) {
             (self.force, self.altitude, self.azimuth, self.roll) = (force, altitude, azimuth, roll)
         }
     }
@@ -27,7 +27,7 @@ public struct PenSample {
 
 /// Collects a stroke while the pen is down, in the units of `formats/README.md`.
 ///
-/// Send `unsent()` to the library when the pen lifts, and twice a second until then,
+/// It never crashes on an odd value, because a crash could lose ink. Send `unsent()` to the library when the pen lifts, and twice a second until then,
 /// even if the pen holds still. Otherwise a crash could lose a long stroke.
 public struct StrokeRecorder {
     public private(set) var stroke: Stroke
@@ -38,24 +38,24 @@ public struct StrokeRecorder {
     public init(_ first: PenSample, start: Date, color: String, width: Double) {
         let empty: [Int64]? = first.pencil == nil ? nil : []
         stroke = Stroke(
-            id: UUID(), tool: "pen", color: color, width: hundredths(width), dash: "solid",
-            start: UInt64(max(0, start.timeIntervalSince1970 * 1000)),
-            points: Points(x: [], y: [], t: [], force: empty, altitude: empty, azimuth: empty, roll: empty))
+            id: UUID(), tool: "pen", color: color, width: whole(width * 100, in: 1...1_000_000_000) ?? 100, dash: "solid",
+            start: UInt64(whole(start.timeIntervalSince1970 * 1000, in: 0...9_007_199_254_740_991) ?? 0),
+            points: Points(x: [], y: [], t: [], force: first.pencil?.force == nil ? nil : [], altitude: empty, azimuth: empty, roll: empty))
         began = first.time
         add(first)
     }
 
     public mutating func add(_ sample: PenSample) {
-        stroke.points.x.append(hundredths(sample.x))
-        stroke.points.y.append(hundredths(sample.y))
-        let time = Int64(((sample.time - began) * 1000).rounded())
-        stroke.points.t.append(max(time, stroke.points.t.last ?? 0))
+        stroke.points.x.append(whole(sample.x * 100, in: farthest))
+        stroke.points.y.append(whole(sample.y * 100, in: farthest))
+        let last = stroke.points.t.last ?? 0
+        stroke.points.t.append(max(whole((sample.time - began) * 1000, in: 0...longest) ?? last, last))
         // Every channel needs a value for every point. If the pencil leaves one out, repeat the last.
         let pencil = sample.pencil
-        stroke.points.force?.append(pencil.map { Int64(($0.force * 1000).rounded()).limited(to: 0...1000) })
-        stroke.points.altitude?.append(pencil.map { degrees($0.altitude).limited(to: 0...90) })
-        stroke.points.azimuth?.append(pencil.map { (degrees($0.azimuth) % 360 + 360) % 360 })
-        stroke.points.roll?.append(pencil.map { degrees($0.roll).limited(to: -180...180) })
+        stroke.points.force?.append(pencil?.force.flatMap { whole($0 * 1000, in: 0...1000) })
+        stroke.points.altitude?.append(pencil.flatMap { whole(degrees($0.altitude), in: 0...90) })
+        stroke.points.azimuth?.append(pencil.flatMap { whole(degrees($0.azimuth), in: -720...720) }.map { ($0 + 720) % 360 })
+        stroke.points.roll?.append(pencil.flatMap { whole(degrees($0.roll), in: -180...180) })
     }
 
     /// The change that brings the page up to date, or nothing if it already is.
@@ -67,24 +67,27 @@ public struct StrokeRecorder {
         return sent == 0 ? .add(list: .items, entry: entry, place: .end) : .replace(list: .items, entry: entry)
     }
 
-    /// Takes the stroke back, if any of it was sent. For when iPadOS says a touch was not
-    /// meant, such as a palm.
+    /// Takes the stroke back, if any of it was sent. For a palm or finger that shouldn't have
+    /// drawn. When iPadOS cancels a pencil, keep the ink: the writer meant it.
     public func cancelled() -> Change? {
         sent == 0 ? nil : .remove(list: .items, id: stroke.id)
     }
 }
 
-private func hundredths(_ points: Double) -> Int64 { Int64((points * 100).rounded()) }
+/// How far from the page's corner a point can be, in hundredths of a point.
+private let farthest: ClosedRange<Double> = -1_000_000_000...1_000_000_000
+/// A day, in milliseconds.
+private let longest = 86_400_000.0
 
-private func degrees(_ radians: Double) -> Int64 { Int64((radians * 180 / .pi).rounded()) }
+private func degrees(_ radians: Double) -> Double { radians * 180 / .pi }
 
-extension Int64 {
-    fileprivate func limited(to range: ClosedRange<Int64>) -> Int64 {
-        Swift.min(Swift.max(self, range.lowerBound), range.upperBound)
-    }
+/// The nearest whole number in the range, or nothing if the value isn't a number at all.
+private func whole(_ value: Double, in range: ClosedRange<Double>) -> Int64? {
+    value.isNaN ? nil : Int64(min(max(value, range.lowerBound), range.upperBound).rounded())
 }
 
 extension [Int64] {
+    /// Repeats the last value if there is no new one.
     fileprivate mutating func append(_ value: Int64?) {
         append(value ?? last ?? 0)
     }

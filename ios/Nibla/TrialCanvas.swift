@@ -27,6 +27,7 @@ final class CanvasView: UIView {
         super.init(frame: .zero)
         backgroundColor = .white
         contentMode = .redraw
+        isMultipleTouchEnabled = true  // Or a resting palm would keep the pencil from drawing.
         isAccessibilityElement = true
         accessibilityIdentifier = "page"
         accessibilityLabel = "Page"
@@ -55,7 +56,12 @@ final class CanvasView: UIView {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard pen == nil, let touch = touches.first else { return }
+        guard let touch = touches.first(where: { $0.type == .pencil }) ?? touches.first else { return }
+        if let pen {
+            // A pencil takes over from a palm or finger that landed first.
+            guard touch.type == .pencil, pen.type != .pencil else { return }
+            takeBack()
+        }
         pen = touch
         let sinceTouch = ProcessInfo.processInfo.systemUptime - touch.timestamp
         recorder = StrokeRecorder(sample(touch), start: Date.now - sinceTouch, color: "#000000ff", width: 1.4)
@@ -67,6 +73,23 @@ final class CanvasView: UIView {
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let pen, touches.contains(pen) else { return }
+        record(pen, event)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let pen, touches.contains(pen) else { return }
+        record(pen, event)
+        finish()
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let pen, touches.contains(pen) else { return }
+        // iPadOS cancels a touch when a call or a system gesture interrupts it. What the
+        // pencil wrote until then was meant, so keep it. A finger may have been a palm.
+        if pen.type == .pencil { finish() } else { takeBack() }
+    }
+
+    private func record(_ pen: UITouch, _ event: UIEvent?) {
         // The screen refreshes less often than the pen reports, so one event can hold several samples.
         for touch in event?.coalescedTouches(for: pen) ?? [pen] {
             recorder?.add(sample(touch))
@@ -74,29 +97,28 @@ final class CanvasView: UIView {
         setNeedsDisplay()
     }
 
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let pen, touches.contains(pen) else { return }
-        recorder?.add(sample(pen))
-        send()
-        if let stroke = recorder?.stroke {
+    /// False if the core refused the stroke.
+    @discardableResult
+    private func send() -> Bool {
+        do {
+            page.send(try recorder?.unsent())
+            return true
+        } catch {
+            page.refused(error)
+            return false
+        }
+    }
+
+    private func finish() {
+        if send(), let stroke = recorder?.stroke {
             page.finish(stroke)
         }
         stop()
     }
 
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let pen, touches.contains(pen) else { return }
+    private func takeBack() {
         page.send(recorder?.cancelled())
         stop()
-    }
-
-    private func send() {
-        do {
-            page.send(try recorder?.unsent())
-        } catch {
-            // The recorder's tests should make this impossible, so stop loudly while testing.
-            assertionFailure("the core refused a stroke: \(error)")
-        }
     }
 
     private func stop() {
@@ -110,7 +132,7 @@ final class CanvasView: UIView {
         var pencil: PenSample.Pencil?
         if touch.type == .pencil {
             pencil = .init(
-                force: touch.force / touch.maximumPossibleForce, altitude: touch.altitudeAngle,
+                force: touch.maximumPossibleForce > 0 ? touch.force / touch.maximumPossibleForce : nil, altitude: touch.altitudeAngle,
                 azimuth: touch.azimuthAngle(in: self), roll: touch.rollAngle)
         }
         return PenSample(x: place.x / scale, y: place.y / scale, time: touch.timestamp, pencil: pencil)

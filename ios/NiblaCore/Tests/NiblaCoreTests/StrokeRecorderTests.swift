@@ -39,6 +39,22 @@ final class StrokeRecorderTests: XCTestCase {
         XCTAssertNoThrow(try Entry.fromStroke(stroke: recorder.stroke))
     }
 
+    func testValuesThatAreNotNumbersDoNotCrash() throws {
+        for odd in [Double.nan, .infinity, -.infinity] {
+            let pencil = PenSample.Pencil(force: odd, altitude: odd, azimuth: odd, roll: odd)
+            var recorder = recorder(PenSample(x: odd, y: odd, time: 0, pencil: pencil))
+            recorder.add(PenSample(x: 1, y: odd, time: odd, pencil: pencil))
+            XCTAssertNoThrow(try Entry.fromStroke(stroke: recorder.stroke))
+        }
+    }
+
+    func testAPencilThatCannotFeelForceSavesNone() throws {
+        let recorder = recorder(PenSample(x: 1, y: 1, time: 0, pencil: .init(force: nil, altitude: 1, azimuth: 1, roll: 0)))
+        XCTAssertNil(recorder.stroke.points.force)
+        XCTAssertEqual(recorder.stroke.points.altitude, [57])
+        XCTAssertNoThrow(try Entry.fromStroke(stroke: recorder.stroke))
+    }
+
     func testALongStrokeIsAddedOnceThenReplaced() throws {
         var recorder = recorder(PenSample(x: 1, y: 1, time: 0))
         XCTAssertNil(recorder.cancelled())

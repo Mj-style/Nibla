@@ -10,9 +10,6 @@
    <TestAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.DebuggerFoundation.Launcher.LLDB" shouldUseLaunchSchemeArgsEnv="YES">
       <Testables>
          <TestableReference skipped="NO">
-            <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="NiblaCoreTests" BuildableName="NiblaCoreTests" BlueprintName="NiblaCoreTests" ReferencedContainer="container:NiblaCore"/>
-         </TestableReference>
-         <TestableReference skipped="NO">
             <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="4E49424C4100000000000010" BuildableName="NiblaUITests.xctest" BlueprintName="NiblaUITests" ReferencedContainer="container:Nibla.xcodeproj"/>
          </TestableReference>
       </Testables>

@@ -59,6 +59,12 @@ pub enum NiblaError {
     Storage(String),
 }
 
+/// The error in plain words.
+#[uniffi::export]
+pub fn describe(error: NiblaError) -> String {
+    error.to_string()
+}
+
 #[uniffi::remote(Enum)]
 pub enum PageList {
     Items,
@@ -327,7 +333,8 @@ fn plain(pages: Vec<Arc<Page>>) -> Vec<core::Page> {
 /// Everything one person has stored in Nibla, kept in one folder.
 ///
 /// `change`, `trouble` and `takeRejected` return at once. Everything else can wait
-/// for the disk, so call it off the app's main thread.
+/// for the disk, so call it off the app's main thread. That includes letting go of the
+/// last reference, which closes the library: call `save` first, to learn whether it worked.
 #[derive(uniffi::Object)]
 pub struct Library(core::Library);
 
@@ -355,7 +362,7 @@ impl Library {
         self.0.save()
     }
 
-    /// Why changes aren't being saved right now, if they aren't. Show this to the writer.
+    /// Why changes aren't being saved right now, if they aren't. Show `describe` of this to the writer.
     pub fn trouble(&self) -> Option<NiblaError> {
         self.0.trouble()
     }

@@ -12,9 +12,8 @@
 - `ios/NiblaCore` is a Swift package around the core. Write `import NiblaCore`. The app and the tests use it.
 - Without a Mac, test the package on Linux with Swift 6.3: `scripts/build-core.sh linux && swift test --package-path ios/NiblaCore`.
 - `StrokeRecorder` turns pen samples into strokes and says when to send them. The pen for version 2 can build on it.
-- `offMain` runs calls that wait for the disk. Only `change`, `trouble` and `takeRejected` may run on the main thread.
+- `offMain` runs calls that wait for the disk. Only `change`, `trouble` and `takeRejected` may run on the main thread. Letting go of the last `Library` waits for the disk too.
 - `TrialPage.swift` and `TrialCanvas.swift` are meant to be replaced. They redraw the whole page for every pen move, so a full page will feel slow. They keep their page in a folder called "Trial library", away from where real notes will go.
-
 - `ios/Nibla.xcodeproj` lists folders, not files, so new Swift files in `ios/Nibla` are picked up without editing the project.
 - The version number lives only in the project file (`MARKETING_VERSION`). The site reads it from there. Raise it in both places in that file when you start a version, because a tag that doesn't match it won't build.
 - `.github/workflows/ipad.yml` tests on a simulated iPad Air, then makes an unsigned `.ipa`. A tag such as `v1` also puts it on the Releases page.
@@ -26,7 +25,10 @@
 - Nobody has installed the `.ipa` on the real iPad yet. That is the test version 1 has to pass.
 - The site can't publish until MananJ sets **Settings > Pages > Source** to **GitHub Actions**.
 - Apple first guesses the pencil's force and corrects it a moment later. The trial page ignores the corrections, so the pen for version 2 should apply them (`touchesEstimatedPropertiesUpdated`).
-- The app has no screen that lists licenses. See `docs/licenses.md`.
+- The app has no screen that lists licenses, and needs one before a version with the core is tagged. See `docs/licenses.md`.
+- The app still calls itself version 1, but version 1 is the empty app. Tag `v1` before merging the pull request that connected the core.
+- Some pencils can't feel force or roll. Without force the trial page leaves the channel out, but iPadOS gives 0 for roll either way, so 0 may mean "not measured".
+- Preparing a very long stroke takes time on the main thread: about 90 ms for five minutes of ink, on a cloud machine. The pen for version 2 should do that in the background.
 - Tests of the app itself are slow ones that open it. Faster tests belong in `ios/NiblaCore/Tests`.
 - Checks run on a branch as it is, not as it would be after merging. Update a branch from `main` before merging it.
 
