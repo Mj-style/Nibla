@@ -32,12 +32,22 @@ pub struct Listing {
     pub parent: Option<Uuid>,
     /// Times are milliseconds since 1970, in UTC.
     pub created: u64,
-    /// When it was last renamed, recolored or written in.
+    /// When it was last renamed or recolored, or when the newest of its pages was
+    /// written on. So it can go back if that page is moved out or deleted.
     pub changed: u64,
-    /// When it was deleted, if it was.
+    /// When it was deleted, if it was. `None` for something that is only out of
+    /// sight because a folder around it was deleted.
     pub deleted: Option<u64>,
     /// How many pages it holds, without deleted ones. 0 for a folder.
     pub pages: u64,
+}
+
+/// One page in a notebook's list of pages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PageListing {
+    pub id: Uuid,
+    /// If this has changed, a saved thumbnail is out of date.
+    pub changed: u64,
 }
 
 /// Everything here is on the disk when it returns, or nothing has changed.
@@ -69,12 +79,14 @@ impl Library {
         self.store().recolor(id, color)
     }
 
-    /// Moves folders and notebooks into a folder, or to the home page.
+    /// Moves folders and notebooks into a folder, or to the home page. If a folder
+    /// moves, anything inside it that is named too stays inside it.
     pub fn move_to(&self, ids: &[Uuid], parent: Option<Uuid>) -> Result<()> {
         self.store().move_to(ids, parent)
     }
 
-    /// Deletes folders and notebooks. They can all be brought back with [`Library::restore`].
+    /// Deletes folders and notebooks. If a folder is deleted, anything inside it that
+    /// is named too stays inside it, and comes back with it. They can all be brought back with [`Library::restore`].
     pub fn delete(&self, ids: &[Uuid]) -> Result<()> {
         self.store().delete(ids)
     }
@@ -91,12 +103,12 @@ impl Library {
     }
 
     /// The pages of a notebook, in order. Works for a deleted notebook too.
-    pub fn pages(&self, notebook: Uuid) -> Result<Vec<Uuid>> {
+    pub fn pages(&self, notebook: Uuid) -> Result<Vec<PageListing>> {
         self.store().pages(notebook, false)
     }
 
     /// Pages deleted from a notebook, in the order they had.
-    pub fn deleted_pages(&self, notebook: Uuid) -> Result<Vec<Uuid>> {
+    pub fn deleted_pages(&self, notebook: Uuid) -> Result<Vec<PageListing>> {
         self.store().pages(notebook, true)
     }
 
@@ -156,7 +168,7 @@ impl Store {
 
     fn listing(&self, id: Uuid) -> Result<Listing> {
         let mut find = self.db.prepare_cached(&format!("{LISTING} WHERE s.id = ?1"))?;
-        find.query_row([id], read_listing).optional()?.ok_or(Error::NoSuchShelf(id))
+        find.query_row([id], read_listing).optional()?.ok_or(Error::NotInLibrary(id))
     }
 
     fn deleted(&self) -> Result<Vec<Listing>> {
@@ -208,9 +220,9 @@ impl Store {
     fn move_to(&mut self, ids: &[Uuid], parent: Option<Uuid>) -> Result<()> {
         let tx = self.begin()?;
         let folder = parent.map(|id| live(&tx, id, Some(Kind::Folder))).transpose()?;
+        let ids = outermost(&tx, ids)?;
         let above = folder.map_or(Ok(vec![]), |folder| path(&tx, folder))?;
-        for &id in ids {
-            let num = live(&tx, id, None)?;
+        for (id, num) in ids {
             if above.iter().any(|step| step.num == num) {
                 return Err(Error::IntoItself(id));
             }
@@ -221,9 +233,7 @@ impl Store {
 
     fn delete(&mut self, ids: &[Uuid]) -> Result<()> {
         let tx = self.begin()?;
-        // Found first, so that deleting a folder together with something in it works.
-        let nums = ids.iter().map(|&id| live(&tx, id, None)).collect::<Result<Vec<_>>>()?;
-        for num in nums {
+        for (_, num) in outermost(&tx, ids)? {
             tx.execute("UPDATE shelf SET deleted = ?2 WHERE num = ?1", params![num, now() as i64])?;
         }
         Ok(tx.commit()?)
@@ -231,12 +241,15 @@ impl Store {
 
     fn restore(&mut self, ids: &[Uuid]) -> Result<()> {
         let tx = self.begin()?;
-        let nums = ids.iter().map(|&id| find(&tx, id).map(|found| found.num)).collect::<Result<Vec<_>>>()?;
-        for &num in &nums {
-            tx.execute("UPDATE shelf SET deleted = NULL WHERE num = ?1", [num])?;
+        let mut nums = vec![];
+        for &id in ids {
+            let num = find(&tx, id)?.num;
+            nums.push((path(&tx, num)?.len(), num));
         }
-        // Checked last, so that a folder and something in it can come back together.
-        for &num in &nums {
+        // Outer folders first, so that a folder and something in it come back together.
+        nums.sort();
+        for (_, num) in nums {
+            tx.execute("UPDATE shelf SET deleted = NULL WHERE num = ?1", [num])?;
             if path(&tx, num)?.iter().any(|step| step.deleted) {
                 tx.execute("UPDATE shelf SET parent = NULL WHERE num = ?1", [num])?;
             }
@@ -244,12 +257,14 @@ impl Store {
         Ok(tx.commit()?)
     }
 
-    fn pages(&self, notebook: Uuid, deleted: bool) -> Result<Vec<Uuid>> {
+    fn pages(&self, notebook: Uuid, deleted: bool) -> Result<Vec<PageListing>> {
         let tx = self.db.unchecked_transaction()?;
         let notebook = find(&tx, notebook)?.expect(Kind::Notebook)?;
-        let mut rows =
-            tx.prepare_cached("SELECT id FROM page WHERE notebook = ?1 AND (deleted IS NOT NULL) = ?2 ORDER BY place")?;
-        Ok(rows.query_map(params![notebook, deleted], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?)
+        let mut rows = tx.prepare_cached(
+            "SELECT id, changed FROM page WHERE notebook = ?1 AND (deleted IS NOT NULL) = ?2 ORDER BY place",
+        )?;
+        let read = |row: &Row| Ok(PageListing { id: row.get(0)?, changed: row.get::<_, i64>(1)? as u64 });
+        Ok(rows.query_map(params![notebook, deleted], read)?.collect::<rusqlite::Result<_>>()?)
     }
 
     fn add_pages(&mut self, notebook: Uuid, place: Place, pages: &[Page]) -> Result<()> {
@@ -259,25 +274,27 @@ impl Store {
         Ok(tx.commit()?)
     }
 
-    fn move_pages(&mut self, pages: &[Uuid], notebook: Uuid, mut place: Place) -> Result<()> {
+    fn move_pages(&mut self, pages: &[Uuid], notebook: Uuid, place: Place) -> Result<()> {
         if matches!(place, Place::After(id) if pages.contains(&id)) {
             return Err(Error::Broken("pages can't go after a page that is moving too".into()));
         }
         let tx = self.begin()?;
         let notebook = live(&tx, notebook, Some(Kind::Notebook))?;
-        for &id in pages {
+        let rooms = Order::of_pages(&tx, notebook).make_rooms(place, pages.len(), Error::NoSuchPage)?;
+        for (&id, room) in pages.iter().zip(rooms) {
             live_page(&tx, id)?;
-            let room = Order::of_pages(&tx, notebook).make_room(place, Error::NoSuchPage)?;
             tx.execute("UPDATE page SET notebook = ?2, place = ?3 WHERE id = ?1", params![id, notebook, room])?;
-            place = Place::After(id);
         }
         Ok(tx.commit()?)
     }
 
     fn delete_pages(&mut self, pages: &[Uuid]) -> Result<()> {
         let tx = self.begin()?;
+        // Checked first, so that naming a page twice does no harm.
         for &id in pages {
             live_page(&tx, id)?;
+        }
+        for &id in pages {
             tx.execute("UPDATE page SET deleted = ?2 WHERE id = ?1", params![id, now() as i64])?;
         }
         Ok(tx.commit()?)
@@ -315,7 +332,7 @@ fn read_step(row: &Row) -> rusqlite::Result<Step> {
 
 fn find(db: &Connection, id: Uuid) -> Result<Step> {
     let mut find = db.prepare_cached("SELECT num, kind, id, deleted IS NOT NULL FROM shelf WHERE id = ?1")?;
-    find.query_row([id], read_step).optional()?.ok_or(Error::NoSuchShelf(id))
+    find.query_row([id], read_step).optional()?.ok_or(Error::NotInLibrary(id))
 }
 
 /// This folder or notebook, then every folder around it.
@@ -344,6 +361,18 @@ fn live(db: &Connection, id: Uuid, kind: Option<Kind>) -> Result<i64> {
     }
 }
 
+/// Checks that these can be changed, and leaves out any that are inside another one.
+fn outermost(db: &Connection, ids: &[Uuid]) -> Result<Vec<(Uuid, i64)>> {
+    let mut found = vec![];
+    for &id in ids {
+        let num = live(db, id, None)?;
+        if !path(db, num)?.iter().skip(1).any(|folder| ids.contains(&folder.id)) {
+            found.push((id, num));
+        }
+    }
+    Ok(found)
+}
+
 fn live_page(db: &Connection, id: Uuid) -> Result<()> {
     let (notebook, deleted): (Uuid, bool) = db
         .prepare_cached(
@@ -358,11 +387,10 @@ fn live_page(db: &Connection, id: Uuid) -> Result<()> {
     live(db, notebook, None).map(|_| ())
 }
 
-fn add_pages(db: &Connection, notebook: i64, mut place: Place, pages: &[Page]) -> Result<()> {
-    for page in pages {
-        let room = Order::of_pages(db, notebook).make_room(place, Error::NoSuchPage)?;
+fn add_pages(db: &Connection, notebook: i64, place: Place, pages: &[Page]) -> Result<()> {
+    let rooms = Order::of_pages(db, notebook).make_rooms(place, pages.len(), Error::NoSuchPage)?;
+    for (page, room) in pages.iter().zip(rooms) {
         insert_page(db, notebook, room, page)?;
-        place = Place::After(page.id());
     }
     Ok(())
 }

@@ -19,7 +19,9 @@
 - Every page is in one notebook. Quick notes, whiteboards and opened PDFs are notebooks too.
 - Deleting only hides things, and `restore` brings them back. Nothing removes them for good yet. Version 24 (trash) must add that, and give the space back to the device.
 - Names don't have to be unique. The app should go by id.
-- `contents` sorts by name. Other sorting can be done in the app, since each `Listing` has its dates.
+- `contents` sorts by name in a plain way: "Week 10" comes before "Week 2", and only A to Z ignore case. The app should sort again for the writer's language.
+- Undoing a move is up to the app for now, with one call for each place things came from. That can stop halfway, and a deleted page nearby may end up a place off. When the iPad's undo is designed, let the core hand back what an undo needs.
+- Importing a page that is in the library but deleted gives `PageExists`. The app should offer to restore it.
 
 **What the iPad app must do**
 

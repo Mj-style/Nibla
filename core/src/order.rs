@@ -35,13 +35,19 @@ impl<'a> Order<'a> {
         Ok(find.query_row(params![a, b, id], |row| row.get(0)).optional()?)
     }
 
-    /// Finds a free number for a row. `missing` makes the error if `place` names a row that isn't here.
+    /// Finds a free number for one row. `missing` makes the error if `place` names a row that isn't here.
     pub fn make_room(&self, place: Place, missing: fn(Uuid) -> Error) -> Result<i64> {
-        if let Some(free) = self.free_place(place, missing)? {
+        Ok(self.make_rooms(place, 1, missing)?[0])
+    }
+
+    /// Finds free numbers for several rows in a row. They're spread evenly over the
+    /// gap, so a big move renumbers the group once at most.
+    pub fn make_rooms(&self, place: Place, count: usize, missing: fn(Uuid) -> Error) -> Result<Vec<i64>> {
+        if let Some(free) = self.free_places(place, count, missing)? {
             return Ok(free);
         }
-        // No number is left in between, so space everything out again. The places go
-        // negative first, because no two rows may share one at any moment.
+        // Too few numbers are left in between, so space everything out again. The places
+        // go negative first, because no two rows may share one at any moment.
         let Order { table, scope, group, .. } = self;
         self.db.execute(&format!("UPDATE {table} SET place = -place WHERE {scope}"), *group)?;
         let mut rows = self.db.prepare(&format!("SELECT rowid FROM {table} WHERE {scope} ORDER BY place DESC"))?;
@@ -50,10 +56,10 @@ impl<'a> Order<'a> {
         for (i, row) in rows.iter().enumerate() {
             update.execute([*row, (i as i64 + 1) * GAP])?;
         }
-        self.free_place(place, missing)?.ok_or_else(|| Error::Broken("there is no room left".into()))
+        self.free_places(place, count, missing)?.ok_or_else(|| Error::Broken("there is no room left".into()))
     }
 
-    fn free_place(&self, place: Place, missing: fn(Uuid) -> Error) -> Result<Option<i64>> {
+    fn free_places(&self, place: Place, count: usize, missing: fn(Uuid) -> Error) -> Result<Option<Vec<i64>>> {
         let Order { table, scope, group: [a, b], .. } = self;
         let before = match place {
             Place::Start => 0,
@@ -67,9 +73,9 @@ impl<'a> Order<'a> {
             .db
             .prepare_cached(&format!("SELECT min(place) FROM {table} WHERE {scope} AND place > ?3"))?
             .query_row([*a, *b, before], |row| row.get(0))?;
-        Ok(match after {
-            Some(after) => Some(before + (after - before) / 2).filter(|middle| *middle > before),
-            None => before.checked_add(GAP),
-        })
+        let count = count as i64;
+        let step = after.map_or(GAP, |after| (after - before) / (count + 1));
+        let last = step.checked_mul(count).and_then(|all| all.checked_add(before));
+        Ok(last.filter(|_| step > 0).map(|_| (1..=count).map(|i| before + i * step).collect()))
     }
 }

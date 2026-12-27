@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use nibla_core::{Change, Entry, Error, Kind, Library, List, Page, Place, Uuid};
+use nibla_core::{Change, Entry, Error, Kind, Library, List, Page, PageListing, Place, Uuid};
 
 const PAPER: &str = r##"{"kind":"plain","color":"#ffffffff","pattern":"blank"}"##;
 
@@ -18,6 +18,14 @@ fn start() -> (tempfile::TempDir, Library) {
 
 fn names(library: &Library, folder: Option<Uuid>) -> Vec<String> {
     library.contents(folder).unwrap().into_iter().map(|listing| listing.name).collect()
+}
+
+fn ids_of(pages: Result<Vec<PageListing>, Error>) -> Vec<Uuid> {
+    pages.unwrap().iter().map(|page| page.id).collect()
+}
+
+fn page_ids(library: &Library, notebook: Uuid) -> Vec<Uuid> {
+    ids_of(library.pages(notebook))
 }
 
 #[test]
@@ -37,7 +45,7 @@ fn folders_go_inside_folders_and_keep_their_color() {
     let week = &library.contents(Some(calc)).unwrap()[0];
     assert_eq!((week.id, week.kind, week.pages, week.parent), (notes, Kind::Notebook, 2, Some(calc)));
     assert_eq!(week.name, "Week 1 📐");
-    assert_eq!(library.pages(notes).unwrap(), pages.each_ref().map(Page::id));
+    assert_eq!(page_ids(&library, notes), pages.each_ref().map(Page::id));
 }
 
 #[test]
@@ -55,7 +63,7 @@ fn renaming_and_recoloring_change_nothing_else() {
 
     assert!(matches!(library.rename(id, "  "), Err(Error::Broken(_))));
     assert!(matches!(library.recolor(id, Some("red")), Err(Error::Broken(_))));
-    assert_eq!(library.rename(page.id(), "x"), Err(Error::NoSuchShelf(page.id())));
+    assert_eq!(library.rename(page.id(), "x"), Err(Error::NotInLibrary(page.id())));
     assert_eq!(library.listing(id).unwrap().name, "New");
 }
 
@@ -86,10 +94,15 @@ fn deleting_a_folder_and_restoring_it_brings_everything_back() {
     let notes = library.new_notebook("Notes", None, Some(inner), std::slice::from_ref(&page)).unwrap();
     library.delete(&[outer]).unwrap();
     assert!(names(&library, None).is_empty());
+    assert_eq!(library.listing(inner).unwrap().deleted, None);
     assert_eq!(library.contents(Some(inner)), Err(Error::Deleted(outer)));
     assert_eq!(library.rename(notes, "x"), Err(Error::Deleted(outer)));
     assert_eq!(library.move_to(&[notes], None), Err(Error::Deleted(outer)));
     assert_eq!(library.new_folder("x", None, Some(inner)), Err(Error::Deleted(outer)));
+    assert_eq!(library.add_pages(notes, Place::End, &[blank()]), Err(Error::Deleted(outer)));
+    let elsewhere = blank();
+    library.new_notebook("Elsewhere", None, None, std::slice::from_ref(&elsewhere)).unwrap();
+    assert_eq!(library.move_pages(&[elsewhere.id()], notes, Place::End), Err(Error::Deleted(outer)));
     assert_eq!(library.page(page.id()).unwrap(), page, "a deleted page can still be read");
     drop(library);
 
@@ -98,7 +111,7 @@ fn deleting_a_folder_and_restoring_it_brings_everything_back() {
     library.restore(&[outer]).unwrap();
     assert!(library.deleted().unwrap().is_empty());
     assert_eq!(names(&library, Some(inner)), ["Notes"]);
-    assert_eq!(library.pages(notes).unwrap(), [page.id()]);
+    assert_eq!(page_ids(&library, notes), [page.id()]);
 }
 
 #[test]
@@ -116,6 +129,40 @@ fn something_restored_from_a_deleted_folder_goes_home() {
     library.move_to(&[notes], Some(folder)).unwrap();
     library.delete(&[folder, notes]).unwrap();
     library.restore(&[notes, folder]).unwrap();
+    assert_eq!(names(&library, Some(folder)), ["Notes"]);
+}
+
+#[test]
+fn the_order_things_are_restored_in_does_not_matter() {
+    let (_folder, library) = start();
+    let top = library.new_folder("Top", None, None).unwrap();
+    let folder = library.new_folder("Folder", None, Some(top)).unwrap();
+    let notes = library.new_notebook("Notes", None, Some(folder), &[]).unwrap();
+    for order in [[notes, folder], [folder, notes]] {
+        library.delete(&[notes]).unwrap();
+        library.delete(&[folder]).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        library.delete(&[top]).unwrap();
+        assert_eq!(library.deleted().unwrap()[0].id, top, "newest first");
+        library.restore(&order).unwrap();
+        // Top is still deleted, so the folder goes home and takes the notebook along.
+        assert_eq!(names(&library, None), ["Folder"]);
+        assert_eq!(names(&library, Some(folder)), ["Notes"]);
+        library.restore(&[top]).unwrap();
+        library.move_to(&[folder], Some(top)).unwrap();
+    }
+}
+
+#[test]
+fn choosing_a_folder_and_something_in_it_keeps_them_together() {
+    let (_folder, library) = start();
+    let target = library.new_folder("Target", None, None).unwrap();
+    let folder = library.new_folder("Folder", None, None).unwrap();
+    let notes = library.new_notebook("Notes", None, Some(folder), &[]).unwrap();
+    library.move_to(&[notes, folder, folder], Some(target)).unwrap();
+    assert_eq!(names(&library, Some(target)), ["Folder"]);
+    library.delete(&[folder, notes]).unwrap();
+    library.restore(&[folder]).unwrap();
     assert_eq!(names(&library, Some(folder)), ["Notes"]);
 }
 
@@ -152,7 +199,7 @@ fn adding_pages_happens_whole_or_not_at_all() {
     let again = [blank(), first.clone()];
     assert_eq!(library.add_pages(notes, Place::Start, &again), Err(Error::PageExists(first.id())));
     assert_eq!(library.new_notebook("Copy", None, None, &again), Err(Error::PageExists(first.id())));
-    assert_eq!(library.pages(notes).unwrap(), [first.id()]);
+    assert_eq!(page_ids(&library, notes), [first.id()]);
     assert_eq!(names(&library, None), ["Notes"]);
     let missing = Uuid::new_v4();
     assert_eq!(library.add_pages(notes, Place::After(missing), &[blank()]), Err(Error::NoSuchPage(missing)));
@@ -164,25 +211,80 @@ fn a_deleted_page_comes_back_to_its_place() {
     let pages = [(); 4].map(|_| blank());
     let [a, b, c, d] = pages.each_ref().map(Page::id);
     let notes = library.new_notebook("Notes", None, None, &pages).unwrap();
-    library.delete_pages(&[b, c]).unwrap();
-    assert_eq!(library.pages(notes).unwrap(), [a, d]);
-    assert_eq!(library.deleted_pages(notes).unwrap(), [b, c]);
+    library.delete_pages(&[b, c, b]).unwrap();
+    assert_eq!(page_ids(&library, notes), [a, d]);
+    assert_eq!(ids_of(library.deleted_pages(notes)), [b, c]);
     assert_eq!(library.listing(notes).unwrap().pages, 2);
     assert_eq!(library.move_pages(&[b], notes, Place::End), Err(Error::Deleted(b)));
     library.restore_pages(&[c]).unwrap();
-    assert_eq!(library.pages(notes).unwrap(), [a, c, d]);
+    assert_eq!(page_ids(&library, notes), [a, c, d]);
 
     library.delete(&[notes]).unwrap();
     assert_eq!(library.restore_pages(&[b]), Err(Error::Deleted(notes)));
 }
 
 #[test]
-fn the_newest_ink_decides_when_a_notebook_changed() {
+fn a_notebook_changed_when_its_newest_page_did_or_when_renamed() {
     let (_folder, library) = start();
-    let page = Page::parse(&blank().to_json().replace(r#""changed":1"#, r#""changed":900"#)).unwrap();
-    let time: u64 = page.field("changed").unwrap().parse().unwrap();
-    let notes = library.new_notebook("Notes", None, None, &[page]).unwrap();
-    assert_eq!(library.listing(notes).unwrap().changed, time);
+    let aged = |time: u64| {
+        let mut json: serde_json::Value = serde_json::from_str(&blank().to_json()).unwrap();
+        json["changed"] = time.into();
+        Page::parse(&json.to_string()).unwrap()
+    };
+    let future = [9_000_000_000_000, 8_000_000_000_000];
+    let pages = future.map(aged);
+    let notes = library.new_notebook("Notes", None, None, &pages).unwrap();
+    assert_eq!(library.pages(notes).unwrap().iter().map(|page| page.changed).collect::<Vec<_>>(), future);
+    let changed = || library.listing(notes).unwrap().changed;
+    assert_eq!(changed(), future[0]);
+    library.delete_pages(&[pages[0].id()]).unwrap();
+    assert_eq!(changed(), future[1]);
+    library.delete_pages(&[pages[1].id()]).unwrap();
+    let before = changed();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    library.rename(notes, "New").unwrap();
+    assert!(changed() > before);
+}
+
+#[test]
+fn contents_are_sorted_by_name_whatever_the_case() {
+    let (_folder, library) = start();
+    for name in ["banana", "Cherry", "apple"] {
+        library.new_folder(name, None, None).unwrap();
+    }
+    assert_eq!(names(&library, None), ["apple", "banana", "Cherry"]);
+}
+
+#[test]
+fn several_pages_move_together_in_the_order_given() {
+    let (_folder, library) = start();
+    let pages = [(); 5].map(|_| blank());
+    let [a, b, c, d, e] = pages.each_ref().map(Page::id);
+    let notes = library.new_notebook("Notes", None, None, &pages).unwrap();
+    library.move_pages(&[e, b], notes, Place::Start).unwrap();
+    assert_eq!(page_ids(&library, notes), [e, b, a, c, d]);
+    library.move_pages(&[d, e], notes, Place::After(a)).unwrap();
+    assert_eq!(page_ids(&library, notes), [b, a, d, e, c]);
+    assert!(matches!(library.move_pages(&[a, b], notes, Place::After(b)), Err(Error::Broken(_))));
+    assert_eq!(page_ids(&library, notes), [b, a, d, e, c]);
+}
+
+#[test]
+fn adding_thousands_of_pages_at_the_start_keeps_order_and_stays_quick() {
+    let (_folder, library) = start();
+    let old: Vec<Page> = (0..3000).map(|_| blank()).collect();
+    let new: Vec<Page> = (0..3000).map(|_| blank()).collect();
+    let notes = library.new_notebook("Notes", None, None, &old).unwrap();
+    // Uses up most of the room at the start, so the pages have to be renumbered.
+    for _ in 0..25 {
+        library.add_pages(notes, Place::Start, &[blank()]).unwrap();
+    }
+    let started = std::time::Instant::now();
+    library.add_pages(notes, Place::Start, &new).unwrap();
+    assert!(started.elapsed() < std::time::Duration::from_secs(5), "took {:?}", started.elapsed());
+    let ids = page_ids(&library, notes);
+    assert!(ids[..3000].iter().eq(new.iter().map(Page::id).collect::<Vec<_>>().iter()));
+    assert!(ids[3025..].iter().eq(old.iter().map(Page::id).collect::<Vec<_>>().iter()));
 }
 
 /// Moves, deletes and restores pages between three notebooks at random, and
@@ -225,8 +327,8 @@ fn random_page_moves_lose_nothing() {
             library = Library::open(folder.path()).unwrap();
             for (book, expected) in books.iter().zip(&model) {
                 let part = |deleted| expected.iter().filter(|p| p.1 == deleted).map(|p| p.0).collect::<Vec<_>>();
-                assert_eq!(library.pages(*book).unwrap(), part(false));
-                assert_eq!(library.deleted_pages(*book).unwrap(), part(true));
+                assert_eq!(page_ids(&library, *book), part(false));
+                assert_eq!(ids_of(library.deleted_pages(*book)), part(true));
             }
         }
     }

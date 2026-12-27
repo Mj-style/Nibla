@@ -29,7 +29,7 @@ fn numbered_stroke(number: u64) -> Stroke {
 fn writer() {
     let Ok(folder) = std::env::var(FOLDER) else { return };
     let library = Library::open(folder).unwrap();
-    let page = library.pages(library.contents(None).unwrap()[0].id).unwrap()[0];
+    let page = library.pages(library.contents(None).unwrap()[0].id).unwrap()[0].id;
     let mut number = library.page(page).unwrap().list(List::Items).len() as u64;
     loop {
         let entry = numbered_stroke(number).to_entry().unwrap();
