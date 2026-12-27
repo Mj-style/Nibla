@@ -1,0 +1,4 @@
+# Only for making and checking the test sets. None of this ships in the app.
+sympy==1.14.0
+mpmath==1.3.0
+pytest==9.2.0

@@ -1,0 +1,100 @@
+{"id": "odes-001", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)-y(x)=3e^{4x}", "given": ["y(0)=2"], "answer": "y=e^{4 x} + e^{x}"}
+{"id": "odes-002", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "xy'(x)+4y(x)=x", "answer": "y=\\frac{C}{x^{4}} + \\frac{x}{5}"}
+{"id": "odes-003", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)=-x^{2}y(x)", "answer": "y=C e^{-\\frac{x^{3}}{3}}"}
+{"id": "odes-004", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)-8y'(x)+41y(x)=0", "answer": "y=C_{1} e^{4 x} \\sin(5 x) + C_{2} e^{4 x} \\cos(5 x)"}
+{"id": "odes-005", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)+16y(x)=-3x", "answer": "y=C_{1} \\sin(4 x) + C_{2} \\cos(4 x) - \\frac{3 x}{16}"}
+{"id": "odes-006", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)-16y(x)=0", "given": ["y(0)=-3", "y'(0)=-4"], "answer": "y=-2 e^{4 x} - e^{-4 x}"}
+{"id": "odes-007", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)-y(x)=-5e^{-2x}", "answer": "y=C e^{x} + \\frac{5 e^{-2 x}}{3}"}
+{"id": "odes-008", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)=-3x^{3}y(x)", "answer": "y=C e^{-\\frac{3 x^{4}}{4}}"}
+{"id": "odes-009", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)+2y(x)=3x", "given": ["y(0)=-4"], "answer": "y=\\frac{3 x}{2} - \\frac{3}{4} - \\frac{13 e^{-2 x}}{4}"}
+{"id": "odes-010", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)-5y'(x)+6y(x)=-1", "answer": "y=C_{1} e^{2 x} + C_{2} e^{3 x} - \\frac{1}{6}"}
+{"id": "odes-011", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)=xy(x)", "given": ["y(0)=5"], "answer": "y=5 e^{\\frac{x^{2}}{2}}"}
+{"id": "odes-012", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)+4y(x)=-4x", "answer": "y=C_{1} \\sin(2 x) + C_{2} \\cos(2 x) - x"}
+{"id": "odes-013", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)+10y'(x)+50y(x)=0", "given": ["y(0)=-5", "y'(0)=2"], "answer": "y=-\\frac{23 e^{-5 x} \\sin(5 x)}{5} - 5 e^{-5 x} \\cos(5 x)"}
+{"id": "odes-014", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "xy'(x)+5y(x)=x^{3}", "answer": "y=\\frac{C}{x^{5}} + \\frac{x^{3}}{8}"}
+{"id": "odes-015", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)-y(x)=-2x", "answer": "y=C e^{x} + 2 x + 2"}
+{"id": "odes-016", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)-2y(x)=-4x", "answer": "y=C e^{2 x} + 2 x + 1"}
+{"id": "odes-017", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)-2y(x)=-3x", "given": ["y(0)=1"], "answer": "y=\\frac{3 x}{2} + \\frac{e^{2 x}}{4} + \\frac{3}{4}"}
+{"id": "odes-018", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)+3y'(x)+2y(x)=1", "given": ["y(0)=-3", "y'(0)=1"], "answer": "y=\\frac{1}{2} - 6 e^{-x} + \\frac{5 e^{-2 x}}{2}"}
+{"id": "odes-019", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)+4y(x)=-x", "given": ["y(0)=2"], "answer": "y=-\\frac{x}{4} + \\frac{1}{16} + \\frac{31 e^{-4 x}}{16}"}
+{"id": "odes-020", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)+16y(x)=-x", "given": ["y(0)=1", "y'(0)=-1"], "answer": "y=-\\frac{x}{16} - \\frac{15 \\sin(4 x)}{64} + \\cos(4 x)"}
+{"id": "odes-021", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)+y(x)=-x", "given": ["y(0)=3", "y'(0)=-1"], "answer": "y=-x + 3 \\cos(x)"}
+{"id": "odes-022", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)-y'(x)-2y(x)=-4", "given": ["y(0)=4", "y'(0)=-4"], "answer": "y=-\\frac{2 e^{2 x}}{3} + 2 + \\frac{8 e^{-x}}{3}"}
+{"id": "odes-023", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "xy'(x)+2y(x)=x", "answer": "y=\\frac{C}{x^{2}} + \\frac{x}{3}"}
+{"id": "odes-024", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)=5x^{2}y(x)", "answer": "y=C e^{\\frac{5 x^{3}}{3}}"}
+{"id": "odes-025", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "xy'(x)+3y(x)=x^{2}", "answer": "y=\\frac{C}{x^{3}} + \\frac{x^{2}}{5}"}
+{"id": "odes-026", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)-5y(x)=2x", "given": ["y(0)=3"], "answer": "y=-\\frac{2 x}{5} + \\frac{77 e^{5 x}}{25} - \\frac{2}{25}"}
+{"id": "odes-027", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)+2y'(x)-15y(x)=0", "answer": "y=C_{1} e^{-5 x} + C_{2} e^{3 x}"}
+{"id": "odes-028", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)-5y(x)=-5x", "given": ["y(0)=-1"], "answer": "y=x - \\frac{6 e^{5 x}}{5} + \\frac{1}{5}"}
+{"id": "odes-029", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)+9y(x)=-5x", "given": ["y(0)=3", "y'(0)=-5"], "answer": "y=-\\frac{5 x}{9} - \\frac{40 \\sin(3 x)}{27} + 3 \\cos(3 x)"}
+{"id": "odes-030", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)=-2xy(x)", "answer": "y=C e^{-x^{2}}"}
+{"id": "odes-031", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)-8y'(x)+15y(x)=0", "answer": "y=C_{1} e^{3 x} + C_{2} e^{5 x}"}
+{"id": "odes-032", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)-4y'(x)+5y(x)=0", "answer": "y=C_{1} e^{2 x} \\sin(x) + C_{2} e^{2 x} \\cos(x)"}
+{"id": "odes-033", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)+16y(x)=5x", "answer": "y=C_{1} \\sin(4 x) + C_{2} \\cos(4 x) + \\frac{5 x}{16}"}
+{"id": "odes-034", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)-y(x)=-4e^{-4x}", "given": ["y(0)=2"], "answer": "y=\\frac{6 e^{x}}{5} + \\frac{4 e^{-4 x}}{5}"}
+{"id": "odes-035", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)-6y'(x)+8y(x)=0", "answer": "y=C_{1} e^{2 x} + C_{2} e^{4 x}"}
+{"id": "odes-036", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)+25y(x)=-2x", "answer": "y=C_{1} \\sin(5 x) + C_{2} \\cos(5 x) - \\frac{2 x}{25}"}
+{"id": "odes-037", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)-y'(x)-12y(x)=0", "given": ["y(0)=-3", "y'(0)=-2"], "answer": "y=-\\frac{11 e^{4 x}}{7} - \\frac{10 e^{-3 x}}{7}"}
+{"id": "odes-038", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)+3y(x)=2e^{4x}", "given": ["y(0)=2"], "answer": "y=\\frac{2 e^{4 x}}{7} + \\frac{12 e^{-3 x}}{7}"}
+{"id": "odes-039", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)=5xy(x)", "answer": "y=C e^{\\frac{5 x^{2}}{2}}"}
+{"id": "odes-040", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)-4y'(x)-5y(x)=-5", "answer": "y=C_{1} e^{-x} + C_{2} e^{5 x} + 1"}
+{"id": "odes-041", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)+y(x)=-3x", "answer": "y=C_{1} \\sin(x) + C_{2} \\cos(x) - 3 x"}
+{"id": "odes-042", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)-4y'(x)+13y(x)=0", "given": ["y(0)=-5", "y'(0)=3"], "answer": "y=\\frac{13 e^{2 x} \\sin(3 x)}{3} - 5 e^{2 x} \\cos(3 x)"}
+{"id": "odes-043", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)-3y'(x)-10y(x)=-5", "given": ["y(0)=-1", "y'(0)=-5"], "answer": "y=-\\frac{8 e^{5 x}}{7} + \\frac{1}{2} - \\frac{5 e^{-2 x}}{14}"}
+{"id": "odes-044", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)-6y'(x)+9y(x)=-3", "answer": "y=C_{1} e^{3 x} + C_{2} x e^{3 x} - \\frac{1}{3}"}
+{"id": "odes-045", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)-4y(x)=-3x", "given": ["y(0)=-5"], "answer": "y=\\frac{3 x}{4} - \\frac{83 e^{4 x}}{16} + \\frac{3}{16}"}
+{"id": "odes-046", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)+y(x)=-2x", "answer": "y=C e^{-x} - 2 x + 2"}
+{"id": "odes-047", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)-6y'(x)+8y(x)=1", "answer": "y=C_{1} e^{2 x} + C_{2} e^{4 x} + \\frac{1}{8}"}
+{"id": "odes-048", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)+y(x)=4x", "given": ["y(0)=-1", "y'(0)=4"], "answer": "y=4 x - \\cos(x)"}
+{"id": "odes-049", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)-2y(x)=-5x", "answer": "y=C e^{2 x} + \\frac{5 x}{2} + \\frac{5}{4}"}
+{"id": "odes-050", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)-8y'(x)+17y(x)=0", "answer": "y=C_{1} e^{4 x} \\sin(x) + C_{2} e^{4 x} \\cos(x)"}
+{"id": "odes-051", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)-2y'(x)+2y(x)=0", "answer": "y=C_{1} e^{x} \\sin(x) + C_{2} e^{x} \\cos(x)"}
+{"id": "odes-052", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)-3y(x)=3x", "given": ["y(0)=1"], "answer": "y=-x + \\frac{4 e^{3 x}}{3} - \\frac{1}{3}"}
+{"id": "odes-053", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)+7y'(x)+10y(x)=2", "answer": "y=C_{1} e^{-5 x} + C_{2} e^{-2 x} + \\frac{1}{5}"}
+{"id": "odes-054", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)=x^{2}y(x)", "answer": "y=C e^{\\frac{x^{3}}{3}}"}
+{"id": "odes-055", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)-y(x)=-4x", "answer": "y=C e^{x} + 4 x + 4"}
+{"id": "odes-056", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)-3y(x)=-3e^{2x}", "answer": "y=C e^{3 x} + 3 e^{2 x}"}
+{"id": "odes-057", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)+5y(x)=2e^{4x}", "given": ["y(0)=3"], "answer": "y=\\frac{2 e^{4 x}}{9} + \\frac{25 e^{-5 x}}{9}"}
+{"id": "odes-058", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)-6y'(x)+8y(x)=-4", "answer": "y=C_{1} e^{2 x} + C_{2} e^{4 x} - \\frac{1}{2}"}
+{"id": "odes-059", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)+9y(x)=3x", "given": ["y(0)=1", "y'(0)=3"], "answer": "y=\\frac{x}{3} + \\frac{8 \\sin(3 x)}{9} + \\cos(3 x)"}
+{"id": "odes-060", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)-2y'(x)-15y(x)=1", "given": ["y(0)=4", "y'(0)=1"], "answer": "y=\\frac{33 e^{5 x}}{20} - \\frac{1}{15} + \\frac{29 e^{-3 x}}{12}"}
+{"id": "odes-061", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "xy'(x)+2y(x)=x^{2}", "answer": "y=\\frac{C}{x^{2}} + \\frac{x^{2}}{4}"}
+{"id": "odes-062", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)-y(x)=-x", "given": ["y(0)=1"], "answer": "y=x + 1"}
+{"id": "odes-063", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)+y(x)=3x", "answer": "y=C_{1} \\sin(x) + C_{2} \\cos(x) + 3 x"}
+{"id": "odes-064", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)+10y'(x)+34y(x)=0", "answer": "y=C_{1} e^{-5 x} \\sin(3 x) + C_{2} e^{-5 x} \\cos(3 x)"}
+{"id": "odes-065", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)=3x^{2}y(x)", "given": ["y(0)=-1"], "answer": "y=-e^{x^{3}}"}
+{"id": "odes-066", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)+16y(x)=2x", "answer": "y=C_{1} \\sin(4 x) + C_{2} \\cos(4 x) + \\frac{x}{8}"}
+{"id": "odes-067", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)-3y(x)=2e^{-x}", "given": ["y(0)=-5"], "answer": "y=-\\frac{9 e^{3 x}}{2} - \\frac{e^{-x}}{2}"}
+{"id": "odes-068", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)-3y(x)=-4x", "answer": "y=C e^{3 x} + \\frac{4 x}{3} + \\frac{4}{9}"}
+{"id": "odes-069", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)+6y'(x)+9y(x)=0", "answer": "y=C_{1} e^{-3 x} + C_{2} x e^{-3 x}"}
+{"id": "odes-070", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)-5y'(x)+6y(x)=-3", "answer": "y=C_{1} e^{2 x} + C_{2} e^{3 x} - \\frac{1}{2}"}
+{"id": "odes-071", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "xy'(x)+4y(x)=x^{3}", "answer": "y=\\frac{C}{x^{4}} + \\frac{x^{3}}{7}"}
+{"id": "odes-072", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)-4y'(x)+3y(x)=2", "given": ["y(0)=5", "y'(0)=2"], "answer": "y=-\\frac{7 e^{3 x}}{6} + \\frac{11 e^{x}}{2} + \\frac{2}{3}"}
+{"id": "odes-073", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)-3y(x)=-5e^{-4x}", "given": ["y(0)=-4"], "answer": "y=-\\frac{33 e^{3 x}}{7} + \\frac{5 e^{-4 x}}{7}"}
+{"id": "odes-074", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)+y(x)=x", "given": ["y(0)=-4"], "answer": "y=x - 1 - 3 e^{-x}"}
+{"id": "odes-075", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)-y(x)=5e^{2x}", "answer": "y=C e^{x} + 5 e^{2 x}"}
+{"id": "odes-076", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)+2y(x)=e^{4x}", "given": ["y(0)=-5"], "answer": "y=\\frac{e^{4 x}}{6} - \\frac{31 e^{-2 x}}{6}"}
+{"id": "odes-077", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)+16y(x)=x", "answer": "y=C_{1} \\sin(4 x) + C_{2} \\cos(4 x) + \\frac{x}{16}"}
+{"id": "odes-078", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)-5y(x)=-3e^{3x}", "given": ["y(0)=-1"], "answer": "y=-\\frac{5 e^{5 x}}{2} + \\frac{3 e^{3 x}}{2}"}
+{"id": "odes-079", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)-4y'(x)+29y(x)=0", "answer": "y=C_{1} e^{2 x} \\sin(5 x) + C_{2} e^{2 x} \\cos(5 x)"}
+{"id": "odes-080", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)+9y'(x)+20y(x)=-3", "answer": "y=C_{1} e^{-5 x} + C_{2} e^{-4 x} - \\frac{3}{20}"}
+{"id": "odes-081", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)+9y(x)=-x", "answer": "y=C_{1} \\sin(3 x) + C_{2} \\cos(3 x) - \\frac{x}{9}"}
+{"id": "odes-082", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)+2y(x)=-x", "given": ["y(0)=-3"], "answer": "y=-\\frac{x}{2} + \\frac{1}{4} - \\frac{13 e^{-2 x}}{4}"}
+{"id": "odes-083", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)-3y(x)=-5x", "answer": "y=C e^{3 x} + \\frac{5 x}{3} + \\frac{5}{9}"}
+{"id": "odes-084", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)-9y(x)=0", "answer": "y=C_{1} e^{-3 x} + C_{2} e^{3 x}"}
+{"id": "odes-085", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)=-xy(x)", "answer": "y=C e^{-\\frac{x^{2}}{2}}"}
+{"id": "odes-086", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)+3y'(x)-10y(x)=0", "answer": "y=C_{1} e^{-5 x} + C_{2} e^{2 x}"}
+{"id": "odes-087", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)-8y'(x)+20y(x)=0", "given": ["y(0)=-5", "y'(0)=1"], "answer": "y=\\frac{21 e^{4 x} \\sin(2 x)}{2} - 5 e^{4 x} \\cos(2 x)"}
+{"id": "odes-088", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)+9y(x)=2x", "given": ["y(0)=-3", "y'(0)=2"], "answer": "y=\\frac{2 x}{9} + \\frac{16 \\sin(3 x)}{27} - 3 \\cos(3 x)"}
+{"id": "odes-089", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)=4x^{3}y(x)", "given": ["y(0)=1"], "answer": "y=e^{x^{4}}"}
+{"id": "odes-090", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)+y(x)=-2e^{4x}", "answer": "y=C e^{-x} - \\frac{2 e^{4 x}}{5}"}
+{"id": "odes-091", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)-10y'(x)+25y(x)=0", "given": ["y(0)=-5", "y'(0)=-5"], "answer": "y=20 x e^{5 x} - 5 e^{5 x}"}
+{"id": "odes-092", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)+3y(x)=4e^{-2x}", "answer": "y=C e^{-3 x} + 4 e^{-2 x}"}
+{"id": "odes-093", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)+y'(x)-6y(x)=0", "answer": "y=C_{1} e^{-3 x} + C_{2} e^{2 x}"}
+{"id": "odes-094", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)=-3xy(x)", "answer": "y=C e^{-\\frac{3 x^{2}}{2}}"}
+{"id": "odes-095", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)+4y(x)=-5x", "answer": "y=C_{1} \\sin(2 x) + C_{2} \\cos(2 x) - \\frac{5 x}{4}"}
+{"id": "odes-096", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)+4y'(x)-5y(x)=0", "answer": "y=C_{1} e^{-5 x} + C_{2} e^{x}"}
+{"id": "odes-097", "version": 30, "topic": "ode-order-2", "ask": "solve", "latex": "y''(x)-4y'(x)+4y(x)=0", "answer": "y=C_{1} e^{2 x} + C_{2} x e^{2 x}"}
+{"id": "odes-098", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "xy'(x)+2y(x)=x^{3}", "answer": "y=\\frac{C}{x^{2}} + \\frac{x^{3}}{5}"}
+{"id": "odes-099", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "y'(x)-4y(x)=-x", "answer": "y=C e^{4 x} + \\frac{x}{4} + \\frac{1}{16}"}
+{"id": "odes-100", "version": 30, "topic": "ode-order-1", "ask": "solve", "latex": "xy'(x)+4y(x)=x^{2}", "answer": "y=\\frac{C}{x^{4}} + \\frac{x^{2}}{6}"}

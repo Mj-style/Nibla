@@ -1,0 +1,68 @@
+"""Writes numbers and polynomials as LaTeX, the way a student would."""
+import re
+from fractions import Fraction as F
+from math import gcd
+
+
+def num(v):
+    """3, -3 or \\frac{3}{4}."""
+    v = F(v)
+    if v.denominator == 1:
+        return str(v.numerator)
+    sign = "-" if v < 0 else ""
+    return rf"{sign}\frac{{{abs(v.numerator)}}}{{{v.denominator}}}"
+
+
+def terms(*pairs, zero="0"):
+    """terms((2,'x'),(-3,'')) is 2x-3. Terms with coefficient 0 are dropped."""
+    out = ""
+    for c, body in pairs:
+        c = F(c)
+        if c == 0:
+            continue
+        size = "" if abs(c) == 1 and body else num(abs(c))
+        out += ("-" if c < 0 else "+" if out else "") + size + body
+    return out or zero
+
+
+def poly(coefficients, v="x"):
+    """poly([1,-3,2]) is x^2-3x+2, highest power first."""
+    n = len(coefficients) - 1
+    return terms(*((c, power(v, n - i)) for i, c in enumerate(coefficients)))
+
+
+def power(v, n):
+    return "" if n == 0 else v if n == 1 else f"{v}^{n}" if 0 < n < 10 else f"{v}^{{{n}}}"
+
+
+def times(c, body):
+    """A coefficient in front of a body: 1 is dropped and -1 becomes a minus sign."""
+    return terms((c, body))
+
+
+def over(p, q):
+    return rf"\frac{{{p}}}{{{q}}}"
+
+
+def coprime(a, b):
+    return gcd(a, b) == 1
+
+
+def matrix(rows, kind="pmatrix"):
+    body = r"\\".join("&".join(num(v) for v in row) for row in rows)
+    return rf"\begin{{{kind}}}{body}\end{{{kind}}}"
+
+
+def augmented(rows):
+    body = r"\\".join("&".join(num(v) for v in row) for row in rows)
+    return rf"\left[\begin{{array}}{{{'c' * (len(rows[0]) - 1)}|c}}{body}\end{{array}}\right]"
+
+
+def tidy(latex):
+    """The spelling the shared line format uses: x^{2}, \\ln(x), and y(x) in an ODE."""
+    latex = re.sub(r"\^([A-Za-z0-9])", r"^{\1}", latex)
+    latex = re.sub(r"(\\(?:int|sum))_([A-Za-z0-9])", r"\1_{\2}", latex)
+    latex = re.sub(r"(\\(?:ln|sin|cos|tan)(?:\^\{\w+\})?) ([a-z0-9]+)", r"\1(\2)", latex)
+    if re.search(r"y'|\\frac\{d\}\{dx\}\\left\[.*y", latex) and not latex.startswith("y''="):
+        latex = re.sub(r"(?:(?<![a-z\\])|(?<=x))y'*(?![('])", lambda m: m.group() + "(x)", latex)
+    return latex
