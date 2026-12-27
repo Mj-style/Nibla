@@ -73,8 +73,8 @@ export function proofProblems({ step, proof }) {
   const beside = step.beside ?? [];
   const earlier = step.earlier ?? [];
   const everyLine = [...step.from, ...earlier, ...beside, step.to];
-  const skipped = everyLine.filter((quote) => notYet.test(quote.latex));
-  if (skipped.length) return skipped.map((quote) => `${quote.latex} is a kind of math that must be unsure for now`);
+  const skipped = [...everyLine.map((quote) => quote.latex), ...(step.assuming ?? [])].filter((latex) => notYet.test(latex));
+  if (skipped.length) return skipped.map((latex) => `${latex} is a kind of math that must be unsure for now`);
 
   const found = [];
   try {
@@ -114,6 +114,11 @@ export function proofProblems({ step, proof }) {
     earlier.forEach((quote, i) => {
       if (!redo(quote, proof.earlier[i]).true) found.push(`${quote.latex} is false for these numbers`);
     });
+    for (const condition of step.assuming ?? []) {
+      const { every, relations } = readLine(condition);
+      const worked = relations.map(({ sides, signs }) => ({ signs, sides: sides.map(work) }));
+      if (!(every ? worked.every(isTrue) : worked.some(isTrue))) found.push(`the condition ${condition} is false for these numbers`);
+    }
     beside.forEach((quote, i) => {
       if (redo(quote, proof.beside[i], from[0].last).true) found.push(`${quote.latex} covers these numbers`);
     });

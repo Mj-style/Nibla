@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import Ajv2020 from 'ajv/dist/2020.js';
-import { definedName, isStatement, tokens } from './latex.mjs';
+import { definedName, isCondition, isStatement, tokens } from './latex.mjs';
 
 const ajv = new Ajv2020({ allErrors: true });
 for (const name of ['page', 'line', 'hint', 'check']) {
@@ -135,6 +135,9 @@ export function pageProblems(page) {
       if (ref.page === page.id) found.push(`line ${line.id}: leave out page when the line is on this page`);
       if (!ref.page && !lines.has(ref.line)) found.push(`line ${line.id}: follows a line that is not on the page`);
     }
+    for (const condition of line.assuming ?? []) {
+      if (!isCondition(condition)) found.push(`line ${line.id}: ${condition} is not a condition, such as x\\ne1`);
+    }
     if (followsItself(line, lines)) found.push(`line ${line.id}: follows itself`);
   }
 
@@ -165,6 +168,11 @@ export function pageProblems(page) {
     const latexOf = (id) => lines.get(id)?.reading?.latex;
     const missing = above.filter((id) => latexOf(id) && isStatement(latexOf(id)) && !earlier.some((quote) => quote.line === id));
     if (missing.length) found.push(`hint ${hint.id}: earlier must list line ${missing.join(', ')}`);
+
+    const conditions = new Set([...from.map((q) => q.line), ...above].flatMap((id) => lines.get(id)?.assuming ?? []));
+    // Lines on other pages can't be looked up here, so extra conditions are allowed.
+    const dropped = [...conditions].filter((condition) => !hint.step.assuming?.includes(condition));
+    if (dropped.length) found.push(`hint ${hint.id}: assuming must list ${dropped.join(', ')}`);
 
     const stepLines = new Set([...from, ...earlier, ...beside, to].map((quote) => quote.line));
     for (const other of page.lines) {
