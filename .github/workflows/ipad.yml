@@ -58,7 +58,6 @@ jobs:
         run: |
           xcodebuild test -project ios/Nibla.xcodeproj -scheme Nibla \
             -destination "$SIMULATOR" -parallel-testing-enabled NO \
-            -only-testing:NiblaUITests/SavingTests -test-iterations 6 `# TEMPORARY` \
             -derivedDataPath build/test -resultBundlePath build/test.xcresult \
             NIBLA_COMMIT="${COMMIT:0:7}"
 

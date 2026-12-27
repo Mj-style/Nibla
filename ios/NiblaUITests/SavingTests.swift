@@ -13,17 +13,11 @@ final class SavingTests: XCTestCase {
         page.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.3))
             .press(forDuration: 0.05, thenDragTo: page.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)))
         page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).tap()
-        // TEMPORARY: is the second stroke late, or lost?
-        let asked = Date.now
-        for _ in 0..<20 {
-            let now = try strokes(in: app)
-            XCTContext.runActivity(named: "TRACE \(Date.now.timeIntervalSince(asked)) s: \(now - before) new, \(page.value ?? "")") { _ in }
-            if now == before + 2 { break }
-            Thread.sleep(forTimeInterval: 0.5)
-        }
+        // GitHub's Macs are slow, so a touch can arrive late. One that never arrives still fails.
+        let count = app.staticTexts["strokes"]
+        XCTAssertTrue(count.wait(for: \.label, toEqual: "\(before + 2) strokes", timeout: 15), "it says: \(count.label)")
         let saved = app.staticTexts["status"]
         XCTAssertTrue(saved.wait(for: \.label, toEqual: "Saved", timeout: 10), "it says: \(saved.label)")
-        XCTAssertEqual(try strokes(in: app), before + 2)
         keepScreenshot(of: app, named: "before the force quit")
 
         app.terminate()

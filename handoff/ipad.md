@@ -30,6 +30,7 @@
 - Some pencils can't feel force or roll. Without force the trial page leaves the channel out, but iPadOS gives 0 for roll either way, so 0 may mean "not measured".
 - Preparing a very long stroke takes time on the main thread: about 90 ms for five minutes of ink, on a cloud machine. The pen for version 2 should do that in the background.
 - Tests of the app itself are slow ones that open it. Faster tests belong in `ios/NiblaCore/Tests`.
+- Once, on a slow GitHub Mac, the force-quit test counted 1 stroke where it had drawn 2, before the force quit. It then passed 6 times in a row with the touches traced, so the touch was probably late, but that isn't proven. If a stroke goes missing again, start in `TrialCanvas.swift`.
 - Checks run on a branch as it is, not as it would be after merging. Update a branch from `main` before merging it.
 
 **Next:** MananJ installs it. Then tag `v1` and do the practice rollback in `docs/install-and-roll-back.md`.

@@ -21,7 +21,6 @@ final class CanvasView: UIView {
     private var recorder: StrokeRecorder?
     private var pen: UITouch?
     private var timer: Timer?
-    private var trace: [String] = [] { didSet { accessibilityValue = trace.joined(separator: " ") } }  // TEMPORARY
 
     init(page: TrialPage) {
         self.page = page
@@ -57,7 +56,6 @@ final class CanvasView: UIView {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        trace.append("Began\(touches.count)\(pen == nil ? "" : "+pen")")
         guard let touch = touches.first(where: { $0.type == .pencil }) ?? touches.first else { return }
         if let pen {
             // A pencil takes over from a palm or finger that landed first.
@@ -74,20 +72,17 @@ final class CanvasView: UIView {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        if trace.last != "Moved" { trace.append("Moved") }
         guard let pen, touches.contains(pen) else { return }
         record(pen, event)
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        trace.append("Ended\(touches.count)\(pen == nil ? "" : "+pen")")
         guard let pen, touches.contains(pen) else { return }
         record(pen, event)
         finish()
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        trace.append("Cancelled\(touches.count)\(pen == nil ? "" : "+pen")")
         guard let pen, touches.contains(pen) else { return }
         // iPadOS cancels a touch when a call or a system gesture interrupts it. What the
         // pencil wrote until then was meant, so keep it. A finger may have been a palm.
