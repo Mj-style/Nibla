@@ -2,7 +2,7 @@
 
 Read `handoff/README.md`, then your team's handoff file, before doing anything.
 
-1. Nothing gets built until MananJ approves the plan. `handoff/manager.md` says whether that has happened.
+1. Build only what `handoff/manager.md` says MananJ has approved.
 2. Work on one feature, on its own branch, tests first.
 3. Two fresh reviewers check each change: one tries to break it, one reads the code and design. The step checker, notes format, handwriting and sync need a third. Gemini also reviews the step checker, through Google Antigravity.
 4. MananJ approves each version after trying it on an iPad. Then it gets a git tag, so we can go back to it.
