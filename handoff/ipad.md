@@ -13,6 +13,7 @@
 
 **Broken or unsure**
 
+- GitHub has too few cloud Macs. A Mac job that waits 15 minutes is cancelled and shows as failed, with "not acquired by Runner" in its notes. The code isn't at fault, so run it again. GitHub [expects this to ease in January and February 2027](https://github.com/kalonji-tools/purba/issues/1741). We use an Intel Mac because fewer of those jobs are lost.
 - Nobody has installed the `.ipa` on the real iPad yet. That is the test version 1 has to pass.
 - The site can't publish until MananJ sets **Settings > Pages > Source** to **GitHub Actions**.
 - The Rust core is not linked into the app yet. `ENABLE_USER_SCRIPT_SANDBOXING` may block a build step that runs Cargo.
