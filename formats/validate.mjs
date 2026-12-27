@@ -1,4 +1,5 @@
-// Finds everything wrong with a page, a hint or a checker's answer.
+// Finds mistakes in a page, a hint or a checker's answer. It doesn't redo the
+// math in a proof: proof.mjs does that.
 // The schemas check shapes. The code below checks what a schema can't,
 // such as whether a line's strokes are really on the page.
 import { readFileSync } from 'node:fs';
@@ -48,19 +49,19 @@ function strokeProblems(stroke) {
 export function rangeProblem([start, end], latex) {
   if (start >= end || end > latex.length) return 'is empty or runs past the end';
   let at = 0;
-  let depth = 0;
+  const open = [];
   const edges = new Set([0]);
-  for (const [token] of latex.matchAll(/\\[a-zA-Z]+|\\.|./g)) {
+  for (const [token] of latex.matchAll(/\\(?:begin|end)\{[^}]*\}|\\[a-zA-Z]+|\\.|./g)) {
     if (at >= start && at < end) {
-      if (token === '{') depth += 1;
-      if (token === '}') depth -= 1;
-      if (depth < 0) return 'closes a brace it did not open';
+      if (token === '{' || token.startsWith('\\begin{')) open.push(token);
+      if (token === '}' && open.pop() !== '{') return 'closes a brace it did not open';
+      if (token.startsWith('\\end{') && open.pop() !== token.replace('end', 'begin')) return 'closes a block it did not open';
     }
     at += token.length;
     edges.add(at);
   }
   if (!edges.has(start) || !edges.has(end)) return 'cuts a LaTeX command in half';
-  return depth === 0 ? null : 'leaves a brace open';
+  return open.length === 0 ? null : 'leaves a brace or block open';
 }
 
 export function hintProblems(hint) {
@@ -68,7 +69,7 @@ export function hintProblems(hint) {
   if (shape.length) return shape;
   const found = [];
   const { step, proof } = hint;
-  const quotes = [...step.from, step.to];
+  const quotes = [...step.from, ...(step.beside ?? []), step.to];
   if (new Set(quotes.map((q) => q.line)).size !== quotes.length) found.push(`hint ${hint.id}: the step uses a line twice`);
   for (const part of hint.parts) {
     const quote = quotes.find((q) => q.line === part.line);
@@ -79,6 +80,7 @@ export function hintProblems(hint) {
     }
   }
   if (proof.from.length !== step.from.length) found.push(`hint ${hint.id}: the proof needs one entry for each line in from`);
+  if ((proof.beside ?? []).length !== (step.beside ?? []).length) found.push(`hint ${hint.id}: the proof needs one entry for each line in beside`);
   return found;
 }
 
@@ -92,15 +94,25 @@ export function pageProblems(page) {
   if (shape.length) return shape;
   const found = [];
 
-  const ids = [page, ...page.items, ...page.lines, ...page.hints].map((thing) => thing.id);
-  for (const id of new Set(ids.filter((id, i) => ids.indexOf(id) !== i))) found.push(`id ${id} is used twice`);
+  const strokeItems = page.items.filter((item) => item.kind === 'stroke');
+  const seen = new Set();
+  for (const { id } of [page, ...strokeItems, ...page.lines, ...page.hints]) {
+    if (seen.has(id)) found.push(`id ${id} is used twice`);
+    seen.add(id);
+  }
 
   if (page.changed < page.created) found.push('changed is before created');
   if (page.size === null && page.paper.kind === 'file') found.push('an endless page cannot have a file as its paper');
 
-  const strokes = new Set(page.items.filter((i) => i.kind === 'stroke').map((s) => s.id));
+  const strokes = new Set(strokeItems.map((s) => s.id));
   const lines = new Map(page.lines.map((l) => [l.id, l]));
-  for (const stroke of page.items) found.push(...strokeProblems(stroke));
+  for (const stroke of strokeItems) found.push(...strokeProblems(stroke));
+
+  const drawn = page.items.filter((item) => item.kind === 'line').map((item) => item.line);
+  const shouldDraw = page.lines.filter((line) => line.source !== 'handwritten').map((line) => line.id);
+  if ([...drawn].sort().join() !== [...shouldDraw].sort().join()) {
+    found.push('items must place each typed or calculated line once, and no other line');
+  }
 
   const owner = new Map();
   for (const line of page.lines) {
@@ -109,7 +121,10 @@ export function pageProblems(page) {
       if (owner.has(id)) found.push(`stroke ${id} belongs to two lines`);
       owner.set(id, line.id);
     }
-    for (const symbol of line.reading?.symbols ?? []) {
+    const symbols = line.reading?.symbols ?? [];
+    const inOrder = symbols.map((symbol) => symbol.at).sort((a, b) => a[0] - b[0]);
+    if (inOrder.some((at, i) => i > 0 && at[0] < inOrder[i - 1][1])) found.push(`line ${line.id}: two symbols overlap`);
+    for (const symbol of symbols) {
       const problem = rangeProblem(symbol.at, line.reading.latex);
       if (problem) found.push(`line ${line.id}: a symbol ${problem}`);
       if (symbol.strokes.some((id) => !line.strokes?.includes(id))) found.push(`line ${line.id}: a symbol uses a stroke from outside the line`);
@@ -121,20 +136,28 @@ export function pageProblems(page) {
     if (followsItself(line, lines)) found.push(`line ${line.id}: follows itself`);
   }
 
+  const marked = new Set();
   for (const hint of page.hints) {
     found.push(...hintProblems(hint));
-    const { from, to } = hint.step;
+    const { from, beside = [], to } = hint.step;
+    if (marked.has(to.line)) found.push(`hint ${hint.id}: line ${to.line} already has a hint`);
+    marked.add(to.line);
     if (to.page) found.push(`hint ${hint.id}: belongs on the page that holds its last line`);
-    for (const quote of [...from, to]) {
+    for (const quote of [...from, ...beside, to]) {
       if (quote.page === page.id) found.push(`hint ${hint.id}: leave out page when the line is on this page`);
       if (quote.page) continue;
       const line = lines.get(quote.line);
       if (!line) found.push(`hint ${hint.id}: line ${quote.line} is not on the page`);
       else if (line.reading?.latex !== quote.latex) found.push(`hint ${hint.id}: out of date, line ${quote.line} has changed`);
     }
-    const names = (refs) => refs.map((r) => r.line).sort().join();
+    const names = (refs) => refs.map((r) => `${r.page ?? ''}/${r.line}`);
     const line = lines.get(to.line);
-    if (line && names(line.follows) !== names(from)) found.push(`hint ${hint.id}: its step no longer matches what the line follows`);
+    const same = (a, b) => names(a).join() === names(b).join();
+    if (line && !same(line.follows, from)) found.push(`hint ${hint.id}: its step no longer matches what the line follows`);
+    const others = page.lines.filter((l) => l.id !== to.line && l.source !== 'calculated' && same(l.follows, from));
+    if (names(others.map((l) => ({ line: l.id }))).sort().join() !== names(beside).sort().join()) {
+      found.push(`hint ${hint.id}: beside must list the other lines that follow the same lines`);
+    }
   }
   return found;
 }

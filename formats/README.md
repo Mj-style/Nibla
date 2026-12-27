@@ -12,6 +12,9 @@ Everything is JSON, so Swift, Rust, JavaScript and a person can all read it. The
 
 To test the formats: `npm ci && npm test`. To check your own page: `node validate.mjs page.json`.
 
+- `validate.mjs` finds mistakes in how a page or hint is put together. It doesn't redo any math.
+- `proof.mjs` redoes the math in a hint's proof. **The math team must run every hint its checker makes through both.**
+
 ## Rules for all three
 
 - **Lengths** are whole numbers in hundredths of a point, and a point is 1/72 inch. US Letter is 61200 × 79200. Whole numbers don't pick up rounding errors when a page is saved many times.
@@ -27,7 +30,11 @@ To test the formats: `npm ci && npm test`. To check your own page: `node validat
 So an app that reads a page must:
 
 - **Keep what it doesn't know.** If a page holds an unknown field or item, save it back unchanged.
-- **Open a newer version for viewing only.** Never save over it.
+- **Read `version` first.** Open a newer version for viewing only, and never save over it. If it can't be drawn, say that it needs a newer Nibla.
+
+A new value for `tool`, `dash`, `pattern`, `source` or the paper's `kind` does need a new version, because an older app couldn't draw it.
+
+Every app that saves pages needs a test that opens [from-a-newer-app.json](examples/from-a-newer-app.json) and saves it back with nothing lost.
 
 The schemas are stricter than this on purpose. They describe what today's code may write, so a misspelled field fails a test. Don't use them to reject pages when opening them.
 
@@ -39,12 +46,11 @@ A page stores its size, paper, ink, lines of math and hints. It doesn't store it
 - **`paper`** is either plain (a color and a pattern) or one page of a PDF or image. Files are named by their SHA-256 fingerprint, so a 500-page PDF is stored once, not 500 times.
 - **PDF pages** are placed as a reader shows them: cropped to the crop box, rotated, then stretched to fill `size`. This is what makes exported ink line up.
 - **`bookmark`** is there only if the page is bookmarked. Its `note` may be empty.
-- **`items`** are what's drawn, back to front. Version 1 has only strokes. Images, text boxes and shapes will be new kinds of item.
-- **Typed and calculated lines** are drawn under the items, so the writer can write on top of them.
+- **`items`** are what's drawn, back to front. Version 1 has strokes, and entries that say where each typed or calculated line sits. Images and text boxes will be new kinds of item.
 
 ### Strokes
 
-A stroke stores what the pen did, before any smoothing. The handwriting reader needs the real movement, and we can improve smoothing later without touching old notes.
+A stroke stores what the pen did, before any smoothing. The handwriting reader needs the real movement, and we can improve smoothing later. Smoothing belongs in the shared Rust core, so the iPad and Chrome draw the same ink.
 
 `points` has one list per channel. Each list holds its first value, then the difference from one point to the next: `[9000, 210, -10]` means 9000, 9210, 9200.
 
@@ -58,11 +64,11 @@ A stroke stores what the pen did, before any smoothing. The handwriting reader n
 | `roll` | How far the pen is turned about its own length, in degrees | -180 to 180 |
 | `width` | Width as drawn, when it varies along the stroke | |
 
-Only `x`, `y` and `t` are required, because a finger or mouse has nothing else to give. Without a `width` channel, the whole stroke uses the stroke's own `width`. Saving the drawn width means old notes keep their look if we adjust a pen later.
+Only `x`, `y` and `t` are required, because a finger or mouse has nothing else to give. Without a `width` channel, the whole stroke uses the stroke's own `width`. Saving the drawn width means a viewer doesn't need to know how each pen turns force into thickness.
 
 - **Precise eraser:** delete the stroke and add the leftover pieces as new strokes with new ids. Each piece keeps its real `start` time.
-- **Moving or resizing:** rewrite the points and keep the id.
-- **After either one:** update the lines and hints that used those strokes.
+- **Moving, resizing or snapping to a shape:** rewrite the points and keep the id. A snapped fraction bar stays a stroke, so it still belongs to its line.
+- **After any of these:** update the lines and hints that used those strokes.
 
 ### What this doesn't settle
 
@@ -76,8 +82,11 @@ How the core arranges pages on disk is the core team's choice. It may use a data
 | `typed` | Math typed by the writer | `place`, `reading` |
 | `calculated` | An answer the writer asked for and kept | `place`, `reading`, `asked`, `follows` |
 
-- **`follows`** lists the lines this one comes from. It's empty when a new problem starts. It can name two lines, for example when adding two equations. Add `page` if the line is on another page.
-- **`asked`** says what the writer asked for, such as `solve` or `integrate`. Nibla never calculates unasked, so an answer without it is invalid. A faint answer the writer hasn't kept isn't saved.
+- **`follows`** lists the lines this one comes from. It's empty when a new problem starts. Add `page` if the line is on another page. Order matters:
+  - The line directly before comes first. For `=10`, that's the line it continues.
+  - Lines that define a variable used here, such as `a=5`, come after it. Without them, the checker would try other values of `a` and wrongly call `2a = 10` a slip.
+  - For A × B, A comes first.
+- **`asked`** says what the writer asked for, such as `solve` or `integrate`, and `variable` says for which variable. Nibla never calculates unasked, so an answer without it is invalid. A faint answer the writer hasn't kept isn't saved.
 - **Answers are exact.** Save `\frac{1}{8}`, and work out 0.125 only when the writer taps. If there is no exact form, start with `\approx`.
 
 ### The reading
@@ -99,7 +108,7 @@ It also lists **traps**, which the engine misreads. Three are misread without an
 | `x=\pm2` | Reads 0 give or take 2, as a measurement |
 | `a(b+c)` | Reads a function called a |
 | `\vec{a}\times\vec{b}` | Reads the same as a dot product |
-| `=2x+6` | Reports an error |
+| `=2x+6`, `\approx0.5` | Reports an error, because the left side is missing |
 | `\nabla f` | Reports an error |
 
 ## A hint
@@ -116,22 +125,49 @@ A step quotes the LaTeX of each line, so a hint can tell when it's out of date. 
 
 ### The proof
 
-A hint can't exist without numbers that prove it. `values` holds the number tried for each variable, and `from` and `to` hold what each side came to:
+A hint can't exist without numbers that prove it. `values` holds the number tried for each variable. `from` and `to` hold what each line came to:
 
 > 2(x-3) = 10, then 2x+6 = 10. Try x = 8: the first line gives 10 = 10, but the second gives 22 = 10.
 
-There are two ways to prove a slip:
+**A step is a slip when, for some numbers, every line in `from` is true and the new line is false.** A bare expression such as `2(x+3)` is neither, so it only has to have a value. A line that starts with `=` borrows its left side from the last side of the first line in `from`.
 
-- **The line says something false.** Every line in `from` is true for those numbers, and the new line is false. This also catches a lost solution: x² = 4, then x = 2, fails at x = -2.
-- **The value changed.** The new line is a bare expression or starts with a relation such as `=`. Its first value doesn't fit the last value of the line before.
+This also catches a lost solution: x² = 4, then x = 2, fails at x = -2. The other direction isn't a slip. Going from x = 2 to x² = 4 is a true step, even though it adds a solution.
 
-The other direction isn't a slip. Going from x = 2 to x² = 4 is a true step, even though it adds a solution.
+Each line is written as a list of relations, and each relation as the values of its sides:
+
+| Line | Numbers | Written as |
+| --- | --- | --- |
+| `2x+6=10` | x = 8 | `[["22", "10"]]` |
+| `x=3\lor x=-2` | x = -3 | `[["-3", "3"], ["-3", "-2"]]`, and one must be true |
+| A `cases` system | | The same, and all must be true |
+| `=10=11` after `2a` | a = 5 | `[["10", "10", "11"]]`, starting with the borrowed 10 |
+
+### When to answer `unsure`
+
+One false alarm costs more trust than one missed slip, so the checker stays quiet in all of these:
+
+| Case | Example |
+| --- | --- |
+| The new line is a bare expression | `x=2`, then `x^{2}+1` |
+| A bare expression is followed by a full equation | `x^{2}-4`, then `x^{2}-4=0` |
+| The new line starts with a relation, and the first line in `from` is an inequality, or an equation whose left side is more than a name like `y` or `f(x)` | `2x+6=10`, then `=2x` |
+| The new line has a variable that `from` doesn't | `2x+6=10`, then `y=x+1` |
+| The new line picks a value, and `from` has other variables | `y=2x+3`, then `x=0` |
+| The page defines a variable in the step, but `follows` doesn't name that line | `a=5` higher up |
+| A side has no real value, such as division by zero. Use complex numbers only if the work has an i | `x^{3}=8` has complex roots, so ignore them |
+| The numbers can't be written exactly | A solution of `x^{5}-x-1=0` |
+| The slip is inside a line that follows nothing | `2(x-3)=2x-3` on its own |
+
+**Separate cases** need care. After x² = 4, a writer may put x = 2 on one line and x = -2 on the next. When several lines follow the same lines, `beside` lists the others, and it's a slip only if they are all false too. When such a line is added, check its neighbors again, because an earlier hint may no longer be true.
+
+These rules can be loosened later without changing the format.
 
 ### What the writer reads
 
 - **First tap:** `parts`, the pieces that broke, in either line. It's empty if the checker can't tell.
 - **Second tap:** `reason`, a short code. The app turns it into words, so wording can change without touching the checker.
 - **Only if asked:** `fix`, a corrected line.
+- **Only one hint per line.** The checker gives it a new id.
 - **`dismissed`** is set when the writer waves the hint away, and the mark stays gone.
 
 | `reason` | Meaning |
@@ -141,6 +177,7 @@ The other direction isn't a slip. Going from x = 2 to x² = 4 is a true step, ev
 | `arithmetic` | Numbers added or multiplied wrongly |
 | `moved-term` | A term crossed the equals sign without changing sign |
 | `lost-solution` | A solution disappeared |
+| `inequality-direction` | An inequality should have turned around |
 | `other` | Proven wrong, cause unknown |
 
 Checker versions 25 and up will add more. An app that meets a code it doesn't know treats it as `other`.

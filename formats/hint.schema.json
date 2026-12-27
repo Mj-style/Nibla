@@ -33,8 +33,9 @@
           "propertyNames": { "$ref": "line.schema.json#/$defs/latex" },
           "additionalProperties": { "$ref": "line.schema.json#/$defs/latex" }
         },
-        "from": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/sides" } },
-        "to": { "$ref": "#/$defs/sides" }
+        "from": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/worked" } },
+        "beside": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/worked" } },
+        "to": { "$ref": "#/$defs/worked" }
       }
     },
     "fix": { "description": "A corrected line. Shown only if the writer asks.", "$ref": "line.schema.json#/$defs/latex" },
@@ -58,15 +59,21 @@
       "additionalProperties": false,
       "properties": {
         "from": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/quote" } },
+        "beside": {
+          "description": "Other lines that follow the same lines, such as the second case.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/quote" }
+        },
         "to": { "$ref": "#/$defs/quote" }
       }
     },
     "reason": { "type": "string", "pattern": "^[a-z]+(-[a-z]+)*$" },
-    "sides": {
-      "description": "The value of each side of the line, left to right.",
+    "worked": {
+      "description": "A line worked out with the numbers put in. One list per relation, holding the value of each side.",
       "type": "array",
       "minItems": 1,
-      "items": { "$ref": "line.schema.json#/$defs/latex" }
+      "items": { "type": "array", "minItems": 1, "items": { "$ref": "line.schema.json#/$defs/latex" } }
     }
   }
 }

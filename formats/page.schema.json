@@ -36,7 +36,7 @@
     "items": {
       "description": "What is drawn, back to front.",
       "type": "array",
-      "items": { "$ref": "#/$defs/stroke" }
+      "items": { "oneOf": [{ "$ref": "#/$defs/stroke" }, { "$ref": "#/$defs/drawnLine" }] }
     },
     "lines": { "type": "array", "items": { "$ref": "line.schema.json" } },
     "hints": { "type": "array", "items": { "$ref": "hint.schema.json" } }
@@ -74,6 +74,13 @@
         "file": { "description": "SHA-256 of the PDF or image.", "type": "string", "pattern": "^[0-9a-f]{64}$" },
         "page": { "description": "Counted from 1. An image has only page 1.", "type": "integer", "minimum": 1 }
       }
+    },
+    "drawnLine": {
+      "description": "Where a typed or calculated line sits among the other items.",
+      "type": "object",
+      "required": ["kind", "line"],
+      "additionalProperties": false,
+      "properties": { "kind": { "const": "line" }, "line": { "$ref": "#/$defs/id" } }
     },
     "stroke": {
       "type": "object",

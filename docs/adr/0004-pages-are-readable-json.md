@@ -2,7 +2,7 @@
 
 A saved page is JSON, and strokes are our own lists of points instead of Apple's PencilKit data. Chrome has to open the same notes, the handwriting reader needs the raw pen movement, and nobody should need Nibla to get their notes back. The full format is in [formats/](../../formats/README.md).
 
-Points are stored as differences, because they compress better. On a made-up page of 500 strokes and 39,725 points (2026-12-27):
+Points are stored as differences, because they compress better. On a made-up page of 500 strokes and 39,725 points (2026-12-27, [script](../../formats/measure-ink.py)):
 
 | How points are stored | Size | Compressed |
 | --- | --- | --- |

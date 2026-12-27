@@ -17,7 +17,7 @@ One mark made between the pen touching the page and lifting off.
 _Avoid_: Path, line
 
 **Line**:
-One row of math on a page, made of **Strokes** or typed.
+One row of math on a page, made of **Strokes** or typed. A system joined by a brace counts as one line.
 _Avoid_: Row, equation
 
 ## Checking

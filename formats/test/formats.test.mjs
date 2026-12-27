@@ -6,7 +6,7 @@ import { checkProblems, decode, pageProblems, rangeProblem } from '../validate.m
 const read = (name) => JSON.parse(readFileSync(new URL(`../examples/${name}.json`, import.meta.url), 'utf8'));
 const otherId = '00000000-0000-4000-8000-000000009999';
 
-for (const name of ['empty-whiteboard', 'typed-slip', 'handwritten-on-pdf']) {
+for (const name of ['empty-whiteboard', 'typed-slip', 'more-slips', 'handwritten-on-pdf']) {
   test(`${name} is a good page`, () => assert.deepEqual(pageProblems(read(name)), []));
 }
 
@@ -33,6 +33,11 @@ const breaks = [
   ['handwritten-on-pdf', 'a line using an erased stroke', (p) => p.items.shift(), /not on the page/],
   ['handwritten-on-pdf', 'a stroke in two lines', (p) => p.lines.push({ ...p.lines[0], id: otherId }), /two lines/],
   ['handwritten-on-pdf', 'a symbol outside the LaTeX', (p) => (p.lines[0].reading.symbols[0].at = [3, 4]), /past the end/],
+  ['handwritten-on-pdf', 'overlapping symbols', (p) => (p.lines[0].reading.symbols[1].at = [0, 1]), /overlap/],
+  ['typed-slip', 'a typed line that is never drawn', (p) => p.items.pop(), /place each/],
+  ['typed-slip', 'two hints on one line', (p) => p.hints.push({ ...p.hints[0], id: otherId }), /already has a hint/],
+  ['typed-slip', 'a hint naming the wrong page', (p) => (p.hints[0].step.from[0].page = otherId), /no longer matches/],
+  ['more-slips', 'a hint that misses another case', (p) => { delete p.hints[0].step.beside; delete p.hints[0].proof.beside; }, /beside/],
 ];
 for (const [name, what, change, complaint] of breaks) {
   test(`catches ${what}`, () => {
@@ -41,6 +46,20 @@ for (const [name, what, change, complaint] of breaks) {
     assert.match(pageProblems(page).join('\n'), complaint);
   });
 }
+
+test('a page from a newer app fails only as something new to write', () => {
+  // Apps must open this page and save it back unchanged. See the README.
+  assert.match(pageProblems(read('from-a-newer-app')).join('\n'), /additional/);
+});
+
+test('checking 20,000 strokes stays quick', () => {
+  const page = read('handwritten-on-pdf');
+  const id = (n) => `00000000-0000-4000-9000-${String(n).padStart(12, '0')}`;
+  for (let n = 0; n < 20000; n += 1) page.items.push({ ...page.items[0], id: id(n) });
+  const began = performance.now();
+  assert.deepEqual(pageProblems(page), []);
+  assert.ok(performance.now() - began < 5000);
+});
 
 test('a slip needs a hint, and nothing else may carry one', () => {
   const hint = read('typed-slip').hints[0];
@@ -60,4 +79,5 @@ test('a range covers whole commands and closed braces', () => {
   assert.equal(rangeProblem([6, 7], latex), null);
   assert.match(rangeProblem([2, 11], latex), /in half/);
   assert.match(rangeProblem([5, 7], latex), /open/);
+  assert.match(rangeProblem([0, 15], '\\begin{pmatrix}1\\end{pmatrix}'), /open/);
 });

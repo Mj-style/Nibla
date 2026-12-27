@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { ComputeEngine } from '@cortex-js/compute-engine';
+import { proofProblems } from '../proof.mjs';
 
 const read = (name) => JSON.parse(readFileSync(new URL(`../examples/${name}.json`, import.meta.url), 'utf8'));
 const engine = new ComputeEngine();
@@ -22,12 +23,38 @@ for (const [latex, wrongMeaning] of traps) {
   test(`the engine still trips on ${latex}`, () => assert.equal(head(engine.parse(latex)), wrongMeaning));
 }
 
-test("the example hint's proof is true", () => {
-  const { step, proof } = read('typed-slip').hints[0];
-  const x = engine.parse(proof.values.x);
-  const values = (latex) => latex.split('=').map((side) => engine.parse(side).subs({ x }).evaluate().latex);
-  assert.deepEqual(values(step.from[0].latex), proof.from[0]);
-  assert.deepEqual(values(step.to.latex), proof.to);
-  assert.equal(proof.from[0][0], proof.from[0][1]);
-  assert.notEqual(proof.to[0], proof.to[1]);
+const hints = [...read('typed-slip').hints, ...read('more-slips').hints];
+for (const hint of hints) {
+  test(`the proof about ${hint.step.to.latex} is true`, () => assert.deepEqual(proofProblems(hint), []));
+}
+
+const wrong = [
+  ['the new line is true', (h) => (h.step.to.latex = '2x-6=10'), /is true/],
+  ['the numbers are made up', (h) => (h.proof.to = [['10', '10']]), /does not come to/],
+  ['the first line is false', (h) => (h.proof.values.x = '7'), /is false/],
+  ['a variable has no value', (h) => (h.proof.values = {}), /no value for x/],
+  ['a side is missing', (h) => (h.proof.to = [['22']]), /does not come to/],
+  ['a side is not a number', (h) => (h.step.to.latex = '\\frac{1}{x-8}=10'), /not a real number/],
+];
+for (const [what, change, complaint] of wrong) {
+  test(`rejects a proof when ${what}`, () => {
+    const hint = structuredClone(hints[0]);
+    change(hint);
+    assert.match(proofProblems(hint).join('\n'), complaint);
+  });
+}
+
+test('rejects a proof when another case covers the numbers', () => {
+  const hint = structuredClone(hints[1]);
+  hint.step.beside[0].latex = 'x=-2';
+  hint.proof.beside = [[['-2', '-2']]];
+  assert.match(proofProblems(hint).join('\n'), /covers these numbers/);
+});
+
+test('setting an expression equal to something is not a slip', () => {
+  const hint = structuredClone(hints[0]);
+  hint.step.from[0].latex = 'x^{2}-4';
+  hint.step.to.latex = 'x^{2}-4=0';
+  hint.proof = { values: { x: '3' }, from: [[['5']]], to: [['5', '0']] };
+  assert.match(proofProblems(hint).join('\n'), /does not continue/);
 });
