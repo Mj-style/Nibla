@@ -1,4 +1,4 @@
-// Exact values: a polynomial over a polynomial, always in lowest terms.
+// Exact values: a polynomial over a polynomial.
 import * as p from './polynomial.mjs';
 import * as q from './rational.mjs';
 import { Problem } from './problem.mjs';
@@ -14,6 +14,7 @@ export const fromPolynomial = whole;
 
 export const isZero = (v) => p.isZero(v.top);
 export const hasLetters = (v) => p.hasLetters(v.top) || p.hasLetters(v.bottom);
+/** Whether a and b are the same wherever both have a value. Never a guess. */
 export const equal = (a, b) => isZero(subtract(a, b));
 /** The fraction v is equal to, or null if it has roots, pi, e or letters. */
 export const asRational = (v) => (p.asRational(v.bottom) && p.asRational(v.top) ? q.divide(p.asRational(v.top), p.asRational(v.bottom)) : null);

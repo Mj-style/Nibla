@@ -3,6 +3,7 @@ import * as p from './polynomial.mjs';
 import * as v from './value.mjs';
 import * as q from './rational.mjs';
 import { Problem } from './problem.mjs';
+import { attempt } from './attempt.mjs';
 import { read, lettersIn } from './read.mjs';
 import { evaluate } from './evaluate.mjs';
 import { write, writeMatrix } from './write.mjs';
@@ -17,9 +18,8 @@ import * as m from './matrix.mjs';
  * @returns {{ latex: string | null, decimal: string | null, assuming: string[] } | { problem: string, line: number, at?: number[] }}
  */
 export function calculate({ lines, asked, variable }) {
-  p.allow(400000);
   let line = 0;
-  try {
+  const result = attempt(() => {
     const parsed = lines.map((latex, i) => {
       line = i;
       return read(latex);
@@ -29,11 +29,13 @@ export function calculate({ lines, asked, variable }) {
     if (asked === 'solve') return solve(parsed, variable, (i) => (line = i));
     if (asked in onMatrix) return askMatrix(parsed, onMatrix[asked]);
     throw new Problem('unsupported', `${asked} isn't supported yet`);
-  } catch (error) {
-    if (!(error instanceof Problem)) throw error;
-    return { problem: error.code, line, ...(error.at && { at: error.at }) };
-  }
+  });
+  if (result.latex?.length > longest) return { problem: 'too-big', line: 0 };
+  return result.problem ? { ...result, line } : result;
 }
+
+// No page has room for an answer longer than this.
+const longest = 20000;
 
 /** Remembers what an answer takes for granted, such as x not being 0 in 1/x. */
 class Assumptions {
@@ -52,28 +54,45 @@ function expression(parsed, assume) {
   // "2+3=" is an expression waiting for its answer.
   const waiting = sides.length === 2 && sides[1] === null && signs[0] === '=';
   if (!waiting && sides.length > 1) throw new Problem('not-an-expression', 'an equation has no single value', at);
-  matrixNames(sides[0]);
+  checkMatrixNames(sides[0], false);
   return evaluate(sides[0], assume);
 }
 
 /**
- * The letters in a tree that usually name matrices. Two of them multiplied are
- * refused, because AB and BA are the same for numbers but not for matrices.
+ * Refuses products where a capital letter could name a matrix, because AB and BA
+ * are the same for numbers but not for matrices. When solving, that includes Ax=b.
+ * Gives back which such names a tree has, and whether it has letters or a written matrix.
  */
-function matrixNames(tree) {
-  if (tree === null || typeof tree !== 'object') return new Set();
-  if (tree.type === 'letter') return new Set(/^[ABCDMNPQSU]$/.test(tree.name) ? [tree.name] : []);
-  const inside = Object.values(tree).map(matrixNames);
-  const all = new Set(inside.flatMap((names) => [...names]));
-  const multiplies = tree.type === 'power' || (tree.type === 'multiply' && inside.filter((names) => names.size).length > 1);
-  if (multiplies && all.size > 1) throw new Problem('ambiguous', `${[...all].join(' and ')} could be numbers or matrices`, tree.at);
-  return all;
+function checkMatrixNames(tree, solving) {
+  const none = { names: new Set(), letters: false, matrix: false };
+  if (tree === null || typeof tree !== 'object') return none;
+  if (tree.type === 'letter') return { ...none, letters: true, names: new Set(/^[ABCDMNPQSUXY](?:_|$)/.test(tree.name) ? [tree.name] : []) };
+  const inside = Object.fromEntries(Object.entries(tree).map(([key, part]) => [key, checkMatrixNames(part, solving)]));
+  const parts = Object.values(inside);
+  const names = new Set(parts.flatMap((part) => [...part.names]));
+  const matrix = parts.some((part) => part.matrix);
+  const clash = (one, other) =>
+    one.names.size > 0 && (other.matrix || (other.names.size > 0 && names.size > 1) || (solving && other.letters && [...one.names].some((name) => /^[ABCD]$/.test(name))));
+  const isClash = tree.type === 'multiply' && (clash(inside.left, inside.right) || clash(inside.right, inside.left));
+  if (isClash || (tree.type === 'power' && names.size > 1)) throw new Problem('ambiguous', 'numbers or matrices', tree.at);
+  const isNumber = tree.type === 'determinant' || tree.type === 'absolute';
+  return { names, letters: parts.some((part) => part.letters), matrix: (matrix || tree.type === 'matrix') && !isNumber };
+}
+
+/** The decimal, or null if there is none or it can't be worked out. The exact answer still stands. */
+function decimalOrNull(value) {
+  try {
+    return decimal(value);
+  } catch (error) {
+    if (error instanceof Problem) return null;
+    throw error;
+  }
 }
 
 /** An answer as LaTeX and as a decimal. `sign` goes in front of an answer that equals what was written. */
 function present(value, sign, assumptions) {
   const entries = m.isMatrix(value) ? value.rows.flat() : [value];
-  const decimals = entries.map(decimal);
+  const decimals = entries.map(decimalOrNull);
   const allWhole = entries.every((entry) => v.asRational(entry)?.d === 1n);
   const showDecimal = !allWhole && !decimals.includes(null);
   const relation = decimals.some((close) => close && !close.exact) ? '\\approx' : sign;
@@ -102,6 +121,22 @@ function askMatrix(parsed, work) {
 
 const isUsualUnknown = (name) => /^[u-z](?:_|$)/.test(name);
 
+/** Letters that a line gives a number, such as k=2. */
+function knownLetters(parsed, onLine) {
+  const known = new Map();
+  parsed.forEach((group, i) => {
+    onLine(i);
+    for (const { sides, signs } of group) {
+      const [name, side] = sides;
+      const isDefinition = signs.join() === '=' && name?.type === 'letter' && side && !lettersIn(side).size;
+      if (!isDefinition || known.has(name.name)) continue;
+      const value = evaluate(side);
+      if (!m.isMatrix(value)) known.set(name.name, value);
+    }
+  });
+  return known;
+}
+
 /** Which letters to solve for: u to z if there are any, as in kx+y=1, and otherwise every letter. */
 function pickUnknowns(letters, variable, equations) {
   if (variable && !letters.includes(variable)) throw new Problem('nothing-to-solve', `${variable} isn't there`);
@@ -113,25 +148,28 @@ function pickUnknowns(letters, variable, equations) {
 
 function solve(parsed, variable, onLine) {
   const assumptions = new Assumptions();
+  const known = knownLetters(parsed, onLine);
   const equations = [];
   parsed.forEach((group, i) => {
     onLine(i);
     for (const { sides, signs, at } of group) {
       if (!signs.length || sides.includes(null)) throw new Problem('not-an-equation', 'nothing to solve', at);
       if (signs.some((sign) => sign !== '=')) throw new Problem('unsupported', 'inequalities', at);
-      const values = sides.map((side) => evaluate(side, assumptions.add));
+      sides.forEach((side) => checkMatrixNames(side, true));
+      const values = sides.map((side) => evaluate(side, assumptions.add, known));
       // x = y = 3 is two equations.
       values.slice(1).forEach((value, j) => {
         const difference = m.subtract(values[j], value);
         // A matrix equation is one equation for each entry.
         const entries = m.isMatrix(difference) ? difference.rows.flat() : [difference];
-        entries.forEach((entry) => equations.push({ value: entry, line: i, at }));
+        entries.filter((entry) => !v.isZero(entry)).forEach((entry) => equations.push({ value: entry, line: i, at }));
       });
     }
   });
   const letters = [...lettersIn(parsed)].sort();
-  const unknowns = pickUnknowns(letters, variable && nameOf(variable), equations.length);
-  if (!unknowns.length) throw new Problem('nothing-to-solve', 'no letters');
+  const wanted = pickUnknowns(letters, variable && nameOf(variable), equations.length);
+  if (!wanted.length) throw new Problem('nothing-to-solve', 'no letters');
+  const unknowns = wanted.filter((name) => !known.has(name));
   const givesUnknown = (part) => [...p.atoms(part)].some((atom) => unknowns.includes(atom));
 
   const matrix = equations.map(({ value, line, at }) => {
@@ -139,26 +177,31 @@ function solve(parsed, variable, onLine) {
     if (givesUnknown(value.bottom)) throw new Problem('not-linear', 'an unknown is under a division', at);
     return coefficients(value, unknowns, at);
   });
+  onLine(0);
   // x/x + y = 2 looks linear once the x cancels, but x still can't be 0.
   if (assumptions.parts.some(givesUnknown)) throw new Problem('not-linear', 'an unknown is under a division');
-  onLine(0);
 
-  const { rows, pivots, assumed } = rowReduce(matrix);
+  const { rows, pivots, assumed } = rowReduce(matrix, unknowns.length);
   assumed.forEach(assumptions.add);
-  const about = { unknowns, assuming: assumptions.latex() };
-  if (pivots.includes(unknowns.length)) return { outcome: 'none', latex: null, decimal: null, free: [], ...about };
+  const about = { unknowns: wanted, assuming: assumptions.latex() };
+  // Rows without a pivot say 0 = something, so that something must be 0.
+  const leftover = rows.slice(pivots.length).map((row) => row.at(-1)).filter((value) => !v.isZero(value));
+  if (leftover.some((value) => !v.hasLetters(value))) return { outcome: 'none', latex: null, decimal: null, free: [], ...about };
+  if (leftover.length) throw new Problem('depends', 'only has a solution for some values of the other letters');
 
   const free = unknowns.filter((_, column) => !pivots.includes(column));
-  const answers = pivots.map((column, i) => {
+  const solved = new Map(known);
+  pivots.forEach((column, i) => {
     const value = unknowns.reduce(
       (sum, name, j) => (j === column ? sum : v.subtract(sum, v.multiply(rows[i][j], v.fromAtom(name)))),
       rows[i][unknowns.length],
     );
-    return { name: unknowns[column], value };
+    solved.set(unknowns[column], value);
   });
+  const answers = wanted.filter((name) => solved.has(name)).map((name) => ({ name, value: solved.get(name) }));
   const lines = answers.map(({ name, value }) => `${name}=${write(value)}`);
   const decimals = answers.map(({ name, value }) => {
-    const close = decimal(value);
+    const close = decimalOrNull(value);
     return close && `${name}${close.exact ? '=' : '\\approx'}${close.latex}`;
   });
   const allWhole = answers.every(({ value }) => v.asRational(value)?.d === 1n);

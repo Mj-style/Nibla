@@ -2,6 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { calculate } from '../src/calculate.mjs';
+import { attempt } from '../src/attempt.mjs';
+import { evaluate } from '../src/evaluate.mjs';
+import { read } from '../src/read.mjs';
+import { equal, fromNumber, isZero } from '../src/value.mjs';
 
 const simplify = (latex) => calculate({ lines: [latex], asked: 'simplify' });
 const solve = (lines, variable) => calculate({ lines: [lines].flat(), asked: 'solve', variable });
@@ -138,24 +142,104 @@ test('treats other letters as fixed numbers, and says when that matters', () => 
   const result = solve(['kx+y=1', 'x+ky=1']);
   assert.equal(result.latex, '\\begin{cases}x=\\frac{1}{k+1}\\\\y=\\frac{1}{k+1}\\end{cases}');
   assert.deepEqual(result.assuming, ['k^{2}-1\\ne0']);
-  assert.deepEqual(solve(['x+y=1', 'x+y=k']).assuming, ['k-1\\ne0']);
+  assert.equal(solve(['x+y=1', 'x+y=k']).problem, 'depends');
   assert.deepEqual(solve('ax+b=c', 'a').latex, 'a=\\frac{c-b}{x}');
   assert.deepEqual(solve(['I_1+I_2=3', 'I_1-I_2=1']).unknowns, ['I_{1}', 'I_{2}']);
 });
 test('refuses what is not linear', () => {
   for (const latex of ['x^{2}=4', 'xy=1', '\\frac{2}{x}=4', '\\frac{x}{x}+y=2']) assert.equal(solve(latex).problem, 'not-linear', latex);
-  assert.equal(solve(['x=1', 'x^{2}=1']).line, 1);
+  assert.equal(solve(['x+y=1', 'x^{2}=1']).line, 1);
   assert.equal(solve('x<3').problem, 'unsupported');
   assert.equal(solve('2=2').problem, 'nothing-to-solve');
   assert.equal(solve('=2x').problem, 'not-an-equation');
   assert.equal(solve([]).problem, 'nothing-to-solve');
 });
-test('stays fast on hostile input', () => {
-  const start = Date.now();
-  simplify('(a+b+c+d+x+y+z+w)^{60}');
-  simplify('\\sqrt{1000003\\cdot1000033\\cdot1000037}');
-  simplify('((2^{9000})^{1})(3^{4000})');
-  assert.ok(Date.now() - start < 5000);
+test('uses letters that have been given a number', () => {
+  assert.equal(solve(['kx=1', 'k=2']).latex, 'x=\\frac{1}{2}');
+  assert.equal(solve(['y=mx+b', 'm=2', 'b=1', 'x=3']).latex, '\\begin{cases}x=3\\\\y=7\\end{cases}');
+  assert.equal(solve(['v=at', 'a=2', 't=3']).latex, 'v=6');
+  assert.equal(solve(['x+y=a', 'x-y=b', 'a=3', 'b=1']).latex, '\\begin{cases}x=2\\\\y=1\\end{cases}');
+  assert.equal(solve(['x=1', 'x=2']).outcome, 'none');
+  assert.deepEqual([solve(['x=1', 'k=\\frac{1}{0}'])].map((r) => [r.problem, r.line]), [['undefined', 1]]);
+});
+
+// Found by reviewers: every one of these was once misread without a warning.
+const misread = [
+  ['simplify', '\\left|2\\left|-3\\right|-10\\right|', '=4'],
+  ['simplify', '|1-2|3-4|5-6|', 'ambiguous'],
+  ['solve', 'x=1\\quad y=2', 'unsupported'],
+  ['solve', '\\begin{aligned}x&=1&y&=2\\end{aligned}', 'unreadable'],
+  ['solve', '\\begin{aligned}x+y&=3&(1)\\end{aligned}', 'unreadable'],
+  ['solve', '\\begin{cases}x+y=3\\\\[4pt]x-y=1\\end{cases}', '\\begin{cases}x=2\\\\y=1\\end{cases}'],
+  ['simplify', '\\frac{dy}{dx}', 'unsupported'],
+  ['simplify', '\\frac{d}{dx}x^{2}', 'unsupported'],
+  ['simplify', '\\frac{\\Delta x}{\\Delta t}', 'unsupported'],
+  ['simplify', '\\frac{d}{d+1}', '=\\frac{d}{d+1}'],
+  ['solve', 'Ax=b', 'ambiguous'],
+  ['solve', '(A-\\lambda I)x=0', 'ambiguous'],
+  ['simplify', 'XY-YX', 'ambiguous'],
+  ['simplify', 'A_1A_2-A_2A_1', 'ambiguous'],
+  ['simplify', 'f^{-1}(x)', 'ambiguous'],
+  ['simplify', 'f_1(x)', 'ambiguous'],
+  ['simplify', 'P(x)', 'ambiguous'],
+  ['simplify', 'P(1+r)^{2}', '=Pr^{2}+2Pr+P'],
+  ['simplify', '2.5e-3', 'ambiguous'],
+  ['simplify', '3-2e', '=3-2e'],
+  ['simplify', 'abs(-3)', 'ambiguous'],
+  ['solve', 'x=2 or x=3', 'ambiguous'],
+  ['solve', '\\begin{cases}x+y=3\\\\log x=2\\end{cases}', 'ambiguous'],
+  ['simplify', '2V_{tank}', '=2V_{tank}'],
+  ['simplify', '2\\frac{1}{2}^{2}', 'ambiguous'],
+  ['simplify', '\\frac{1+\\sqrt[3]{2}}{1+\\sqrt[3]{2}}', '=1'],
+  ['solve', '(1+\\sqrt[3]{2})x=2+2\\sqrt[3]{2}', 'x=2'],
+  // Multiplying by x-\\sqrt{2} would break the answer where x is \\sqrt{2}.
+  ['simplify', '\\frac{1}{x+\\sqrt{2}}', '=\\frac{1}{x+\\sqrt{2}}'],
+  ['simplify', '2n\\cdot l', '=2l\\cdot n'],
+];
+for (const [asked, latex, wanted] of misread) {
+  test(`${asked} ${latex} gives ${wanted}`, () => {
+    const result = asked === 'solve' ? solve(latex) : simplify(latex);
+    assert.equal(result.latex ?? result.problem, wanted);
+  });
+}
+
+test('answers hold for every number that `assuming` allows', () => {
+  const at = (latex, x) =>
+    attempt(() => evaluate(read(latex)[0].sides[0], undefined, new Map([['x', evaluate(read(x)[0].sides[0])], ['k', fromNumber(3)]])));
+  for (const latex of ['\\frac{1}{x+\\sqrt{2}}', '\\frac{x^{2}-2}{x-\\sqrt{2}}', '\\frac{x^{2}-9}{x-k}', '\\frac{x}{x^{2}-x}+\\frac{\\sqrt{2}}{x}', '\\frac{x}{\\sqrt{2}x+x}']) {
+    const { latex: answer, assuming } = simplify(latex);
+    for (const x of ['0', '1', '3', '-3', '\\sqrt{2}', '-\\sqrt{2}', '\\frac{1}{2}']) {
+      if (assuming.some((part) => isZero(at(part.replace('\\ne0', ''), x)))) continue;
+      const [before, after] = [at(latex, x), at(answer.slice(1), x)];
+      assert.ok(attempt(() => equal(before, after)) === true, `${latex} at ${x}`);
+    }
+  }
+});
+
+const hostile = [
+  '(a+b+c+d+x+y+z+w)^{60}',
+  '\\sqrt{1000003\\cdot1000033\\cdot1000037}',
+  '(2^{9000})(3^{4000})',
+  '\\sqrt[100]{\\sqrt[100]{2}}',
+  '\\sqrt[97]{2}\\cdot\\sqrt[89]{2}',
+  '\\sqrt[97]{2}+\\sqrt[89]{3}',
+  '\\frac{1}{3^{9999}}+\\frac{1}{5^{9999}}+\\frac{1}{7^{9999}}+\\frac{1}{11^{9999}}',
+  Array.from({ length: 20 }, (_, i) => `\\frac{1}{${1000 - i}!+1}`).join('+'),
+  '\\begin{pmatrix}9^{10000}\\end{pmatrix}^{1000}',
+  '\\begin{pmatrix}\\sqrt{2}&\\sqrt{3}&\\sqrt{5}&1\\\\\\sqrt{7}&\\sqrt{11}&2&\\sqrt{13}\\\\3&\\sqrt{17}&\\sqrt{6}&\\sqrt{10}\\\\\\sqrt{14}&1&\\sqrt{15}&\\sqrt{2}\\end{pmatrix}^{-1}',
+  'a'.repeat(5000),
+  '1+'.repeat(2499) + '1',
+  '-'.repeat(4000) + '1',
+];
+for (const latex of hostile) {
+  test(`stays fast on ${latex.slice(0, 40)}`, () => {
+    const start = Date.now();
+    simplify(latex);
+    assert.ok(Date.now() - start < 3000, `${Date.now() - start} ms`);
+  });
+}
+test('keeps an exact answer that has no decimal', () => {
+  assert.deepEqual(simplify('\\pi^{2001}'), { latex: '=\\pi^{2001}', decimal: null, assuming: [] });
 });
 test('answers can be read back in', () => {
   for (const latex of ['\\frac{1}{1+\\sqrt{2}+\\sqrt{3}}', '\\frac{a}{b}+\\frac{b}{a}', '\\sqrt{2}\\cdot\\sqrt[3]{2}', '\\lambda x+\\pi x', '-\\frac{x+1}{x}']) {

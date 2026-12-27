@@ -21,4 +21,4 @@ Our engine stores roots in a form where a number is zero only if nothing is left
 
 ## Consequences
 
-We own about 1,000 lines of math code, so it is compared with SymPy on thousands of random problems. The step checker can use the same reader and exact values. Sines, logarithms and roots of letters are refused until version 12.
+We own about 1,500 lines of math code, so it is compared with SymPy on thousands of random problems. The step checker can use the same reader and exact values. Sines, logarithms and roots of letters are refused until version 12.

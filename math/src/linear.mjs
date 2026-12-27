@@ -10,7 +10,7 @@ const size = (value) => value.top.size + value.bottom.size;
  * `product` is the pivots multiplied together, which is the determinant of a
  * square matrix that has a pivot in every row.
  */
-export function rowReduce(matrix, columns = matrix[0].length) {
+export function rowReduce(matrix, columns = matrix[0]?.length ?? 0) {
   const rows = matrix.map((row) => [...row]);
   const pivots = [];
   const assumed = [];

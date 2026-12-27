@@ -11,8 +11,26 @@ export const lcm = (a, b) => (a / gcd(a, b)) * b;
 /** Roughly how many bits a whole number takes, never less than it really does. */
 export const bits = (n) => abs(n).toString(16).length * 4;
 
+// Steps left before giving up, so that a huge problem can't freeze the app. A step
+// takes a few millionths of a second, and work on long numbers counts as many steps.
+let left = 0;
+export const allow = (steps) => (left = steps);
+export function spend(steps) {
+  left -= steps;
+  if (left < 0) throw new Problem('too-big', 'too much work');
+}
+const small = 1n << 256n;
+const mostBits = 100000;
+
 export function rational(n, d = 1n) {
   if (d === 0n) throw new Problem('undefined', 'division by zero');
+  if (d === 1n && n < small && n > -small) return { n, d };
+  if (n > small || n < -small || d > small || d < -small) {
+    const size = Math.max(bits(n), bits(d));
+    if (size > mostBits) throw new Problem('too-big', 'too big to write out');
+    // Finding a common divisor takes time that grows with the square of the length.
+    spend((size / 200) ** 2);
+  }
   const g = gcd(n, d) * (d < 0n ? -1n : 1n);
   return { n: n / g, d: d / g };
 }
@@ -31,6 +49,7 @@ export const compare = (a, b) => {
 export function wholeRoot(n, index) {
   if (n < 2n) return n;
   const k = BigInt(index);
+  spend((bits(n) / 200) ** 2);
   // Newton's method, starting above the answer and stepping down to it.
   let guess = 1n << BigInt(Math.ceil(bits(n) / index));
   for (;;) {

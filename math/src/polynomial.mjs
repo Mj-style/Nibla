@@ -7,20 +7,16 @@
 // Powers of primes always stay at least 0 and below 1. Different products of
 // such roots can never cancel out (a theorem by Besicovitch, 1940), so a number
 // built from roots is zero exactly when its Map is empty. That is what lets the
-// engine be certain where decimals could only guess.
+// engine be certain where decimals could only guess. (It treats pi and e as
+// unrelated. Nobody has proved that, but nobody has found a link either.)
 import * as q from './rational.mjs';
+import { spend } from './rational.mjs';
 import { Problem } from './problem.mjs';
 
+// The 100th root is the highest that decimals can be worked out for quickly.
+const mostIndex = 100n;
 const isPrime = (atom) => /^\d/.test(atom);
 export const isLetter = (atom) => !isPrime(atom) && atom !== '\\pi' && atom !== 'e';
-
-// Steps left before giving up, so that a huge problem can't freeze the app.
-let left = Infinity;
-export const allow = (steps) => (left = steps);
-function spend(steps) {
-  left -= steps;
-  if (left < 0) throw new Problem('too-big', 'too much work');
-}
 
 const rank = (atom) => (isPrime(atom) ? 0 : isLetter(atom) ? 2 : 1);
 const atomOrder = (a, b) => rank(a) - rank(b) || (isPrime(a) ? Number(BigInt(a) - BigInt(b)) : a < b ? -1 : a > b ? 1 : 0);
@@ -29,6 +25,7 @@ const atomOrder = (a, b) => rank(a) - rank(b) || (isPrime(a) ? Number(BigInt(a) 
 function addTerm(p, c, powers) {
   const m = [];
   for (let [atom, power] of powers) {
+    if (power.d > mostIndex) throw new Problem('too-big', 'too high a root');
     if (isPrime(atom)) {
       // 2^(5/2) becomes 4 times 2^(1/2), and 2^(-1/2) becomes 1/2 times 2^(1/2).
       const whole = (power.n - (((power.n % power.d) + power.d) % power.d)) / power.d;
@@ -210,12 +207,23 @@ function clearRoots(top, bottom) {
   }
 }
 
-/** top / bottom in lowest terms. bottom has whole coefficients and a positive first term. */
+/** The fraction that a is of b, or null if it isn't a plain fraction of it. */
+function ratio(a, b) {
+  const [key] = b.keys();
+  if (a.size !== b.size || !a.has(key)) return null;
+  const times = q.divide(a.get(key).c, b.get(key).c);
+  return isZero(subtract(a, scale(b, times))) ? times : null;
+}
+
+/**
+ * top / bottom, simplified. bottom has whole coefficients and a positive first term.
+ * Roots stay on the bottom when it also has letters or higher roots, as in
+ * 1/(x + sqrt(2)): multiplying by x - sqrt(2) would break it where x is sqrt(2).
+ * Such a fraction may not be in lowest terms, but it is zero only when top is.
+ */
 export function reduce(top, bottom) {
   if (isZero(bottom)) throw new Problem('undefined', 'division by zero');
   if (isZero(top)) return { top, bottom: number(1) };
-  [top, bottom] = clearRoots(top, bottom);
-
   const shared = [...atoms(bottom)].filter((atom) => !isPrime(atom));
   const lowest = shared.map((atom) => {
     const powers = [...terms(top), ...terms(bottom)].map(({ m }) => powerOf(m, atom));
@@ -223,6 +231,10 @@ export function reduce(top, bottom) {
   });
   const shift = term(q.one, lowest);
   [top, bottom] = [multiply(top, shift), multiply(bottom, shift)];
+
+  if (bottom.size === 1 || !hasLetters(bottom)) [top, bottom] = clearRoots(top, bottom);
+  const times = ratio(top, bottom);
+  if (times) return { top: term(times), bottom: number(1) };
 
   const everyTerm = [...terms(top), ...terms(bottom)];
   const plain = everyTerm.every(({ m }) => m.every(([atom, power]) => isPrime(atom) || power.d === 1n));

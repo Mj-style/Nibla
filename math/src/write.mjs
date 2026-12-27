@@ -1,10 +1,15 @@
 // Turns exact values into the LaTeX a student would write: \frac{1+\sqrt{5}}{2}.
 import * as p from './polynomial.mjs';
 import * as q from './rational.mjs';
+import { typedFunction } from './read.mjs';
 
-/** Joins pieces, with a space only where a command would run into a letter: \pi x. */
+/** Joins pieces so that they can't be read as something else. */
 const join = (pieces) =>
-  pieces.reduce((text, piece) => (/\\[a-zA-Z]+$/.test(text) && /^[a-zA-Z]/.test(piece) ? `${text} ${piece}` : text + piece), '');
+  pieces.reduce((text, piece) => {
+    if (/\\[a-zA-Z]+$/.test(text) && /^[a-zA-Z]/.test(piece)) return `${text} ${piece}`; // \pi x
+    if (typedFunction(text + piece)) return `${text}\\cdot ${piece}`; // l times n is not ln
+    return text + piece;
+  }, '');
 
 function atomPower(atom, { n, d }) {
   if (n === 1n && d === 1n) return atom;
@@ -24,7 +29,10 @@ function writeTerm(size, m) {
 }
 
 const writeSum = (terms, write) =>
-  terms.map(({ c, m }, i) => (c.n < 0n ? '-' : i ? '+' : '') + write(q.rational(q.abs(c.n), c.d), m)).join('');
+  terms
+    .map(({ c, m }, i) => (c.n < 0n ? '-' : i ? '+' : '') + write(q.rational(q.abs(c.n), c.d), m))
+    .join('')
+    .replace(/(\d)e(?=[+-]\d)/g, '$1\\cdot e'); // 2e-3 could be 0.002
 /** Reading order, except that 3-2y reads better than -2y+3. */
 function inOrder(polynomial) {
   const [first, second, ...rest] = p.ordered(polynomial);

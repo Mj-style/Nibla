@@ -3,6 +3,6 @@
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
-  "exports": "./src/calculate.mjs",
+  "exports": { ".": "./src/calculate.mjs", "./*": "./src/*.mjs" },
   "scripts": { "test": "node --test" }
 }

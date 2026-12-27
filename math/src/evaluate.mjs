@@ -4,14 +4,18 @@ import * as m from './matrix.mjs';
 import * as q from './rational.mjs';
 import { Problem } from './problem.mjs';
 
-/** `assume` is called with everything that must not be zero for the answer to hold. */
-export function evaluate(tree, assume) {
-  const work = (node) => evaluate(node, assume);
+/**
+ * `assume` is called with everything that must not be zero for the answer to hold.
+ * `letters` is a Map with the values of any letters that are known.
+ */
+export function evaluate(tree, assume = () => {}, letters = new Map()) {
+  const work = (node) => evaluate(node, assume, letters);
   try {
     switch (tree.type) {
       case 'number':
         return v.fromRational(fromDecimal(tree.text));
       case 'letter':
+        return letters.get(tree.name) ?? v.fromAtom(tree.name);
       case 'constant':
         return v.fromAtom(tree.name);
       case 'group':
@@ -27,7 +31,12 @@ export function evaluate(tree, assume) {
       case 'divide':
         return m.divide(work(tree.left), work(tree.right), assume);
       case 'power':
-        return power(work(tree.base), tree.exponent, work, assume);
+        return m.power(work(tree.base), fraction(work(tree.exponent)), assume);
+      case 'transpose': {
+        const inside = work(tree.inside);
+        if (!m.isMatrix(inside)) throw new Problem('unsupported', 'a power that is a letter');
+        return m.transpose(inside);
+      }
       case 'root':
         return v.power(plain(work(tree.inside)), q.rational(1n, tree.index ? rootIndex(work(tree.index)) : 2n), assume);
       case 'absolute':
@@ -60,12 +69,6 @@ function plain(value) {
 function bracket(value, { open, close }) {
   if (!m.isMatrix(value) || value.style.open || !/^(?:matrix|array)$/.test(value.style.kind)) return value;
   return { ...value, style: { ...value.style, open, close } };
-}
-
-function power(base, exponent, work, assume) {
-  const isTranspose = exponent.type === 'letter' && /^(?:T|\\top)$/.test(exponent.name);
-  if (isTranspose && m.isMatrix(base)) return m.transpose(base);
-  return m.power(base, fraction(work(exponent)), assume);
 }
 
 /** |A| is the determinant when A is a matrix. */

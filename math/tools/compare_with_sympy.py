@@ -151,6 +151,8 @@ def linear_system():
 
 def check_system(problem, reply):
     lines, rows, unknowns = problem
+    if reply.get("problem") == "depends":
+        return "ok" if any(sp.sympify(x).free_symbols for row in rows for x in row) else "wrongly said it depends"
     if "problem" in reply:
         return f"refused as {reply['problem']}"
     a, b = sp.Matrix([r[:-1] for r in rows]), sp.Matrix([r[-1] for r in rows])
@@ -241,7 +243,7 @@ def main():
             request = {"asked": "solve", "lines": system[0]}
             problems.append((request, check_system, system))
             continue
-        latex, value, _ = expression(random.randint(1, 4 if kind == 0 else 3), LETTERS if kind == 2 else (), kind == 1)
+        latex, value, _ = expression(random.randint(1, 4 if kind == 0 else 3), LETTERS if kind == 2 else (), kind == 1 or (kind == 2 and i % 3 == 0))
         problems.append(({"asked": "simplify", "lines": [latex]}, check_expression, (latex, value)))
     sent = "\n".join(json.dumps(request) for request, _, _ in problems)
     script = Path(__file__).with_name("answer-lines.mjs")
@@ -252,12 +254,15 @@ def main():
     for (request, check, problem), line in zip(problems, replies):
         reply = json.loads(line)
         verdict = check(problem, reply)
+        if verdict == "ok" and reply.get("again", True) is not True:
+            verdict = "can't read its own answer"
         counts[verdict] = counts.get(verdict, 0) + 1
         if verdict not in ("ok", "gave up"):
             print(f"{verdict}: {request['lines']}\n    Nibla: {reply}\n    SymPy: {problem[-1]}")
     print(counts)
     bad = sum(n for verdict, n in counts.items() if verdict not in ("ok", "gave up"))
-    sys.exit(1 if bad else 0)
+    # Giving up is allowed, but only rarely.
+    sys.exit(1 if bad or counts.get("gave up", 0) > count / 100 else 0)
 
 
 if __name__ == "__main__":

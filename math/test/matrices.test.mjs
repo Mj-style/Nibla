@@ -26,6 +26,7 @@ const works = [
   ['simplify', `(${A})^{T}`, `=${m('1 3', '2 4')}`],
   ['simplify', block('vmatrix')('1 2', '3 4'), '=-2'],
   ['simplify', `\\det${A}`, '=-2'],
+  ['simplify', '\\begin{pmatrix}1&2\\\\[4pt]3&4\\end{pmatrix}', `=${A}`],
   ['simplify', `\\det\\left(${A}\\right)+1`, '=-1'],
   ['simplify', `|${A}|`, '=-2'],
   ['simplify', block('vmatrix')('a b', 'c d'), '=ad-bc'],
@@ -63,6 +64,9 @@ test('says when an answer with letters holds', () => {
 });
 
 test('solves a matrix equation', () => {
+  assert.equal(ask('solve', '\\begin{aligned}\\begin{pmatrix}3&x\\end{pmatrix}&=\\begin{pmatrix}3&y+1\\end{pmatrix}\\end{aligned}').latex, 'x=y+1');
+  // The T is not an unknown.
+  assert.equal(ask('solve', '\\begin{pmatrix}a&b\\end{pmatrix}^{T}=\\begin{pmatrix}1\\\\2\\end{pmatrix}').latex, '\\begin{cases}a=1\\\\b=2\\end{cases}');
   const result = ask('solve', `${A}\\begin{pmatrix}x\\\\y\\end{pmatrix}=\\begin{pmatrix}5\\\\6\\end{pmatrix}`);
   assert.equal(result.latex, '\\begin{cases}x=-4\\\\y=\\frac{9}{2}\\end{cases}');
 });
@@ -90,6 +94,9 @@ const refused = [
   // AB and BA are different if A and B are matrices, and the page doesn't say.
   ['ambiguous', 'simplify', 'AB-BA'],
   ['ambiguous', 'simplify', '(A+B)^{2}'],
+  ['ambiguous', 'simplify', `P^{-1}${A}P`],
+  ['ambiguous', 'solve', `A${m('1', '2')}=${m('3', '4')}`],
+  ['ambiguous', 'simplify', `\\det${A}${A}`],
 ];
 for (const [problem, asked, latex] of refused) {
   test(`refuses to ${asked} ${latex} as ${problem}`, () => assert.equal(ask(asked, latex).problem, problem));

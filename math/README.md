@@ -28,18 +28,18 @@ To test it: `npm test`. To compare it with SymPy on random problems: `pip instal
 | Field | Meaning |
 | --- | --- |
 | `latex` | The exact answer, ready to save as the `reading` of a calculated line. It starts with `=` only for `simplify`, because a matrix doesn't equal its determinant. `null` when there is nothing to write, such as no solution |
-| `decimal` | What to show when the writer taps. Starts with `\approx` if rounded to ten digits. `null` if the answer is whole or has letters |
+| `decimal` | What to show when the writer taps. Starts with `\approx` if rounded to ten digits. `null` if the answer is whole, has letters, or is too extreme to work out |
 | `assuming` | What must be true for the answer to hold, such as `x-1\ne0` after canceling x-1 |
 | `outcome` | For `solve`: `one`, `none` or `infinite` |
 | `unknowns`, `free` | For `solve`: the letters solved for, and those that can be anything |
 
-`solve` picks the unknowns itself, because Nibla never asks the writer to define a letter. If any of u to z appear, those are the unknowns and other letters are fixed numbers, as in kx+y=1. Otherwise every letter is an unknown. For a single equation, `variable` overrides this.
+`solve` picks the unknowns itself, because Nibla never asks the writer to define a letter. If any of u to z appear, those are the unknowns and other letters are fixed numbers, as in kx+y=1. Otherwise every letter is an unknown. A line such as k=2 gives a letter its number for the other lines. For a single equation, `variable` overrides this.
 
 When there is no answer, you get `problem`, the `line` it is on, and usually `at`, its place in that line's LaTeX:
 
 | `problem` | Meaning | Example |
 | --- | --- | --- |
-| `ambiguous` | People read this in two ways | `6/2(1+2)`, `2\frac{1}{2}`, `x^10`, `f(x)`, and `AB-BA`, which is 0 for numbers but not for matrices |
+| `ambiguous` | People read this in two ways | `6/2(1+2)`, `2\frac{1}{2}`, `x^10`, `f(x)`, `2.5e-3`. Also `AB-BA` and solving `Ax=b`, which are different for matrices |
 | `unreadable` | Unfinished or misplaced symbols | `2+` |
 | `unsupported` | Real math that Nibla can't do yet | `\sin(x)`, `\sqrt{x}`, `i` |
 | `undefined` | It has no value | `\frac{1}{0}`, `0^{0}` |
@@ -50,6 +50,7 @@ When there is no answer, you get `problem`, the `line` it is on, and usually `at
 | `not-a-matrix` | A number where a matrix is needed | `determinant` on `3` |
 | `sizes` | The matrices don't fit together | A 2×2 plus a 1×2 |
 | `no-inverse` | The determinant is 0 | |
+| `depends` | There is a solution only for some values of the other letters | `x+y=1`, `x+y=k` |
 | `nothing-to-solve` | No letters | `2=2` |
 
 ## How it works
@@ -59,6 +60,8 @@ When there is no answer, you get `problem`, the `line` it is on, and usually `at
 3. `linear.mjs` reduces systems and matrices row by row.
 4. `write.mjs` turns the result back into LaTeX, and `decimal.mjs` makes the decimal.
 
-An exact value is one sum divided by another, where each sum is made of letters, π, e and roots such as √2. `polynomial.mjs` keeps every root in its simplest form. In that form a number is zero only if nothing is left of it, so the engine always knows whether a pivot is zero.
+An exact value is one sum divided by another, where each sum is made of letters, π, e and roots such as √2. `polynomial.mjs` keeps every root in its simplest form. In that form a number is zero only if nothing is left of it, so the engine knows for certain whether a pivot is zero. The one thing it takes on trust is that π and e are unrelated, which nobody has proved.
+
+To use the reader or the exact values directly, as the step checker will, put the work inside `attempt()` from `attempt.mjs`. It limits how long the math may take and turns failures into a `problem`.
 
 [Decision 5](../docs/adr/0005-our-own-exact-arithmetic.md) explains why we didn't use Compute Engine for this part.
