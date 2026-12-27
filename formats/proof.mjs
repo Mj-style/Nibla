@@ -18,9 +18,9 @@ function parse(latex) {
   return parsed;
 }
 
-/** Makes a(b+c) a product, and gives each f(x) in the proof a plain name. */
+/** Makes a(b+c) a product and [x+1] a bracket instead of a list, and gives each f(x) in the proof a plain name. */
 function plain(latex, calls) {
-  let text = latex;
+  let text = latex.replace(/(\\sqrt\s*\[[^\]]*\])|\[|\]/g, (all, root) => root ?? (all === '[' ? '(' : ')'));
   calls.forEach((call, i) => (text = text.replaceAll(call, `Q_{${i}}`)));
   return text.replace(/(^|[^\\a-zA-Z]|(?<!\\[a-zA-Z]*)[a-zA-Z])([a-zA-Z])\(/g, (all, before, letter) =>
     functions.has(letter) ? all : `${before}${letter}\\cdot(`,

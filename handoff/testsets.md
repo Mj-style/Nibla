@@ -6,7 +6,7 @@
 
 **Things other teams should know:**
 
-- Compute Engine reads square brackets as a list, so `4x-[5x-(x-7)]` comes out wrong. It also can't read `\nabla(...)`. `check-proofs.mjs` swaps the brackets first, so `formats/proof.mjs` still turns down 15 real slips that have them.
+- Compute Engine reads square brackets as a list, so `4x-[5x-(x-7)]` comes out wrong. It also can't read `\nabla(...)`. `check-proofs.mjs` and `formats/proof.mjs` both swap the brackets first.
 - `formats/proof.mjs` doesn't handle derivatives or integrals yet, so versions 33 and 34 must extend it.
 - A row operation's second line is a bare matrix. The shared format calls a bare second line `unsure`, so version 35 needs a rule for matrices.
 - A half-written line often looks like a slip, and so does a new problem that uses the same letter. Version 17 can't be solved with math alone.
