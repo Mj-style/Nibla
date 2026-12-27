@@ -1,6 +1,8 @@
 // Finds the step that ends at one line of a page, and checks it.
 import { definedName, isStatement, tokens } from '../../../formats/latex.mjs';
+import { attempt } from '../attempt.mjs';
 import { check } from './check.mjs';
+import { readLine } from './line.mjs';
 
 const unsure = { verdict: 'unsure' };
 
@@ -64,22 +66,34 @@ function defines(line, letters) {
 function otherReadings(page, step) {
   const quotes = [...step.from, ...(step.earlier ?? []), ...(step.beside ?? []), step.to];
   const used = new Set([...step.from, step.to].flatMap(({ latex }) => tokens(latex)));
-  const others = page.lines
-    .filter((line) => line.reading && isStatement(line.reading.latex) && !quotes.some((quote) => quote.line === line.id))
-    .map((line) => ({ line: line.id, latex: line.reading.latex, below: isBelow(page, line, step.to.line) }));
-  return others.flatMap((other) => {
-    const quote = { line: other.line, latex: other.latex };
+  const others = page.lines.filter((line) => line.reading && isStatement(line.reading.latex) && !quotes.some((quote) => quote.line === line.id));
+  const quote = (line) => ({ line: line.id, latex: line.reading.latex });
+  const readings = [];
+
+  for (const line of others) {
+    const { latex } = line.reading;
+    if (!used.has(tokens(latex)[0])) continue;
     // x>0 or x\ne0 rules numbers out, wherever it is written.
-    if (/^(?:[a-zA-Z]|\\[a-z]+)\s*(?:<|>|\\[lgn]eq?(?![a-zA-Z]))/.test(other.latex) && used.has(tokens(other.latex)[0])) {
-      return [{ step: { ...step, earlier: [...(step.earlier ?? []), quote] }, excuses: ['holds', 'unsure'] }];
+    if (/^(?:[a-zA-Z]|\\[a-z]+)\s*(?:<|>|\\[lgn]eq?(?![a-zA-Z]))/.test(latex)) {
+      readings.push({ step: { ...step, earlier: [...(step.earlier ?? []), quote(line)] }, excuses: ['holds', 'unsure'] });
+    } else if (definedName(latex) && !isBelow(page, line, step.to.line)) {
+      // a=5, worked out somewhere else, may have been put in.
+      readings.push({ step: { ...step, from: [...step.from, quote(line)] }, excuses: ['holds'] });
     }
-    const name = definedName(other.latex);
-    if (!name || !used.has(tokens(name)[0])) return [];
-    // x=-3 under x=3 is the other answer. a=5, worked out higher up, may have been put in.
-    if (other.below) return [{ step: { ...step, beside: [...(step.beside ?? []), quote] }, excuses: ['holds', 'unsure'] }];
-    return [{ step: { ...step, from: [...step.from, quote] }, excuses: ['holds'] }];
+  }
+
+  // x=1 and x=-1 under x=0 are the other answers.
+  const letters = lettersOf(step.to.latex);
+  const below = others.filter((line) => isBelow(page, line, step.to.line)).map(quote).filter(({ latex }) => {
+    const found = lettersOf(latex);
+    return found?.size && [...found].every((letter) => letters?.has(letter));
   });
+  if (below.length) readings.push({ step: { ...step, beside: [...(step.beside ?? []), ...below] }, excuses: ['holds', 'unsure'] });
+  return readings;
 }
+
+/** The letters in a line, or null if it can't be read. */
+const lettersOf = (latex) => attempt(() => readLine(latex)).letters ?? null;
 
 /** Whether a line comes from this one, directly or through others. */
 function isBelow(page, line, id, seen = new Set()) {

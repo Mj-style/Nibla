@@ -30,6 +30,8 @@ export function explain({ work, general }, step, { newLineWorks, oldLineWorks })
   if (turned && works(newLineWorks, turned.latex)) return { reason: 'inequality-direction', parts: [inNew(turned)], fix: turned.latex, alike: true };
 
   const mended = signInNewLine(from, to, (latex) => works(newLineWorks, latex));
+  // F-mg=ma, then F+mg=ma, only looks like a slip. If nothing else changed, it is another case.
+  if (mended && step.from.some(({ latex }) => sameText(latex, mended.fix))) mended.alike = false;
   if (mended) return { ...mended, parts: mended.terms.map(({ node }) => inNew(node)) };
 
   const lost = attempt(() => lostSolution(work, general));
@@ -47,11 +49,12 @@ export function explain({ work, general }, step, { newLineWorks, oldLineWorks })
   return { reason: expanded ? 'expansion' : added ? 'arithmetic' : 'other', parts: wrong.map(inNew), ...fix, alike };
 }
 
+const sameText = (a, b) => a.replace(/\s/g, '') === b.replace(/\s/g, '');
+
 /** A corrected line, if it is right and worth showing. */
 function tidyFix(latex, step, newLineWorks) {
   if (!latex || latex.length > longestFix) return {};
-  const bare = (text) => text.replace(/\s/g, '');
-  if (step.from.some((quote) => bare(quote.latex) === bare(latex))) return {};
+  if (step.from.some((quote) => sameText(quote.latex, latex))) return {};
   // The writer's 0.6 would come back as a fraction.
   if ([...step.from, step.to].some((quote) => quote.latex.includes('.'))) return {};
   return newLineWorks(latex) ? { fix: latex } : {};
@@ -144,7 +147,8 @@ function crossed(from, to, term) {
  */
 function signInOldLine(before, to, works) {
   const [sides, after] = [equationSides(before), equationSides(to)];
-  for (const side of sidesOf(before)) {
+  // Nobody misreads the sign of a y that stands alone.
+  for (const side of sidesOf(before).filter((tree) => tree.type !== 'letter')) {
     for (const term of everyTerm(side, before.latex)) {
       const other = flip(before.latex, term);
       if (!works(other)) continue;
@@ -191,13 +195,13 @@ function compare({ from, to }, { found }) {
   const values = [...before, ...after].map((side) => valueOf(side));
   if (values.includes(null)) return null;
   const [a, b, x, y] = values;
-  if (v.equal(b, y) && !v.equal(a, x)) return mismatch(after[0], a, to.latex, new Map());
-  if (v.equal(a, x) && !v.equal(b, y)) return mismatch(after[1], b, to.latex, new Map());
+  if (v.equal(b, y) && !v.equal(a, x)) return mismatch(after[0], a, to.latex, new Map(), before[0]);
+  if (v.equal(a, x) && !v.equal(b, y)) return mismatch(after[1], b, to.latex, new Map(), before[1]);
   return null;
 }
 
 /** Which terms of a side have the wrong size, and the line with that side put right. */
-function mismatch(side, should, latex, known) {
+function mismatch(side, should, latex, known, old) {
   const fixed = latex.slice(0, side.at[0]) + write(should) + latex.slice(side.at[1]);
   const terms = termsOf(side, latex).map(({ node, negative }) => ({ node, value: signed(valueOf(node, known), negative) }));
   const simple = terms.every(({ value }) => value && p.asRational(value.bottom) && value.top.size <= 1);
@@ -208,7 +212,8 @@ function mismatch(side, should, latex, known) {
   const isWrong = ({ value }) => kinds(value).some((kind) => gap.top.has(kind));
   const wrong = terms.filter(isWrong).map(({ node }) => node);
   const alike = terms.some((term) => !isWrong(term) && v.hasLetters(term.value));
-  const sameKinds = kinds(gap).every((kind) => total.top.has(kind) && should.top.has(kind));
+  // 3x=12, then x=12, isn't a wrong sum, because there was nothing to add up.
+  const sameKinds = (!old || /^(?:add|subtract)$/.test(old.type)) && kinds(gap).every((kind) => total.top.has(kind) && should.top.has(kind));
   return { wrong, latex: fixed, sameKinds, alike };
 }
 const signed = (value, negative) => (value && negative ? v.negate(value) : value);

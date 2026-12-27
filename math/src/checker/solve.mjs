@@ -43,8 +43,13 @@ export function solve(equations, order, numbers) {
       for (const letter of open.length > 1 || left.length < equations.length ? letters : letters.slice(0, 1)) {
         const parts = coefficients(gap.top, letter);
         if (!parts || degree(parts) !== 1) continue;
-        const answer = v.negate(v.divide(parts.get(0) ?? v.fromNumber(0), parts.get(1), () => {}));
-        return visit(open.map((o) => o.equation), extend(known, letter, answer), tried);
+        const [rest, times] = [parts.get(0) ?? v.fromNumber(0), parts.get(1)];
+        const answer = v.negate(v.divide(rest, times, () => {}));
+        const others = open.map((o) => o.equation);
+        // In mgh=mv^2/2, m=0 is only one way. What goes into both parts can be zero instead.
+        const shared = v.divide(times, v.fromPolynomial(answer.bottom), () => {});
+        if (v.hasLetters(shared)) visit([...others, { value: v.fromPolynomial(shared.top) }], known, tried);
+        return visit(others, extend(known, letter, answer), tried);
       }
     }
     const { equation, gap, letters } = open[0];
@@ -74,14 +79,18 @@ function extend(known, letter, value) {
   return maybe(() => new Map([...[...known].map(([name, old]) => [name, substitute(old, add)]), [letter, value]]));
 }
 
-function difference([a, b], known) {
+/** What an equation is off by. An equation is a pair of sides, or a value that must be zero. */
+function difference(equation, known) {
   if (!known) return null;
+  if (equation.value) return maybe(() => substitute(equation.value, known));
+  const [a, b] = equation;
   const [x, y] = [valueOf(a, known), valueOf(b, known)];
   return x && y && maybe(() => v.subtract(x, y));
 }
 
-function lettersLeft([a, b], known) {
-  if (!known) return [];
+function lettersLeft(equation, known) {
+  if (!known || equation.value) return [];
+  const [a, b] = equation;
   return [...new Set([...lettersIn(a), ...lettersIn(b)])].flatMap((name) => (known.has(name) ? lettersOf(known.get(name)) : [name]));
 }
 
@@ -151,6 +160,14 @@ function byFactors(polynomial, letter, parts, size) {
   }
   return none;
 }
+
+/** A tree with one letter called something else. */
+export const replaceLetter = (tree, name, other) => {
+  if (tree === null || typeof tree !== 'object') return tree;
+  if (Array.isArray(tree)) return tree.map((part) => replaceLetter(part, name, other));
+  if (tree.type === 'letter') return tree.name === name ? { ...tree, name: other } : tree;
+  return Object.fromEntries(Object.entries(tree).map(([key, part]) => [key, replaceLetter(part, name, other)]));
+};
 
 const unknown = '\\square'; // stands for the root or absolute value while it is being solved for
 const replace = (tree, target, by) => {

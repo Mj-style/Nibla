@@ -81,6 +81,16 @@ const slips = [
   ['A=(a+b)^{2}', '=a^{2}+b^{2}', 'expansion', []],
   ['\\begin{cases}x+y=3\\\\x-y=1\\end{cases}', '\\begin{cases}x=2\\\\y=5\\end{cases}'],
   ['\\begin{cases}y=2x-4\\\\x+4y=2\\end{cases}', 'x+4(2x+4)=2'],
+  // Constants that weren't renamed, and formulas rearranged wrongly.
+  ['ax+b=c', 'ax=c+b', 'moved-term', ['b'], 'ax=c-b'],
+  ['2x+c=10', '2x=10+c', 'moved-term'],
+  ['3x+C', '=4x+C'],
+  ['F=ma', 'a=Fm'],
+  ['A=\\frac{1}{2}bh', 'h=\\frac{A}{2b}'],
+  ['gh=\\frac{1}{2}v^{2}', 'v=\\sqrt{gh}'],
+  ['2x=4-10', '2x=6'],
+  ['x=2-7', 'x=5'],
+  ['y=2x+5x', 'y=-3x', 'sign'],
   // Every way of writing brackets must also pass the shared format's proof.
   ['m\\left(3+x\\right)', '=3m-mx'],
   ['x_{2}(x_{1}+1)', '=x_1x_2-x_2'],
@@ -131,6 +141,11 @@ for (const [from, to] of [['0.2+0.3', '=0.6'], ['(x+1)^{20}', '=x^{20}+1'], ['x+
 // A lost solution must not count as proven right.
 for (const [from, to] of [
   ['x\\sqrt{x+2}=2x', '\\sqrt{x+2}=2'],
+  ['mgh=\\frac{1}{2}mv^{2}', 'mgh=mv^{2}'],
+  ['ax=2a', 'ax=5a'],
+  ['kx=ky', 'kx=-ky'],
+  ['m(v-u)=mat', 'mv+mu=mat'],
+  ['\\begin{cases}xy=x\\\\x+y=3\\end{cases}', 'x=0'],
   ['x|x-3|=2x', '|x-3|=2'],
   [[...Array(17).keys()].map((n) => `x=${n}`).join('\\lor '), [...Array(16).keys()].map((n) => `x=${n}`).join('\\lor ')],
 ]) {
@@ -178,6 +193,7 @@ const quiet = {
     ['y=2x+2C', 'y=2x+C'],
     ['\\frac{y^{2}}{2}=x+C', 'y^{2}=2x+C'],
     ['y=e^{x+C}', 'y=Ce^{x}'],
+    ['|y|=e^{c}e^{x}', 'y=ce^{x}'],
     ['\\frac{y^{2}}{2}=x+c', 'y^{2}=2x+c'],
     ['x^{2}+2C_{1}x', '=x^{2}+C_{1}x'],
   ],
@@ -211,6 +227,43 @@ const quiet = {
     ['x\\approx2', 'x=3'],
   ],
   'no letters left after an impossible start': [['x=x+1', '2x=2x+3']],
+  'another case with one sign changed': [
+    ['N+mg=\\frac{mv^{2}}{r}', 'N-mg=\\frac{mv^{2}}{r}'],
+    ['F-mg=ma', 'F+mg=ma'],
+    ['v^{2}=u^{2}+2as', 'v^{2}=u^{2}-2as'],
+    ['y-3=2(x-1)', 'y-3=-2(x-1)'],
+    ['y=(x-2)^{2}+1', 'y=(x+2)^{2}+1'],
+    ['2(x+y)=10', '2(x-y)=10'],
+    ['x+5=2(y+5)', 'x-5=2(y-5)'],
+  ],
+  'slopes near the edge of a root, and several at once': [
+    ['\\sqrt{1-x^{2}}', '=-\\frac{x}{\\sqrt{1-x^{2}}}'],
+    ['\\sqrt{1-x}', '=-\\frac{1}{2\\sqrt{1-x}}'],
+    ['\\sqrt{x-4}', '=\\frac{1}{2\\sqrt{x-4}}'],
+    ['x\\sqrt{1-x^{2}}', '=-\\frac{1}{3}(1-x^{2})^{\\frac{3}{2}}'],
+    ['x^{2}y^{3}', '=6xy^{2}'],
+    ['4xy', '=x^{2}y^{2}'],
+    ['x^{5}', '=60x^{2}'],
+    ['x^{100}', '=100x^{99}'],
+    ['3x^{2}-6x=0', '6x-6=0'],
+  ],
+  'more running equals signs': [
+    ['\\sqrt{9+16}', '=9+16=25=5'],
+    ['3^{2}+4^{2}', '=\\sqrt{25}=5'],
+    ['2\\cdot3+4', '=6=10'],
+    ['3^{2}+4^{2}', '=25=5'],
+    ['12\\cdot2', '=1+24=25'],
+  ],
+  'big round numbers': [
+    ['299792458\\cdot2', '=6\\cdot10^{8}'],
+    ['60\\cdot60\\cdot24\\cdot365', '=3\\cdot10^{7}'],
+    ['1234\\cdot56', '=69000'],
+  ],
+  'vectors, ohms and degrees': [
+    ['|a|^{2}+2a\\cdot b+|b|^{2}', '=|a|^{2}+|b|^{2}'],
+    ['2k\\Omega+500\\Omega', '=2.5k\\Omega'],
+    ['\\frac{\\pi}{4}', '=45'],
+  ],
   // From here on, found by reviewers.
   'the negative root, or a smaller first letter': [
     ['v^{2}=2gh', 'v=-\\sqrt{2gh}'],
@@ -400,6 +453,19 @@ test('counts a condition written anywhere on the page', () => {
 });
 test('counts the other answer when it is written under this one', () => {
   assert.equal(onPage([['x^{2}=9'], ['x=3', [0]], ['x=-3', [1]]], 1), 'unsure');
+});
+test('counts three or more answers, one per line, and cases written as equations', () => {
+  const chain = (...lines) => lines.map((latex, i) => [latex, i ? [i - 1] : []]);
+  for (const work of [
+    chain('x(x-1)(x+1)=0', 'x=0', 'x=1', 'x=-1'),
+    chain('x(x^{2}-4)=0', 'x=0', 'x=\\pm2'),
+    chain('(x+3)^{2}=16', 'x+3=4', 'x+3=-4'),
+    chain('(2x-1)(3x+5)=0', '2x-1=0', '3x+5=0'),
+    chain('(2x-1)(x+3)=0', '2x=1', 'x=-3'),
+  ]) {
+    for (const i of work.keys()) assert.notEqual(onPage(work, i), 'slip', `${work[0][0]}, line ${i}`);
+  }
+  assert.equal(onPage(chain('x(x-1)(x+1)=0', 'x=0', 'x=1'), 1), 'slip');
 });
 test('marks only the wrong one of two answers', () => {
   const work = [['(x-2)(x-3)=0'], ['x=2', [0]], ['x=-3', [0]]];

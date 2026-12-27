@@ -2,7 +2,7 @@
 
 [Decision 2](0002-a-slip-needs-proof.md) says a slip needs numbers that prove it. While building the step checker we found that proof isn't enough. Students write many lines that are false if you take the equals sign at its word, yet nothing is wrong with the work. A mark there would be a false alarm to the writer, however good the proof.
 
-Three fresh reviewers found about 20 such habits that our generated test sets don't have. The checker stays quiet about them in three ways.
+Four fresh reviewers found about 30 such habits that our generated test sets don't have. The checker stays quiet about them in three ways.
 
 **1. The step is right somewhere sensible.** The writer may know more than the page says: that x is above 3, that a speed is positive, or that a is bigger than b. So the checker tries small, large, negative and fractional numbers. If the step is right everywhere in one such region, it isn't marked.
 
@@ -23,10 +23,10 @@ Three fresh reviewers found about 20 such habits that our generated test sets do
 | The next answer or case below | x = 3, then x = 5. x-2 = 0, then x+1 = 0 |
 | Units | 2km+500m, then `=2.5km` |
 
-**3. The new line has nothing in common with the old one.** x+y = 9, then x = 2y, is usually the second of two equations. With several letters, an equation is marked only if the checker can say what went wrong, or if part of the new line is right.
+**3. The new line has nothing in common with the old one.** x+y = 9, then x = 2y, is usually the second of two equations. With several letters, an equation is marked only if the checker can say what went wrong, or if part of the new line is right. F-mg = ma, then F+mg = ma, isn't marked either, because with only a sign changed it is probably another case. A formula with the same three letters and another one alone, such as F = ma then a = Fm, can still be marked.
 
 ## Consequences
 
-It misses some real slips. Examples are √(16t²) = 4t when t could be negative, y = mx+b then x = y/m-b, and an answer within 15% of the right one when the step has decimals and the right one couldn't be written exactly. A miss costs less than a false alarm, and one rule can be loosened when real homework shows that it hides too much.
+It misses some real slips. Examples are √(16t²) = 4t when t could be negative, x² = y² with one root lost, and an answer within 15% of the right one when the step has decimals and the right one couldn't be written exactly. A miss costs less than a false alarm, and one rule can be loosened when real homework shows that it hides too much.
 
 With only one letter, a lost solution is still a slip: x² = 25, then x = 5.

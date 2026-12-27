@@ -4,6 +4,7 @@
 // line is true there, or misses only by rounding. Numbers that don't make every old line true,
 // or that leave a line without a value, give no point.
 import * as q from '../rational.mjs';
+import { lettersIn } from '../read.mjs';
 import * as v from '../value.mjs';
 import { write } from '../write.mjs';
 import { isEquation, isInequality, lastSide, lettersOfAll, nodes, sidesOf, withoutBrackets } from './line.mjs';
@@ -158,6 +159,8 @@ function isRounding(trees, numbers, sizes, decimals) {
   // Can't tell how far apart they are, so don't hold it against the writer.
   if (Number.isNaN(gap)) return true;
   const size = Math.max(...sizes);
+  // 6\cdot10^8, or 69000 for 69104: nobody writes so many zeros by chance.
+  if (trees.some((tree) => lastPlace(tree) >= 1000 || isPowerOfTen(tree)) && gap <= 0.05 * size) return true;
   // 0.6 for 0.2+0.3: there was room to write 0.5 exactly, so this isn't rounding.
   const hadRoom = [0, 1].some((i) => {
     const shifted = numbers[1 - i] / lastPlace(trees[i]);
@@ -174,6 +177,8 @@ function isRounding(trees, numbers, sizes, decimals) {
   return a !== b ? gap <= 0.02 * size : a && b && trees.some(isTwentyTwoSevenths) && gap <= 0.02 * size;
 }
 const isTwentyTwoSevenths = (tree) => [...nodes(tree)].some(({ type, left, right }) => type === 'divide' && left.text === '22' && right.text === '7');
+
+const isPowerOfTen = (tree) => tree.type === 'multiply' && lettersIn(tree).size === 0 && tree.left.type === 'number' && tree.right.type === 'power' && tree.right.base.text === '10';
 
 /** What one more in the last digit of a plain number is worth: 10 for 4190, and 0.01 for 3.56. */
 function lastPlace(tree) {

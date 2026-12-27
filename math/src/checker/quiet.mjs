@@ -11,6 +11,8 @@ import * as v from '../value.mjs';
 import { lettersIn } from '../read.mjs';
 import { allNodes, isEquation, isInequality, lastSide, lettersOfAll, nodes, sidesOf, termsOf, withoutBrackets } from './line.mjs';
 import { toNumber, valueOf, workOut } from './numbers.mjs';
+import { orderOf, solutions } from './points.mjs';
+import { replaceLetter, rootsOf } from './solve.mjs';
 
 const without = (all, some) => [...all].filter((x) => !some.has(x));
 const isStatement = (line) => !line.isExpression && !line.continued;
@@ -67,21 +69,27 @@ const habits = [
     const [[a, b], [x, y]] = [from[0], to].map((line) => line.relations[0].sides);
     const [first, second] = [b, y].map((side) => valueOf(side));
     if (!first || !second) return false;
-    if (v.isZero(first) && v.isZero(second)) return isTidy(a, from[0].latex) && isLine(a) && isLine(x);
-    return text(a, from[0]) === text(x, to) && v.isZero(v.add(first, second));
+    if (v.isZero(first) && v.isZero(second)) {
+      // 3x^2-6x=0, then 6x-6=0, goes on to the second derivative.
+      return (isTidy(a, from[0].latex) && isLine(a) && isLine(x)) || isPartial(valueOf(a), valueOf(x), [...to.letters]);
+    }
+    return isPlainNumber(b) && text(a, from[0]) === text(x, to) && v.isZero(v.add(first, second));
   },
 
   /** 2C is as good a constant as C, so people keep the same letter. A small c or k counts when it is added on. */
-  function constantRenamed({ from, to }) {
-    const lines = [...from, to];
-    const letters = lettersOfAll(lines);
-    if (letters.size < 2) return false;
-    if ([...letters].some((name) => /^[CK]$|^[CcKk]_/.test(name))) return true;
-    const addedOn = (node) => node.type === 'letter' && /^[ck]$/.test(node.name);
+  function constantRenamed(work) {
+    const lines = [...work.from, work.to];
+    const letters = [...lettersOfAll(lines)];
+    if (letters.length < 2) return false;
+    const constants = letters.filter((name) => /^[CK]$|^[CcKk]_/.test(name));
+    if (constants.length > 1) return true;
+    if (constants.length) return isRenamed(constants[0], work) !== false;
     const times = (node) => (node.type === 'multiply' && withoutBrackets(node.left).type === 'number' ? node.right : node);
-    return lines.some((line) =>
-      allNodes(line).some((node) => /^(?:add|subtract)$/.test(node.type) && termsOf(node, line.latex).some((term) => addedOn(withoutBrackets(times(term.node))))),
-    );
+    const isAdded = (name) => (term) => withoutBrackets(times(term.node)).name === name;
+    const sums = lines.flatMap((line) => allNodes(line).filter(({ type }) => /^(?:add|subtract)$/.test(type)).map((node) => termsOf(node, line.latex)));
+    // |y|=e^c e^x, then y=ce^x, does it with a c in a power.
+    const inPower = (name) => lines.some((line) => allNodes(line).some(({ type, exponent }) => type === 'power' && lettersIn(exponent).has(name)));
+    return ['c', 'k'].some((name) => (inPower(name) || sums.some((terms) => terms.some(isAdded(name)))) && isRenamed(name, work) === true);
   },
 
   /** x=\pi/4+2\pi n: each n is any whole number, not the same one all along. */
@@ -96,19 +104,28 @@ const habits = [
   },
 
   /** 2km+500m: the letters are units. */
-  ({ from, to }) => [...from, to].some((line) => /\d\s*(?:\\[,;: ])*(?:km|cm|mm|nm|kg|mg|ms|m[lL]|cL|kN|kJ|kW|Hz|Pa|mol|min)(?![a-zA-Z])/.test(line.latex)),
+  ({ from, to }) => [...from, to].some((line) => /\d\s*(?:\\[,;: ])*(?:km|cm|mm|nm|kg|mg|ms|m[lL]|cL|kN|kJ|kW|Hz|Pa|mol|min|k?\\Omega)(?![a-zA-Z])/.test(line.latex)),
 
   /** 12\cdot2, then =24+1=25: the writer adds something new to what they have so far. */
   function runsOn({ from, to }) {
     const next = to.continued && to.relations[0].sides[1];
     const goesOn = ({ type }) => /^(?:add|subtract|multiply|divide)$/.test(type);
-    if (!next || !goesOn(next)) return false;
+    if (!next) return false;
     const before = valueOf(lastSide(from[0]));
-    for (let start = next.left; ; start = start.left) {
+    if (before && !to.letters.size && !v.hasLetters(before)) {
+      const has = (tree) => {
+        const value = valueOf(tree);
+        return value !== null && v.equal(before, value);
+      };
+      // 3^2+4^2, then =25=5, takes a root on the way. \sqrt{9+16}, then =9+16=25=5, gets there in the end. 3^2+4^2, then =\sqrt{25}=5, starts from the 25.
+      if (has(lastSide(to)) || (has(next) && to.relations[0].sides.length > 2) || (next.type !== 'negate' && [...nodes(next)].some((node) => node !== next && has(node)))) return true;
+    }
+    for (let start = next.left; start && goesOn(next); start = start.left) {
       const value = valueOf(start);
       if (before && value && v.equal(before, value)) return true;
       if (!goesOn(start)) return false;
     }
+    return false;
   },
 
   /** x+y=5, then x-y=1, or y=2x+3, then y=-x+9. The first has nothing left to simplify, so the second is a new equation. */
@@ -125,10 +142,23 @@ const habits = [
   function calculus({ from, to }) {
     if (!to.continued && !(from[0].name && from[0].name === to.name)) return false;
     const before = lastSide(from[0]);
+    const partial = (after) => isPartial(valueOf(before), valueOf(after), [...to.letters]) || isPartial(valueOf(after), valueOf(before), [...to.letters]);
+    if (sidesOf(to).some((side) => partial(side))) return true;
     return sidesOf(to).some((after) =>
       [...lettersIn(after), ...lettersIn(before)].some((letter) => isSlope(before, after, letter) || isSlope(after, before, letter) || isSlope(before, after, letter, 2)),
     );
   },
+
+  /** \pi/4, then =45, goes from radians to degrees. */
+  function degrees({ from, to }) {
+    const [before, after] = [lastSide(from[0]), lastSide(to)].map((side) => valueOf(side));
+    if (!before || !after || v.hasLetters(before) || v.hasLetters(after)) return false;
+    return Math.abs(toNumber(after) / toNumber(before) / (180 / Math.PI) - 1) < 1e-9;
+  },
+
+  /** In |a|^2+2a\cdot b, the letters are vectors, and a\cdot b may be zero. */
+  ({ from, to }) =>
+    [...from, to].some((line) => allNodes(line).some(({ type }) => type === 'absolute')) && [...from, to].some(({ latex }) => /[a-zA-Z]\s*\\cdot\s*[a-zA-Z(]/.test(latex)),
 
   /** |2A| is 8|A| when A is a 3 by 3 matrix. */
   ({ from, to }) => [...from, to].some((line) => allNodes(line).some((node) => node.type === 'absolute' && [...lettersIn(node)].some((name) => /^[A-Z]/.test(name)))),
@@ -161,12 +191,54 @@ function isLine(tree) {
   return Boolean(value && p.asRational(value.bottom) && p.terms(value.top).every(({ m }) => m.filter(([atom]) => p.isLetter(atom)).every(([, power]) => q.compare(power, q.one) === 0)));
 }
 
+/** Whether a constant only stands for a different number now. Null if that can't be tested. */
+function isRenamed(name, { from, to }) {
+  // Keep the constant the same, change every other letter, and see what the new constant would have to be.
+  const fresh = '\\bigstar';
+  const others = orderOf(from).filter((letter) => letter !== name);
+  const wanted = [];
+  for (const row of [[2, 3, 5, 7], [3, 7, 2, 5], [5, 2, 3, 11], [7, 5, 11, 3]]) {
+    const numbers = new Map([[name, v.fromNumber(3)], ...others.map((letter, i) => [letter, v.fromNumber(row[i % row.length])])]);
+    for (const { known } of solutions(from, [...others, name], numbers).found) {
+      if (!v.equal(known.get(name) ?? v.fromNumber(0), v.fromNumber(3))) continue;
+      const [relation] = to.relations;
+      const values = relation.sides.map((side) => valueOf(side ? replaceLetter(side, name, fresh) : lastSide(from[0]), known));
+      if (values.includes(null) || values.length !== 2) continue;
+      wanted.push(rootsOf(v.subtract(...values).top, fresh).roots.map((root) => Math.abs(toNumber(root))));
+    }
+  }
+  if (wanted.length < 3) return null;
+  const same = wanted[0].filter((size) => wanted.every((sizes) => sizes.some((other) => Math.abs(other - size) <= 1e-9 * size)));
+  // Turning c into -c is more likely a wrong sign, except for a C that stands for any number.
+  return same.some((size) => /^[CK]/.test(name) || Math.abs(size - 3) > 1e-9);
+}
+
+/** Whether a sum of powers turns into another by up to three derivatives, each for any letter. */
+function isPartial(before, after, letters) {
+  if (!before || !after || !p.asRational(before.bottom) || !p.asRational(after.bottom) || !v.hasLetters(before) || letters.length > 4) return false;
+  let list = [before];
+  for (let order = 0; order < 3; order++) {
+    list = list.flatMap((value) => letters.map((letter) => derivative(value, letter))).filter((value) => !v.isZero(value));
+    if (list.some((value) => v.equal(value, after))) return true;
+  }
+  return false;
+}
+function derivative(value, letter) {
+  const top = p.terms(value.top).reduce((sum, { c, m }) => {
+    const power = p.powerOf(m, letter);
+    const lower = m.map(([atom, n]) => [atom, atom === letter ? q.add(n, q.rational(-1n)) : n]);
+    return power.n === 0n ? sum : p.add(sum, p.term(q.multiply(c, power), lower));
+  }, new Map());
+  return v.divide(v.fromPolynomial(top), v.fromPolynomial(value.bottom), () => {});
+}
+
 /** Whether `after` is the slope of `before`, or the slope of that. Judged at three places, by going a little to each side. */
 function isSlope(before, after, letter, order = 1) {
   const others = [...lettersIn(before), ...lettersIn(after)];
   let tested = 0;
-  for (const place of [2n, 3n, 5n]) {
-    const at = (n, d) => new Map([...others.map((name, i) => [name, v.fromNumber(3 + i)]), [letter, v.fromRational(q.rational(place * d + n, d))]]);
+  for (const [top, bottom] of [[2n, 1n], [3n, 1n], [5n, 1n], [1n, 2n], [1n, 3n], [-2n, 1n], [7n, 1n], [20n, 1n]]) {
+    if (tested === 3) break;
+    const at = (n, d) => new Map([...others.map((name, i) => [name, v.fromNumber(3 + i)]), [letter, v.fromRational(q.add(q.rational(top, bottom), q.rational(n, d)))]]);
     const height = (n, d) => {
       const value = valueOf(before, at(n, d));
       return value ? toNumber(value) : NaN;
@@ -179,7 +251,8 @@ function isSlope(before, after, letter, order = 1) {
     if (!(Math.abs(slope - claimed) <= 1e-3 * Math.max(Math.abs(claimed), 1e-3))) return false;
     tested += 1;
   }
-  return tested > 1;
+  // Too few places to tell, so don't rule it out.
+  return tested > 1 || (tested === 0 && lettersIn(before).has(letter) && lettersIn(after).has(letter));
 }
 
 // ---- After trying numbers ----
@@ -202,7 +275,7 @@ export function rightSomewhere(work, { points, groups, free }) {
   // fails for a=0, which the writer surely ruled out. So it must fail whichever letter we solve for.
   if (groups.some(holds)) return true;
 
-  if (isInverse(work, points)) return true;
+  if (isInverse(work, points) || answersEarlier(work)) return true;
 
   const [letter, ...others] = points[0].letters;
   if (!others.length) {
@@ -217,12 +290,21 @@ export function rightSomewhere(work, { points, groups, free }) {
   });
 }
 
+/** (2x-1)(x+3)=0, then 2x-1=0, then x+3=0: the new line answers the first one, not the one above it. */
+function answersEarlier({ earlier, to }) {
+  if (to.continued || to.letters.size !== 1 || !earlier.length || !isEquation(to)) return false;
+  const { found, complete } = solutions([to], orderOf([to]));
+  return complete && found.length > 0 && found.every(({ known }) => earlier.every((line) => workOut(line, known)?.true));
+}
+
 /** Swapping x and y finds the inverse of a function. The writer may tidy up in the same step. */
 function isInverse({ from, to }, points) {
   if (from.length > 1 || to.continued) return false;
   const letters = [...to.letters];
   return letters.some((a, i) =>
     letters.slice(i + 1).some((b) => {
+      // Among three letters or more, only x and y get swapped. F=ma, then a=Fm, is a slip.
+      if (letters.length > 2 && ![a, b].some((name) => /^[xy]$/.test(name))) return false;
       const swapped = points.map(({ values }) => workOut(to, new Map([...values, [a, values.get(b)], [b, values.get(a)]]))).filter(Boolean);
       return swapped.length > 2 && swapped.every((worked) => worked.true);
     }),
@@ -268,4 +350,14 @@ function losesFreeLetter({ from, to }, free) {
  * x+y=9, then x=2y, is usually the second of two equations. So with several letters, a step must
  * look like the line before it: either we know what went wrong, or part of the line is right.
  */
-export const looksNew = ({ from, to }, { alike }) => from.length === 1 && !from[0].every && !to.continued && to.letters.size > 1 && !alike;
+export const looksNew = (work, { alike }) =>
+  work.from.length === 1 && !work.from[0].every && !work.to.continued && work.to.letters.size > 1 && !alike && !rearranges(work);
+
+/** F=ma, then a=Fm: the same three letters in a formula, with another one alone. That is no new equation. */
+function rearranges({ from: [before], to }) {
+  if (text(sidesOf(before)[0], before) === text(sidesOf(to)[0], to)) return false;
+  const [{ sides }, ...more] = to.relations;
+  const alone = sides[0].type === 'power' ? sides[0].base : sides[0];
+  if (more.length || to.letters.size < 3 || alone.type !== 'letter' || before.name === alone.name) return false;
+  return allNodes(before).some(({ type, left, right }) => /^(?:multiply|divide)$/.test(type) && lettersIn(right).size && (type === 'divide' || lettersIn(left).size));
+}

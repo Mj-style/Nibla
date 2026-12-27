@@ -25,13 +25,15 @@
 | Test set | False alarms | Slips caught |
 | --- | --- | --- |
 | `algebra-signs` | 0 of 500 | 300 of 300 |
-| `algebra-equations` | 0 of 500 | 265 of 300 |
+| `algebra-equations` | 0 of 500 | 270 of 300 |
 | `stay-quiet`, version 16 only | 0 of 150 | |
 
 **Broken or unsure:**
 
-- Three fresh reviewers found about 20 kinds of false alarm that the test sets don't have. All are fixed and in the tests, but real homework will hold more. Add each false alarm to `quiet` in `math/test/checker.test.mjs`, then a rule to `quiet.mjs`.
+- Four fresh reviewers found about 30 kinds of false alarm that the test sets don't have. Nearly all are fixed and in the tests. Still marked: approximations written with =, such as 1/(1-x) = 1+x+x², and 2e = 3.2·10^-19 with e as a charge. Real homework will hold more.
+- The last fixes, after the fourth review, have tests but no review of their own. Add each false alarm to `quiet` in `math/test/checker.test.mjs`, then a rule to `quiet.mjs`.
 - Logarithms and sines are `unsure`, because the reader refuses them. Version 12 changes that.
+- `formats/proof.mjs` turns down a hint when its engine cancels a letter, as in x/x. This is rare.
 - `\times` is always `unsure`. `formats/proof.mjs` turns it down, because it could be a cross product.
 - [Decision 7](../docs/adr/0007-the-checker-stays-quiet-about-habits.md) lists what it misses on purpose.
 - It trusts `follows`. If the app links two separate problems, it can mark correct work.
