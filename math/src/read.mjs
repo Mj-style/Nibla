@@ -15,7 +15,7 @@ const word = /sin|cos|tan|sec|csc|cot|log|ln|sqrt|(?:exp|det|lim|max|min|abs|mod
 /** The first function name in some LaTeX that lacks a backslash. Commands and small labels, as in V_{tank}, don't count. */
 export const typedFunction = (latex) =>
   latex.replace(/\\\\|\\(?:begin|end)\{\w+\*?\}|\\[a-zA-Z]+|_\{\w*\}/g, (skip) => '_'.repeat(skip.length).replace(/^_|_$/g, ' ')).match(word);
-const functions = /^(?:[fghyFGH]|\\(?:var)?phi|\\psi|\\Gamma)(?:_|$)/;
+const functions = /^(?:[fghFGH]|\\(?:var)?phi|\\psi|\\Gamma)(?:_|$)/;
 const closers = { '(': ')', '[': ']', '\\{': '\\}', '|': '|', '\\left|': '\\right|', '\\lvert': '\\rvert' };
 const deepest = 60;
 const longest = 5000;
@@ -147,7 +147,9 @@ class Reader {
       this.fail('ambiguous', 'use \\left| and \\right| to say which bars go together', between);
     }
     if (last.type === 'power') last = last.base;
-    const isCall = last.type === 'letter' && text === '(' && (functions.test(last.name) || right.inside?.type === 'letter');
+    // y(0) is likely a function, but 2xy(x+y) isn't.
+    const single = right.inside?.type === 'letter' || (/^y(?:_|$)/.test(last.name) && right.inside?.type === 'number');
+    const isCall = last.type === 'letter' && text === '(' && (functions.test(last.name) || single);
     if (isCall) this.fail('ambiguous', 'a function or a product', [last.at[0], at[1]]);
   }
 

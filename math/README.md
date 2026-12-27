@@ -29,7 +29,7 @@ To test it: `npm test`. To compare it with SymPy on random problems: `pip instal
 | --- | --- |
 | `latex` | The exact answer, ready to save as the `reading` of a calculated line. It starts with `=` only for `simplify`, because a matrix doesn't equal its determinant. `null` when there is nothing to write, such as no solution |
 | `decimal` | What to show when the writer taps. Starts with `\approx` if rounded to ten digits. `null` if the answer is whole, has letters, or is too extreme to work out |
-| `assuming` | What must be true for the answer to hold, such as `x-1\ne0` after canceling x-1 |
+| `assuming` | What must be true for the answer to hold, such as `x-1\ne0` after canceling x-1. Leave it off the saved line when it's empty, because the line format rejects an empty list |
 | `outcome` | For `solve`: `one`, `none` or `infinite` |
 | `unknowns`, `free` | For `solve`: the letters solved for, and those that can be anything |
 

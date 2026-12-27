@@ -11,7 +11,9 @@
 - `e` is always 2.718…, even in a matrix of letters a to i, and `i` is refused.
 - Capitals such as A, B and P are refused where they might be matrices: `AB-BA`, `Ax=b`. This also refuses `Ax+By=C`, which is safe but annoying.
 - Most reviewer findings were LaTeX that was misread without a warning. Treat any new LaTeX the reader accepts as a risk, and add a test for each reading.
-- The line format has no place for `assuming`, so a kept answer loses conditions such as x≠1. The formats need a field for it.
+- The formats team added an optional `assuming` to calculated lines and to steps on 2026-12-27, in pull request 2. The checker must copy in the conditions of the answers above a step.
+- `y=` lines are treated as equations, so solving y=2x+3 on its own gives x in terms of y.
+- MathLive's own commands, such as `\exponentialE` and `\mleft`, are refused. Teach the reader about them if the typed math box uses MathLive.
 - The problem banks are on the test-set team's branch. Until that merges, `npm test` skips the two bank tests.
 
 **For the step checker (version 16):**

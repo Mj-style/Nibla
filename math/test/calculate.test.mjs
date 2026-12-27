@@ -182,6 +182,8 @@ const misread = [
   ['simplify', 'f^{-1}(x)', 'ambiguous'],
   ['simplify', 'f_1(x)', 'ambiguous'],
   ['simplify', 'P(x)', 'ambiguous'],
+  ['simplify', 'y(0)', 'ambiguous'],
+  ['simplify', '2xy(x+y)', '=2x^{2}y+2xy^{2}'],
   ['simplify', 'P(1+r)^{2}', '=Pr^{2}+2Pr+P'],
   ['simplify', '2.5e-3', 'ambiguous'],
   ['simplify', '3-2e', '=3-2e'],
