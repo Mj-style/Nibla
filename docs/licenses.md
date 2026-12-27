@@ -5,7 +5,7 @@ Check and record a license here before adding any code, model or dataset.
 | Item | Use | License | Status |
 | --- | --- | --- | --- |
 | Compute Engine 0.238.0 | Math engine | MIT | Checked on npm, 2026-12-27 |
-| SymPy 1.14.0, with mpmath 1.3.0 | Making and checking the test sets only | BSD-3-Clause | Checked in the installed packages, 2026-12-27 |
+| SymPy 1.14.0, with mpmath 1.3.0 | Making the test sets and checking answers in tests only | BSD-3-Clause | Checked in the installed packages, 2026-12-27 |
 | MathNote OCR code | Handwriting reader | Apache-2.0 | Checked in its repository, 2026-12-27 |
 | MathNote OCR weights and training data | Handwriting reader | Unclear | [Open question to the author](https://github.com/YonatanNemtsov/mathnote-ocr/issues/1), reply not read |
 | Handy | Ideas for lecture recording, no code used yet | MIT | Checked in its repository, 2026-12-27 |
