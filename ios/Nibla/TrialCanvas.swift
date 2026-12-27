@@ -66,7 +66,7 @@ final class CanvasView: UIView {
         let sinceTouch = ProcessInfo.processInfo.systemUptime - touch.timestamp
         recorder = StrokeRecorder(sample(touch), start: Date.now - sinceTouch, color: "#000000ff", width: 1.4)
         timer = .scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.send() }
+            MainActor.assumeIsolated { _ = self?.send() }
         }
         setNeedsDisplay()
     }
