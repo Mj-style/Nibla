@@ -19,7 +19,7 @@ Steps, pages and hints are in the [shared formats](../../../formats/README.md). 
 1. **Read** every line (`line.mjs`). If any line is unclear, the answer is `unsure`.
 2. **Rule out** steps that can't be judged, such as an equation that adds a new letter (`cannotJudge` in `quiet.mjs`). These come from "When to answer unsure".
 3. **Try to prove it right.** Solve the old lines (`solve.mjs`) and see whether every solution fits the new one.
-4. **Look for habits** that are fine but look wrong, such as units (`looksDeliberate` in `quiet.mjs`).
+4. **Look for habits** that are fine but look wrong, such as units (`looksDeliberate` in `quiet.mjs`). Approximations, such as the first terms of a series, are in `series.mjs`.
 5. **Try numbers** (`points.mjs`). Find numbers that make every old line true, then work out the new line with them, exactly. `solve.mjs` may suggest bad numbers, but they are always tested before they count.
 6. **Doubt it.** If the step is right in some sensible region, such as all positive numbers, stay quiet (`rightSomewhere` in `quiet.mjs`).
 7. **Explain** (`explain.mjs`). Turn one sign around, or two, and see whether the line comes right. That gives the `reason`, the `parts` and the `fix`. A fix is given only if the checker proves it right.

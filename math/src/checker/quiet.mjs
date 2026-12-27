@@ -12,6 +12,7 @@ import { lettersIn } from '../read.mjs';
 import { allNodes, isEquation, isInequality, lastSide, lettersOfAll, nodes, sidesOf, termsOf, withoutBrackets } from './line.mjs';
 import { toNumber, valueOf, workOut } from './numbers.mjs';
 import { orderOf, solutions } from './points.mjs';
+import { isApproximation } from './series.mjs';
 import { replaceLetter, rootsOf } from './solve.mjs';
 
 const without = (all, some) => [...all].filter((x) => !some.has(x));
@@ -83,7 +84,10 @@ const habits = [
     if (letters.length < 2) return false;
     const constants = letters.filter((name) => /^[CK]$|^[CcKk]_/.test(name));
     if (constants.length > 1) return true;
-    if (constants.length) return isRenamed(constants[0], work) !== false;
+    if (constants.length) return isRenamed(constants[0], work, { orTurned: true }) !== false;
+    // -y=x+c, then y=-x+c, in a differential equation. The new c is minus the old one.
+    const others = letters.filter((name) => !/^[ckg]$/.test(name));
+    if (others.length === 2 && others.every((name) => /^[xytuvrzNPT]$/.test(name)) && ['c', 'k'].some((name) => isRenamed(name, work, { orTurned: true }) !== false)) return true;
     const times = (node) => (node.type === 'multiply' && withoutBrackets(node.left).type === 'number' ? node.right : node);
     const isAdded = (name) => (term) => withoutBrackets(times(term.node)).name === name;
     const sums = lines.flatMap((line) => allNodes(line).filter(({ type }) => /^(?:add|subtract)$/.test(type)).map((node) => termsOf(node, line.latex)));
@@ -149,6 +153,9 @@ const habits = [
     );
   },
 
+  /** \frac{1}{1-x}, then =1+x+x^2, keeps the first terms of a series. The equals sign should be \approx. */
+  isApproximation,
+
   /** \pi/4, then =45, goes from radians to degrees. */
   function degrees({ from, to }) {
     const [before, after] = [lastSide(from[0]), lastSide(to)].map((side) => valueOf(side));
@@ -191,8 +198,11 @@ function isLine(tree) {
   return Boolean(value && p.asRational(value.bottom) && p.terms(value.top).every(({ m }) => m.filter(([atom]) => p.isLetter(atom)).every(([, power]) => q.compare(power, q.one) === 0)));
 }
 
-/** Whether a constant only stands for a different number now. Null if that can't be tested. */
-function isRenamed(name, { from, to }) {
+/**
+ * Whether a constant only stands for a different number now. Null if that can't be tested.
+ * Turning c into -c counts only with `orTurned`, because it is usually a wrong sign.
+ */
+function isRenamed(name, { from, to }, { orTurned = false } = {}) {
   // Keep the constant the same, change every other letter, and see what the new constant would have to be.
   const fresh = '\\bigstar';
   const others = orderOf(from).filter((letter) => letter !== name);
@@ -209,8 +219,7 @@ function isRenamed(name, { from, to }) {
   }
   if (wanted.length < 3) return null;
   const same = wanted[0].filter((size) => wanted.every((sizes) => sizes.some((other) => Math.abs(other - size) <= 1e-9 * size)));
-  // Turning c into -c is more likely a wrong sign, except for a C that stands for any number.
-  return same.some((size) => /^[CK]/.test(name) || Math.abs(size - 3) > 1e-9);
+  return same.some((size) => orTurned || Math.abs(size - 3) > 1e-9);
 }
 
 /** Whether a sum of powers turns into another by up to three derivatives, each for any letter. */

@@ -30,8 +30,8 @@
 
 **Broken or unsure:**
 
-- Four fresh reviewers found about 30 kinds of false alarm that the test sets don't have. Nearly all are fixed and in the tests. Still marked: approximations written with =, such as 1/(1-x) = 1+x+x², and 2e = 3.2·10^-19 with e as a charge. Real homework will hold more.
-- The last fixes, after the fourth review, have tests but no review of their own. Add each false alarm to `quiet` in `math/test/checker.test.mjs`, then a rule to `quiet.mjs`.
+- Five fresh reviewers found about 30 kinds of false alarm that the test sets don't have. Nearly all are fixed and in the tests. Still marked: (1+x)² = 1+2x, which could be a rough value for small x but is usually a lost term, and 2e = 3.2·10^-19 with e as a charge. Real homework will hold more.
+- The last fixes, after the fifth review, have tests but no review of their own. The wider rules for approximations (`series.mjs`) and constants can only make the checker quieter. The rounding rule in `points.mjs` got stricter, so look there first for a new false alarm. Add each false alarm to `quiet` in `math/test/checker.test.mjs`, then a rule to `quiet.mjs`.
 - Logarithms and sines are `unsure`, because the reader refuses them. Version 12 changes that.
 - `formats/proof.mjs` turns down a hint when its engine cancels a letter, as in x/x. This is rare.
 - `\times` is always `unsure`. `formats/proof.mjs` turns it down, because it could be a cross product.

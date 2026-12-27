@@ -159,8 +159,9 @@ function isRounding(trees, numbers, sizes, decimals) {
   // Can't tell how far apart they are, so don't hold it against the writer.
   if (Number.isNaN(gap)) return true;
   const size = Math.max(...sizes);
-  // 6\cdot10^8, or 69000 for 69104: nobody writes so many zeros by chance.
-  if (trees.some((tree) => lastPlace(tree) >= 1000 || isPowerOfTen(tree)) && gap <= 0.05 * size) return true;
+  // 6\cdot10^8, or 69000 for 69104: nobody writes so many zeros by chance. But 45000-2000=44000 had room for 43000.
+  const isRound = (tree, i) => lastPlace(tree) >= 1000 && !Number.isInteger(numbers[1 - i] / lastPlace(tree));
+  if (trees.some((tree, i) => isRound(tree, i) || isPowerOfTen(tree)) && gap <= 0.05 * size) return true;
   // 0.6 for 0.2+0.3: there was room to write 0.5 exactly, so this isn't rounding.
   const hadRoom = [0, 1].some((i) => {
     const shifted = numbers[1 - i] / lastPlace(trees[i]);
