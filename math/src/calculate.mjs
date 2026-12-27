@@ -5,14 +5,15 @@ import * as q from './rational.mjs';
 import { Problem } from './problem.mjs';
 import { read, lettersIn } from './read.mjs';
 import { evaluate } from './evaluate.mjs';
-import { write } from './write.mjs';
+import { write, writeMatrix } from './write.mjs';
 import { decimal } from './decimal.mjs';
 import { rowReduce } from './linear.mjs';
+import * as m from './matrix.mjs';
 
 /**
  * Answers one request, or says why it can't. It never throws for bad math.
  *
- * @param {{ lines: string[], asked: 'simplify' | 'solve', variable?: string }} request
+ * @param {{ lines: string[], asked: 'simplify' | 'solve' | 'determinant' | 'inverse' | 'row-reduce', variable?: string }} request
  * @returns {{ latex: string | null, decimal: string | null, assuming: string[] } | { problem: string, line: number, at?: number[] }}
  */
 export function calculate({ lines, asked, variable }) {
@@ -26,6 +27,7 @@ export function calculate({ lines, asked, variable }) {
     line = 0;
     if (asked === 'simplify') return simplify(parsed);
     if (asked === 'solve') return solve(parsed, variable, (i) => (line = i));
+    if (asked in onMatrix) return askMatrix(parsed, onMatrix[asked]);
     throw new Problem('unsupported', `${asked} isn't supported yet`);
   } catch (error) {
     if (!(error instanceof Problem)) throw error;
@@ -43,21 +45,59 @@ class Assumptions {
   }
 }
 
-function simplify(parsed) {
+/** The value of a line that is a single expression. */
+function expression(parsed, assume) {
   if (parsed.length !== 1 || parsed[0].length !== 1) throw new Problem('unsupported', 'more than one line');
   const [{ sides, signs, at }] = parsed[0];
   // "2+3=" is an expression waiting for its answer.
   const waiting = sides.length === 2 && sides[1] === null && signs[0] === '=';
   if (!waiting && sides.length > 1) throw new Problem('not-an-expression', 'an equation has no single value', at);
-  const assumptions = new Assumptions();
-  const value = evaluate(sides[0], assumptions.add);
-  const close = decimal(value);
-  const isWhole = v.asRational(value)?.d === 1n;
+  matrixNames(sides[0]);
+  return evaluate(sides[0], assume);
+}
+
+/**
+ * The letters in a tree that usually name matrices. Two of them multiplied are
+ * refused, because AB and BA are the same for numbers but not for matrices.
+ */
+function matrixNames(tree) {
+  if (tree === null || typeof tree !== 'object') return new Set();
+  if (tree.type === 'letter') return new Set(/^[ABCDMNPQSU]$/.test(tree.name) ? [tree.name] : []);
+  const inside = Object.values(tree).map(matrixNames);
+  const all = new Set(inside.flatMap((names) => [...names]));
+  const multiplies = tree.type === 'power' || (tree.type === 'multiply' && inside.filter((names) => names.size).length > 1);
+  if (multiplies && all.size > 1) throw new Problem('ambiguous', `${[...all].join(' and ')} could be numbers or matrices`, tree.at);
+  return all;
+}
+
+/** An answer as LaTeX and as a decimal. `sign` goes in front of an answer that equals what was written. */
+function present(value, sign, assumptions) {
+  const entries = m.isMatrix(value) ? value.rows.flat() : [value];
+  const decimals = entries.map(decimal);
+  const allWhole = entries.every((entry) => v.asRational(entry)?.d === 1n);
+  const showDecimal = !allWhole && !decimals.includes(null);
+  const relation = decimals.some((close) => close && !close.exact) ? '\\approx' : sign;
+  const fill = (texts) => (m.isMatrix(value) ? writeMatrix(value, texts) : texts[0]);
   return {
-    latex: `=${write(value)}`,
-    decimal: close && !isWhole ? `${close.exact ? '=' : '\\approx'}${close.latex}` : null,
+    latex: sign + fill(entries.map(write)),
+    decimal: showDecimal ? relation + fill(decimals.map(({ latex }) => latex)) : null,
     assuming: assumptions.latex(),
   };
+}
+
+function simplify(parsed) {
+  const assumptions = new Assumptions();
+  return present(expression(parsed, assumptions.add), '=', assumptions);
+}
+
+const onMatrix = { determinant: m.determinant, inverse: m.inverse, 'row-reduce': m.reduced };
+
+function askMatrix(parsed, work) {
+  const assumptions = new Assumptions();
+  const value = expression(parsed, assumptions.add);
+  if (!m.isMatrix(value)) throw new Problem('not-a-matrix', 'this only works on a matrix');
+  // No = in front, because a matrix doesn't equal its determinant or its inverse.
+  return present(work(value, assumptions.add), '', assumptions);
 }
 
 const isUsualUnknown = (name) => /^[u-z](?:_|$)/.test(name);
@@ -81,7 +121,12 @@ function solve(parsed, variable, onLine) {
       if (signs.some((sign) => sign !== '=')) throw new Problem('unsupported', 'inequalities', at);
       const values = sides.map((side) => evaluate(side, assumptions.add));
       // x = y = 3 is two equations.
-      values.slice(1).forEach((value, j) => equations.push({ value: v.subtract(values[j], value), line: i, at }));
+      values.slice(1).forEach((value, j) => {
+        const difference = m.subtract(values[j], value);
+        // A matrix equation is one equation for each entry.
+        const entries = m.isMatrix(difference) ? difference.rows.flat() : [difference];
+        entries.forEach((entry) => equations.push({ value: entry, line: i, at }));
+      });
     }
   });
   const letters = [...lettersIn(parsed)].sort();
@@ -99,11 +144,7 @@ function solve(parsed, variable, onLine) {
   onLine(0);
 
   const { rows, pivots, assumed } = rowReduce(matrix);
-  const isSquare = pivots.length === unknowns.length && equations.length === unknowns.length && !pivots.includes(unknowns.length);
-  // With as many equations as unknowns, all that matters is that the determinant isn't 0,
-  // and that is the pivots multiplied together.
-  if (isSquare && assumed.length) assumptions.add(assumed.reduce(v.multiply));
-  else assumed.forEach(assumptions.add);
+  assumed.forEach(assumptions.add);
   const about = { unknowns, assuming: assumptions.latex() };
   if (pivots.includes(unknowns.length)) return { outcome: 'none', latex: null, decimal: null, free: [], ...about };
 

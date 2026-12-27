@@ -22,5 +22,5 @@ jobs:
         with:
           python-version: "3.13"
       - run: npm test
-      - run: pip install -r test/requirements.txt
-      - run: python test/compare_with_sympy.py 3000
+      - run: pip install -r tools/requirements.txt
+      - run: python tools/compare_with_sympy.py 3000

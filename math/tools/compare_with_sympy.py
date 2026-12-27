@@ -171,12 +171,71 @@ def check_system(problem, reply):
     return "ok"
 
 
+def entry(kind):
+    if kind == "letters" and random.random() < 0.4:
+        letter = random.choice(LETTERS)
+        return letter + random.randint(-2, 2) if random.random() < 0.4 else letter
+    if kind == "roots" and random.random() < 0.4:
+        return random.randint(-3, 3) * sp.sqrt(random.choice([2, 3, 6, 8]))
+    return number(kind != "fractions")
+
+
+def matrix(rows, columns, kind):
+    made = sp.Matrix(rows, columns, lambda i, j: entry(kind))
+    # Make one row depend on another now and then, so that some have no inverse.
+    if rows > 1 and random.random() < 0.3:
+        made[rows - 1, :] = made[0, :] * random.randint(-2, 2)
+    return made
+
+
+def matrix_latex(m):
+    rows = ["&".join(sp.latex(x) for x in m.row(i)) for i in range(m.rows)]
+    return r"\begin{pmatrix}" + r"\\".join(rows) + r"\end{pmatrix}"
+
+
+def matrix_problem():
+    """(what to ask, the LaTeX, the matrices in it)"""
+    ask = random.choice(["determinant", "inverse", "row-reduce", "simplify"])
+    kind = random.choice(["whole", "fractions", "roots", "letters"])
+    n = random.randint(1, 3 if kind in ("letters", "roots") else 5)
+    if ask == "simplify":
+        shared = random.randint(1, 4)
+        a, b = matrix(n, shared, kind), matrix(shared, random.randint(1, 4), kind)
+        return ask, matrix_latex(a) + matrix_latex(b), (a, b)
+    a = matrix(n, random.randint(1, 5) if ask == "row-reduce" else n, kind)
+    return ask, matrix_latex(a), (a,)
+
+
+def check_matrix(problem, reply):
+    ask, _, matrices = problem
+    a = matrices[0]
+    if reply.get("problem") == "no-inverse":
+        return "ok" if ask == "inverse" and is_zero(a.det(method="berkowitz")) else "wrongly said no inverse"
+    if "problem" in reply:
+        return "gave up" if reply["problem"] == "too-big" else f"refused as {reply['problem']}"
+    if ask == "determinant":
+        return "ok" if is_zero(read_answer(reply["latex"]) - a.det(method="berkowitz")) else "wrong"
+    body = re.fullmatch(r"=?\\begin\{pmatrix\}(.*)\\end\{pmatrix\}", reply["latex"])[1]
+    found = sp.Matrix([[read_answer(x) for x in row.split("&")] for row in body.split("\\\\")])
+    if ask == "inverse":
+        difference = a * found - sp.eye(a.rows)
+    elif ask == "simplify":
+        difference = a * matrices[1] - found
+    else:
+        difference = a.rref(iszerofunc=is_zero, simplify=sp.cancel)[0] - found
+    return "ok" if all(is_zero(x) for x in difference) else "wrong"
+
+
 def main():
     count = int(sys.argv[1]) if len(sys.argv) > 1 else 1500
     random.seed(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
     problems = []
     for i in range(count):
-        kind = i % 4
+        kind = i % 5
+        if kind == 4:
+            asked = matrix_problem()
+            problems.append(({"asked": asked[0], "lines": [asked[1]]}, check_matrix, asked))
+            continue
         if kind == 3:
             system = linear_system()
             request = {"asked": "solve", "lines": system[0]}
@@ -195,7 +254,7 @@ def main():
         verdict = check(problem, reply)
         counts[verdict] = counts.get(verdict, 0) + 1
         if verdict not in ("ok", "gave up"):
-            print(f"{verdict}: {request['lines']}\n    Nibla: {reply}\n    SymPy: {problem[1]}")
+            print(f"{verdict}: {request['lines']}\n    Nibla: {reply}\n    SymPy: {problem[-1]}")
     print(counts)
     bad = sum(n for verdict, n in counts.items() if verdict not in ("ok", "gave up"))
     sys.exit(1 if bad else 0)

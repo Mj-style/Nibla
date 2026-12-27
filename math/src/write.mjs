@@ -46,3 +46,15 @@ export function write({ top, bottom }) {
   if (below === '1') return writeWhole(p.scale(top, shared));
   return `${negative ? '-' : ''}${fraction(writeWhole(sized), below)}`;
 }
+
+/** A matrix in the brackets it was written with. `texts` are its entries, row by row. */
+export function writeMatrix({ rows, style }, texts) {
+  const width = rows[0].length;
+  const body = rows.map((_, i) => texts.slice(i * width, (i + 1) * width).join('&')).join('\\\\');
+  const { kind, columns, open, close } = style;
+  // The bar of an augmented matrix only makes sense while it has the same columns.
+  const fits = !columns || columns.replaceAll('|', '').length === width;
+  const name = fits ? kind : 'matrix';
+  const block = `\\begin{${name}}${fits && columns ? `{${columns}}` : ''}${body}\\end{${name}}`;
+  return open ? `\\left${open}${block}\\right${close}` : block;
+}

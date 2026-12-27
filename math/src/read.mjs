@@ -64,7 +64,7 @@ class Reader {
   /** Complains about a token that can't stand where it is. */
   stray() {
     const text = this.peek();
-    if (text === undefined || '+-*/^_=.)]}!&'.includes(text) || text === '\\\\') this.fail('unreadable', 'unfinished or misplaced');
+    if (text === undefined || '+-*/^_=.)]}!&'.includes(text) || /^\\(?:\\|end)/.test(text)) this.fail('unreadable', 'unfinished or misplaced');
     this.fail('unsupported', `${text} isn't supported yet`);
   }
 
@@ -114,7 +114,7 @@ class Reader {
 
   startsFactor(text) {
     if (text === undefined || text === '|') return text === '|' && !this.bars.at(-1);
-    return /^(?:\d|\.\d|[a-zA-Z(]|\[|\\\{|\\(?:lvert|[dt]?frac|sqrt|pi|begin.*)$)/.test(text) || greek.test(text);
+    return /^(?:\d|\.\d|[a-zA-Z(]|\[|\\\{|\\(?:lvert|[dt]?frac|sqrt|pi|det|begin.*)$)/.test(text) || greek.test(text);
   }
 
   /** Two things side by side usually multiply, but not always. */
@@ -155,7 +155,7 @@ class Reader {
     // LaTeX shows x^10 as x to the 1, then 0, which is hardly ever what the writer means.
     if (/^[\d.]{2}/.test(text)) this.fail('ambiguous', 'put braces around the number');
     if (/^\d$/.test(text)) return this.number();
-    if (/^[a-zA-Z]$/.test(text) || text === '\\pi' || greek.test(text)) return this.letter();
+    if (/^[a-zA-Z]$/.test(text) || text === '\\pi' || text === '\\top' || greek.test(text)) return this.letter();
     return this.fail('unreadable', 'put braces around this');
   }
 
@@ -208,11 +208,50 @@ class Reader {
     if (text in closers) {
       const inside = this.inside(text, closers[text]);
       const type = text === '|' || text === '\\lvert' ? 'absolute' : 'group';
-      return this.node(type, start, { inside });
+      return this.node(type, start, { inside, open: text, close: closers[text] });
+    }
+    if (/^\\begin\{(?:[pbBv]?matrix|array)\}$/.test(text)) return this.matrix(start);
+    if (text === '\\det') {
+      this.take();
+      const inside = this.factor();
+      return this.node('determinant', start, { inside });
     }
     if (/^\\[dt]?frac$/.test(text)) return this.fraction(start);
     if (text === '\\sqrt') return this.root(start);
     return this.stray();
+  }
+
+  matrix(start) {
+    const kind = this.take().text.slice(7, -1);
+    const end = `\\end{${kind}}`;
+    const columns = kind === 'array' ? this.columns() : undefined;
+    const rows = [];
+    this.bars.push(false);
+    while (this.peek() !== end || !rows.length) {
+      const row = [this.sum()];
+      while (this.peek() === '&') {
+        this.take();
+        row.push(this.sum());
+      }
+      rows.push(row);
+      if (this.peek() === '\\\\') this.take();
+      else if (this.peek() !== end) this.stray();
+    }
+    this.bars.pop();
+    this.take();
+    const node = this.node('matrix', start, { rows, kind, columns });
+    const width = columns?.replaceAll('|', '').length ?? rows[0].length;
+    if (rows.some((row) => row.length !== width)) this.fail('unreadable', 'the rows have different lengths', node.at);
+    return kind === 'vmatrix' ? { type: 'determinant', at: node.at, inside: node } : node;
+  }
+
+  /** The {cc|c} after \begin{array}. */
+  columns() {
+    let columns = '';
+    this.expect('{');
+    while (/^[lcr|]$/.test(this.peek() ?? '')) columns += this.take().text;
+    this.expect('}');
+    return columns;
   }
 
   fraction(start) {

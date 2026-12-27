@@ -1,5 +1,6 @@
 // Works out a tree from read.mjs exactly.
 import * as v from './value.mjs';
+import * as m from './matrix.mjs';
 import * as q from './rational.mjs';
 import { Problem } from './problem.mjs';
 
@@ -14,25 +15,32 @@ export function evaluate(tree, assume) {
       case 'constant':
         return v.fromAtom(tree.name);
       case 'group':
-        return work(tree.inside);
+        return bracket(work(tree.inside), tree);
       case 'negate':
-        return v.negate(work(tree.inside));
+        return m.negate(work(tree.inside));
       case 'add':
-        return v.add(work(tree.left), work(tree.right));
+        return m.add(work(tree.left), work(tree.right));
       case 'subtract':
-        return v.subtract(work(tree.left), work(tree.right));
+        return m.subtract(work(tree.left), work(tree.right));
       case 'multiply':
-        return v.multiply(work(tree.left), work(tree.right));
+        return m.multiply(work(tree.left), work(tree.right));
       case 'divide':
-        return v.divide(work(tree.left), work(tree.right), assume);
+        return m.divide(work(tree.left), work(tree.right), assume);
       case 'power':
-        return v.power(work(tree.base), fraction(work(tree.exponent)), assume);
+        return power(work(tree.base), tree.exponent, work, assume);
       case 'root':
-        return v.power(work(tree.inside), q.rational(1n, tree.index ? rootIndex(work(tree.index)) : 2n), assume);
+        return v.power(plain(work(tree.inside)), q.rational(1n, tree.index ? rootIndex(work(tree.index)) : 2n), assume);
       case 'absolute':
-        return v.absolute(work(tree.inside));
+        return absolute(work(tree.inside));
       case 'factorial':
-        return v.factorial(work(tree.inside));
+        return v.factorial(plain(work(tree.inside)));
+      case 'determinant': {
+        const inside = work(tree.inside);
+        if (!m.isMatrix(inside)) throw new Problem('not-a-matrix', 'the determinant of a number');
+        return m.determinant(inside);
+      }
+      case 'matrix':
+        return { rows: tree.rows.map((row) => row.map((entry) => plain(work(entry)))), style: { kind: tree.kind, columns: tree.columns } };
     }
   } catch (error) {
     // The innermost part that failed is the one to point at.
@@ -42,6 +50,27 @@ export function evaluate(tree, assume) {
   throw new Error(`unknown node ${tree.type}`);
 }
 
+/** Refuses a matrix where only a number makes sense. */
+function plain(value) {
+  if (m.isMatrix(value)) throw new Problem('unsupported', 'a matrix here');
+  return value;
+}
+
+/** The brackets around a bare matrix belong to it. Other brackets have done their job. */
+function bracket(value, { open, close }) {
+  if (!m.isMatrix(value) || value.style.open || !/^(?:matrix|array)$/.test(value.style.kind)) return value;
+  return { ...value, style: { ...value.style, open, close } };
+}
+
+function power(base, exponent, work, assume) {
+  const isTranspose = exponent.type === 'letter' && /^(?:T|\\top)$/.test(exponent.name);
+  if (isTranspose && m.isMatrix(base)) return m.transpose(base);
+  return m.power(base, fraction(work(exponent)), assume);
+}
+
+/** |A| is the determinant when A is a matrix. */
+const absolute = (value) => (m.isMatrix(value) ? m.determinant(value) : v.absolute(value));
+
 /** 0.125 as 1/8. */
 function fromDecimal(text) {
   const [before, after = ''] = text.split('.');
@@ -49,7 +78,7 @@ function fromDecimal(text) {
 }
 
 function fraction(value) {
-  const exact = v.asRational(value);
+  const exact = v.asRational(plain(value));
   if (!exact) throw new Problem('unsupported', 'a power that is not a plain number');
   return exact;
 }
