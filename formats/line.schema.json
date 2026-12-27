@@ -24,7 +24,14 @@
     "reading": { "$ref": "#/$defs/reading" },
     "follows": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/lineRef" } },
     "asked": { "description": "What the writer asked Nibla to do, such as solve.", "type": "string", "pattern": "^[a-z]+(-[a-z]+)*$" },
-    "variable": { "description": "The variable to solve for, differentiate by, and so on.", "$ref": "#/$defs/latex" }
+    "variable": { "description": "The variable to solve for, differentiate by, and so on.", "$ref": "#/$defs/latex" },
+    "assuming": {
+      "description": "Conditions the answer needs, all at once. Left out when there are none.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/latex" }
+    }
   },
   "allOf": [
     {
@@ -35,7 +42,7 @@
     {
       "if": { "properties": { "source": { "const": "calculated" } } },
       "then": { "required": ["asked"], "properties": { "follows": { "type": "array", "minItems": 1 } } },
-      "else": { "properties": { "asked": false, "variable": false } }
+      "else": { "properties": { "asked": false, "variable": false, "assuming": false } }
     }
   ],
   "$defs": {

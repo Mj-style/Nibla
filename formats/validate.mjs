@@ -135,6 +135,9 @@ export function pageProblems(page) {
       if (ref.page === page.id) found.push(`line ${line.id}: leave out page when the line is on this page`);
       if (!ref.page && !lines.has(ref.line)) found.push(`line ${line.id}: follows a line that is not on the page`);
     }
+    for (const condition of line.assuming ?? []) {
+      if (!isStatement(condition)) found.push(`line ${line.id}: ${condition} is not a condition, such as x\\ne1`);
+    }
     if (followsItself(line, lines)) found.push(`line ${line.id}: follows itself`);
   }
 

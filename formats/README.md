@@ -86,8 +86,15 @@ How the core arranges pages on disk is the core team's choice. It may use a data
   - The line directly before comes first. For `=10`, that's the line it continues.
   - Lines that define a variable used here, such as `a=5`, come after it. Without them, the checker would try other values of `a` and wrongly call `2a = 10` a slip.
   - For A × B, A comes first.
-- **`asked`** says what the writer asked for, such as `solve` or `integrate`, and `variable` says for which variable. Nibla never calculates unasked, so an answer without it is invalid. A faint answer the writer hasn't kept isn't saved.
+- **`asked`** says what the writer asked for, such as `solve`, and `variable` says for which variable. Nibla never calculates unasked, so an answer without it is invalid. A faint answer the writer hasn't kept isn't saved.
+- **`assuming`** lists the conditions an answer needs, and all of them must be true. Simplifying (x²-1)/(x-1) to x+1 needs `["x-1\ne0"]`. Leave it out when there are none. Numbers that break a condition can't prove a slip in a later step that uses the answer. The checker has to follow that rule itself, because `proof.mjs` doesn't see conditions yet.
 - **Answers are exact.** Save `\frac{1}{8}`, and work out 0.125 only when the writer taps. If there is no exact form, start with `\approx`.
+
+| `asked` so far | Meaning |
+| --- | --- |
+| `simplify` | Write it more simply |
+| `solve` | Find the values that make it true |
+| `determinant`, `inverse`, `row-reduce` | The matrix operations |
 
 ### The reading
 

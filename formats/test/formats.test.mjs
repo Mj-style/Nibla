@@ -18,6 +18,9 @@ const breaks = [
   ['typed-slip', 'text that is not ASCII', (p) => (p.lines[0].reading.latex = 'x≤2'), /pattern/],
   ['typed-slip', 'a typed line with no reading', (p) => delete p.lines[0].reading, /reading/],
   ['typed-slip', 'an answer nobody asked for', (p) => delete p.lines[2].asked, /asked/],
+  ['typed-slip', 'conditions on a line that is not an answer', (p) => (p.lines[0].assuming = ['x\\ne1']), /assuming/],
+  ['typed-slip', 'an empty list of conditions', (p) => (p.lines[2].assuming = []), /assuming/],
+  ['typed-slip', 'a condition that says nothing', (p) => (p.lines[2].assuming = ['x-1']), /not a condition/],
   ['typed-slip', 'a line that follows a missing line', (p) => (p.lines[3].follows = [{ line: otherId }]), /not on the page/],
   ['typed-slip', 'lines that follow each other', (p) => (p.lines[0].follows = [{ line: p.lines[1].id }]), /follows itself/],
   ['typed-slip', 'a hint with no proof', (p) => delete p.hints[0].proof, /proof/],
@@ -56,6 +59,13 @@ for (const [name, what, change, complaint] of breaks) {
     assert.match(pageProblems(page).join('\n'), complaint);
   });
 }
+
+test('an answer may carry the conditions it needs', () => {
+  const page = read('more-slips');
+  const answer = page.lines.find((line) => line.source === 'calculated');
+  assert.deepEqual(answer.assuming, ['x-1\\ne0']);
+  assert.deepEqual(pageProblems(page), []);
+});
 
 test('a page from a newer app fails only as something new to write', () => {
   // Apps must open this page and save it back unchanged. See the README.
