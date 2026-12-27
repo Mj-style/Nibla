@@ -13,6 +13,14 @@ final class SavingTests: XCTestCase {
         page.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.3))
             .press(forDuration: 0.05, thenDragTo: page.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)))
         page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).tap()
+        // TEMPORARY: is the second stroke late, or lost?
+        let asked = Date.now
+        for _ in 0..<20 {
+            let now = try strokes(in: app)
+            XCTContext.runActivity(named: "TRACE \(Date.now.timeIntervalSince(asked)) s: \(now - before) new, \(page.value ?? "")") { _ in }
+            if now == before + 2 { break }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
         let saved = app.staticTexts["status"]
         XCTAssertTrue(saved.wait(for: \.label, toEqual: "Saved", timeout: 10), "it says: \(saved.label)")
         XCTAssertEqual(try strokes(in: app), before + 2)

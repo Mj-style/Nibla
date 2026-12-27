@@ -50,6 +50,7 @@ jobs:
         run: |
           xcodebuild test -project ios/Nibla.xcodeproj -scheme Nibla \
             -destination 'platform=iOS Simulator,name=iPad Air 11-inch (M3),OS=26.2' \
+            -only-testing:NiblaUITests/SavingTests -test-iterations 6 `# TEMPORARY` \
             -derivedDataPath build/test -resultBundlePath build/test.xcresult \
             NIBLA_COMMIT="${COMMIT:0:7}"
 
