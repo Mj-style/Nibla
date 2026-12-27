@@ -11,7 +11,7 @@ const relations = { '=': '=', '<': '<', '>': '>', '\\le': '<=', '\\leq': '<=', '
 const greek =
   /^\\(?:(?:var)?(?:epsilon|theta|rho|phi|sigma)|alpha|beta|gamma|delta|zeta|eta|iota|kappa|lambda|mu|nu|xi|tau|chi|psi|omega|Gamma|Delta|Theta|Lambda|Xi|Phi|Psi|Omega)$/;
 // Function names typed without a backslash, which would otherwise read as letters multiplied together.
-const word = /sin|cos|tan|sec|csc|cot|log|ln|sqrt|(?:exp|det|lim|max|min|abs|mod|tr)(?=\s*\()|\b(?:det|tr)(?=\s)|\b(?:or|and|mod)\b/;
+const word = /sin|cos|tan|sec|csc|cot|log|ln|sqrt|(?:exp|det|lim|max|min|abs|mod|tr)(?=\s*\()|\b(?:det|tr)(?=\s)|\b(?:or|and|mod|rank|trace|adj|cof|null|ker|rref)\b|\b(?:let|so)(?=\s)/;
 /** The first function name in some LaTeX that lacks a backslash. Commands and small labels, as in V_{tank}, don't count. */
 export const typedFunction = (latex) =>
   latex.replace(/\\\\|\\(?:begin|end)\{\w+\*?\}|\\[a-zA-Z]+|_\{\w*\}/g, (skip) => '_'.repeat(skip.length).replace(/^_|_$/g, ' ')).match(word);
@@ -113,13 +113,13 @@ class Reader {
         afterDivide = text === '/' || text === '\\div';
         const right = this.signed(() => this.factor());
         last = right;
-        left = this.node(afterDivide ? 'divide' : 'multiply', start, { left, right });
+        left = afterDivide ? this.division(start, left, right) : this.node('multiply', start, { left, right });
       } else if (this.startsFactor(text)) {
         if (afterDivide) this.fail('ambiguous', 'only the first part, or all of it, could be under the division', [start, this.here()[1]]);
         const before = this.tokens[this.next - 1];
         const spot = this.next;
         const right = this.factor();
-        this.checkNeighbors(before, last, spot, right);
+        this.checkNeighbors(before, last, spot, right, left === last);
         last = right;
         left = this.node('multiply', start, { left, right });
       } else return left;
@@ -132,7 +132,7 @@ class Reader {
   }
 
   /** Two things side by side usually multiply, but not always. */
-  checkNeighbors(before, last, spot, right) {
+  checkNeighbors(before, last, spot, right, isFirst) {
     const { text, at } = this.tokens[spot];
     const between = [before.at[0], right.at[1]];
     if (/^[\d.]/.test(text) && /^(?:[\d.a-zA-Z]|\\[a-zA-Z])/.test(before.text)) {
@@ -147,8 +147,9 @@ class Reader {
       this.fail('ambiguous', 'use \\left| and \\right| to say which bars go together', between);
     }
     if (last.type === 'power') last = last.base;
-    // y(0) is likely a function, but 2xy(x+y) isn't.
-    const single = right.inside?.type === 'letter' || (/^y(?:_|$)/.test(last.name) && right.inside?.type === 'number');
+    // x(t), x(0) and y(0) are likely functions, but 2x(3) and 2xy(x+y) aren't.
+    const inside = right.inside?.type === 'negate' ? right.inside.inside : right.inside;
+    const single = inside?.type === 'letter' || (inside?.type === 'number' && (isFirst || /^y(?:_|$)/.test(last.name)));
     const isCall = last.type === 'letter' && text === '(' && (functions.test(last.name) || single);
     if (isCall) this.fail('ambiguous', 'a function or a product', [last.at[0], at[1]]);
   }
@@ -292,6 +293,16 @@ class Reader {
     return columns;
   }
 
+  /** A division, unless it is a derivative such as dy/dx or d(x^2)/dx. */
+  division(start, left, right) {
+    const text = ({ at }) => this.tokens.filter((t) => t.at[0] >= at[0] && t.at[1] <= at[1]).map((t) => t.text).join(' ');
+    // A d, perhaps with a power, right before a letter or a bracket.
+    const change = (part) => /(?:^| )d (?:\^ (?:\d|\{ \d \}) )?(?:\\?[a-zA-Z]+|\(|\[)(?: |$)/.test(text(part));
+    const onlyD = left.name === 'd' || left.base?.name === 'd';
+    if ((onlyD || change(left)) && change(right)) this.fail('unsupported', 'derivatives', [start, right.at[1]]);
+    return this.node('divide', start, { left, right });
+  }
+
   fraction(start) {
     this.take();
     // \frac12 is one half in LaTeX.
@@ -300,15 +311,9 @@ class Reader {
       const [from] = both.at;
       this.tokens.splice(this.next, 1, { text: both.text[0], at: [from, from + 1] }, { text: both.text[1], at: [from + 1, from + 2] });
     }
-    const opening = () => (this.peek() === '{' ? this.tokens.slice(this.next + 1, this.next + 3).map((t) => t.text) : []);
-    const [first, second] = opening();
     const left = this.argument();
-    const [third, fourth] = opening();
-    if (first === 'd' && /^(?:\}|\^|\\?[a-zA-Z]+)$/.test(second) && third === 'd' && /^\\?[a-zA-Z]+$/.test(fourth)) {
-      this.fail('unsupported', 'derivatives', [start, this.here()[1]]);
-    }
     const right = this.argument();
-    return this.node('divide', start, { left, right });
+    return this.division(start, left, right);
   }
 
   root(start) {

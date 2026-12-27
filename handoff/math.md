@@ -9,7 +9,7 @@
 - It hasn't run inside an iPad app yet. It needs nothing but standard JavaScript with BigInt, but the iPad app will need it bundled into one file.
 - Sines, logarithms, complex numbers, roots of letters and roots of sums such as √(3+2√2) are refused. Version 12 needs the first two.
 - `e` is always 2.718…, even in a matrix of letters a to i, and `i` is refused.
-- Capitals such as A, B and P are refused where they might be matrices: `AB-BA`, `Ax=b`. This also refuses `Ax+By=C`, which is safe but annoying.
+- Capitals such as A, B and P are refused where they might be matrices: `AB-BA`, `Ax=b`. This also refuses `Ax+By=C`, which is safe but annoying. Other capitals, such as L, S with T, and I, are still multiplied as numbers, so that PV=nRT works.
 - Most reviewer findings were LaTeX that was misread without a warning. Treat any new LaTeX the reader accepts as a risk, and add a test for each reading.
 - The formats team added an optional `assuming` to calculated lines and to steps on 2026-12-27, in pull request 2. The checker must copy in the conditions of the answers above a step.
 - `y=` lines are treated as equations, so solving y=2x+3 on its own gives x in terms of y.

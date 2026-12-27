@@ -33,7 +33,7 @@ To test it: `npm test`. To compare it with SymPy on random problems: `pip instal
 | `outcome` | For `solve`: `one`, `none` or `infinite` |
 | `unknowns`, `free` | For `solve`: the letters solved for, and those that can be anything |
 
-`solve` picks the unknowns itself, because Nibla never asks the writer to define a letter. If any of u to z appear, those are the unknowns and other letters are fixed numbers, as in kx+y=1. Otherwise every letter is an unknown. A line such as k=2 gives a letter its number for the other lines. For a single equation, `variable` overrides this.
+`solve` picks the unknowns itself, because Nibla never asks the writer to define a letter. If any of u to z appear without being given a number, those are the unknowns and other letters are fixed numbers, as in kx+y=1. Otherwise every letter is an unknown. A line such as k=2, or b=k+1 after it, gives a letter its number for the other lines. For a single equation, `variable` overrides this.
 
 When there is no answer, you get `problem`, the `line` it is on, and usually `at`, its place in that line's LaTeX:
 

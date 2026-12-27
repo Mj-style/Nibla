@@ -54,7 +54,7 @@ function expression(parsed, assume) {
   // "2+3=" is an expression waiting for its answer.
   const waiting = sides.length === 2 && sides[1] === null && signs[0] === '=';
   if (!waiting && sides.length > 1) throw new Problem('not-an-expression', 'an equation has no single value', at);
-  checkMatrixNames(sides[0], false);
+  checkMatrixNames(sides[0]);
   return evaluate(sides[0], assume);
 }
 
@@ -63,11 +63,11 @@ function expression(parsed, assume) {
  * are the same for numbers but not for matrices. When solving, that includes Ax=b.
  * Gives back which such names a tree has, and whether it has letters or a written matrix.
  */
-function checkMatrixNames(tree, solving) {
+function checkMatrixNames(tree, solving = false, known = new Map()) {
   const none = { names: new Set(), letters: false, matrix: false };
   if (tree === null || typeof tree !== 'object') return none;
-  if (tree.type === 'letter') return { ...none, letters: true, names: new Set(/^[ABCDMNPQSUXY](?:_|$)/.test(tree.name) ? [tree.name] : []) };
-  const inside = Object.fromEntries(Object.entries(tree).map(([key, part]) => [key, checkMatrixNames(part, solving)]));
+  if (tree.type === 'letter') return { ...none, letters: true, names: new Set(/^[ABCDMNPQSUXY](?:_|$)/.test(tree.name) && !known.has(tree.name) ? [tree.name] : []) };
+  const inside = Object.fromEntries(Object.entries(tree).map(([key, part]) => [key, checkMatrixNames(part, solving, known)]));
   const parts = Object.values(inside);
   const names = new Set(parts.flatMap((part) => [...part.names]));
   const matrix = parts.some((part) => part.matrix);
@@ -121,41 +121,49 @@ function askMatrix(parsed, work) {
 
 const isUsualUnknown = (name) => /^[u-z](?:_|$)/.test(name);
 
-/** Letters that a line gives a number, such as k=2. */
+/** Letters that a line gives a number, such as k=2, or b=k+1 once k is known. */
 function knownLetters(parsed, onLine) {
   const known = new Map();
-  parsed.forEach((group, i) => {
-    onLine(i);
-    for (const { sides, signs } of group) {
-      const [name, side] = sides;
-      const isDefinition = signs.join() === '=' && name?.type === 'letter' && side && !lettersIn(side).size;
-      if (!isDefinition || known.has(name.name)) continue;
-      const value = evaluate(side);
-      if (!m.isMatrix(value)) known.set(name.name, value);
-    }
-  });
-  return known;
+  const given = new Set(); // the letters that a line gives a number outright
+  for (let before = -1; before < known.size; ) {
+    before = known.size;
+    parsed.forEach((group, i) => {
+      onLine(i);
+      for (const { sides, signs } of group) {
+        if (signs.join() !== '=' || sides.includes(null)) continue;
+        for (const [name, side] of [sides, [...sides].reverse()]) {
+          const isNew = name.type === 'letter' && !known.has(name.name);
+          if (!isNew || [...lettersIn(side)].some((letter) => !known.has(letter))) continue;
+          const value = evaluate(side, undefined, known);
+          if (m.isMatrix(value)) continue;
+          known.set(name.name, value);
+          if (!lettersIn(side).size) given.add(name.name);
+        }
+      }
+    });
+  }
+  return { known, given };
 }
 
-/** Which letters to solve for: u to z if there are any, as in kx+y=1, and otherwise every letter. */
-function pickUnknowns(letters, variable, equations) {
+/** Which letters to solve for: u to z if any isn't given a number, as in kx+y=1, and otherwise every letter. */
+function pickUnknowns(letters, variable, equations, given) {
   if (variable && !letters.includes(variable)) throw new Problem('nothing-to-solve', `${variable} isn't there`);
   if (variable && equations === 1) return [variable];
   const usual = letters.filter(isUsualUnknown);
-  const picked = usual.length ? usual : letters;
+  const picked = usual.some((name) => !given.has(name)) ? usual : letters;
   return variable && !picked.includes(variable) ? [...picked, variable].sort() : picked;
 }
 
 function solve(parsed, variable, onLine) {
   const assumptions = new Assumptions();
-  const known = knownLetters(parsed, onLine);
+  const { known, given } = knownLetters(parsed, onLine);
   const equations = [];
   parsed.forEach((group, i) => {
     onLine(i);
     for (const { sides, signs, at } of group) {
       if (!signs.length || sides.includes(null)) throw new Problem('not-an-equation', 'nothing to solve', at);
       if (signs.some((sign) => sign !== '=')) throw new Problem('unsupported', 'inequalities', at);
-      sides.forEach((side) => checkMatrixNames(side, true));
+      sides.forEach((side) => checkMatrixNames(side, true, known));
       const values = sides.map((side) => evaluate(side, assumptions.add, known));
       // x = y = 3 is two equations.
       values.slice(1).forEach((value, j) => {
@@ -167,7 +175,7 @@ function solve(parsed, variable, onLine) {
     }
   });
   const letters = [...lettersIn(parsed)].sort();
-  const wanted = pickUnknowns(letters, variable && nameOf(variable), equations.length);
+  const wanted = pickUnknowns(letters, variable && nameOf(variable), equations.length, given);
   if (!wanted.length) throw new Problem('nothing-to-solve', 'no letters');
   const unknowns = wanted.filter((name) => !known.has(name));
   const givesUnknown = (part) => [...p.atoms(part)].some((atom) => unknowns.includes(atom));

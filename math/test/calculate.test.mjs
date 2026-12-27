@@ -160,6 +160,14 @@ test('uses letters that have been given a number', () => {
   assert.equal(solve(['v=at', 'a=2', 't=3']).latex, 'v=6');
   assert.equal(solve(['x+y=a', 'x-y=b', 'a=3', 'b=1']).latex, '\\begin{cases}x=2\\\\y=1\\end{cases}');
   assert.equal(solve(['x=1', 'x=2']).outcome, 'none');
+  assert.equal(solve(['2=k', 'kx=4']).latex, 'x=2');
+  assert.equal(solve(['a=2', 'b=a+1', 'bx=6']).latex, 'x=2');
+  assert.equal(solve(['x+k=3', 'x=1']).latex, '\\begin{cases}k=2\\\\x=1\\end{cases}');
+  assert.match(solve(['d=vt', 'v=60', 't=2']).latex, /d=120/);
+  assert.match(solve(['y=mx+b', 'x=1', 'y=2', 'm=3']).latex, /b=-1/);
+  assert.match(solve(['v=u+at', 'v=20', 'u=0', 'a=5']).latex, /t=4/);
+  // A letter with a number can't be a matrix.
+  assert.equal(solve(['A=2', 'Ax=4']).latex, 'x=2');
   assert.deepEqual([solve(['x=1', 'k=\\frac{1}{0}'])].map((r) => [r.problem, r.line]), [['undefined', 1]]);
 });
 
@@ -183,6 +191,19 @@ const misread = [
   ['simplify', 'f_1(x)', 'ambiguous'],
   ['simplify', 'P(x)', 'ambiguous'],
   ['simplify', 'y(0)', 'ambiguous'],
+  ['solve', 'x(0)=1', 'ambiguous'],
+  ['simplify', 'v(2)-v(1)', 'ambiguous'],
+  ['simplify', '2x(3)', '=6x'],
+  ['simplify', '\\frac{d(x^{2})}{dx}', 'unsupported'],
+  ['simplify', '\\frac{-dV}{dx}', 'unsupported'],
+  ['simplify', '\\frac{mdv}{dt}', 'unsupported'],
+  ['simplify', '\\frac{d^{2}y}{dx^{2}}', 'unsupported'],
+  ['simplify', '\\frac{d^{2}}{dx^{2}}y', 'unsupported'],
+  ['simplify', '(dy)/(dx)', 'unsupported'],
+  ['simplify', '\\frac{{dy}}{{dx}}', 'unsupported'],
+  ['simplify', '\\frac{ad}{bc}', '=\\frac{ad}{bc}'],
+  ['simplify', 'rank(M)', 'ambiguous'],
+  ['solve', 'let x=2', 'ambiguous'],
   ['simplify', '2xy(x+y)', '=2x^{2}y+2xy^{2}'],
   ['simplify', 'P(1+r)^{2}', '=Pr^{2}+2Pr+P'],
   ['simplify', '2.5e-3', 'ambiguous'],
