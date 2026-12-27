@@ -197,10 +197,11 @@ function clearRoots(top, bottom) {
     const partner = term(q.one, m.filter(([atom]) => isPrime(atom)).map(([atom, power]) => [atom, q.negate(power)]));
     return [multiply(top, partner), multiply(bottom, partner)];
   }
+  // Cube roots and higher have no simple partner, so leave the whole bottom alone.
+  if (terms(bottom).some(({ m }) => m.some(([atom, power]) => isPrime(atom) && power.d > 2n))) return [top, bottom];
   for (;;) {
     const root = [...atoms(bottom)].find(isPrime);
     if (!root) return [top, bottom];
-    if (terms(bottom).some(({ m }) => powerOf(m, root).d > 2n)) return [top, bottom];
     // 1 + sqrt(2) has the partner 1 - sqrt(2), and their product has no sqrt(2).
     const partner = new Map([...bottom].map(([key, { c, m }]) => [key, { c: powerOf(m, root).n ? q.negate(c) : c, m }]));
     [top, bottom] = [multiply(top, partner), multiply(bottom, partner)];

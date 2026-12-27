@@ -244,7 +244,7 @@ test('keeps an exact answer that has no decimal', () => {
   assert.deepEqual(simplify('\\pi^{2001}'), { latex: '=\\pi^{2001}', decimal: null, assuming: [] });
 });
 test('answers can be read back in', () => {
-  for (const latex of ['\\frac{1}{1+\\sqrt{2}+\\sqrt{3}}', '\\frac{a}{b}+\\frac{b}{a}', '\\sqrt{2}\\cdot\\sqrt[3]{2}', '\\lambda x+\\pi x', '-\\frac{x+1}{x}']) {
+  for (const latex of ['\\frac{1}{1+\\sqrt{2}+\\sqrt{3}}', '\\frac{1}{\\sqrt[3]{40}-\\sqrt{34}}', '\\frac{a}{b}+\\frac{b}{a}', '\\sqrt{2}\\cdot\\sqrt[3]{2}', '\\lambda x+\\pi x', '-\\frac{x+1}{x}']) {
     const { latex: answer } = simplify(latex);
     assert.equal(simplify(answer.slice(1)).latex, answer);
   }

@@ -2,7 +2,7 @@
 
 **Written:** 2026-12-27, by the calculator thread.
 
-**Works:** the calculator for versions 6 and 7, in [math/](../math/README.md): arithmetic, linear systems and matrices, with exact answers. All 200 problems in the bank and thousands of random ones match SymPy. We chose our own arithmetic over Compute Engine for this part, for the reasons in [decision 5](../docs/adr/0005-our-own-exact-arithmetic.md).
+**Works:** the calculator for versions 6 and 7, in [math/](../math/README.md): arithmetic, linear systems and matrices, with exact answers. All 200 problems in the bank and thousands of random ones match SymPy. We chose our own arithmetic over Compute Engine for this part, for the reasons in [decision 6](../docs/adr/0006-our-own-exact-arithmetic.md).
 
 **Broken or unsure:**
 

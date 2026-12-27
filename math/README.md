@@ -64,4 +64,4 @@ An exact value is one sum divided by another, where each sum is made of letters,
 
 To use the reader or the exact values directly, as the step checker will, put the work inside `attempt()` from `attempt.mjs`. It limits how long the math may take and turns failures into a `problem`.
 
-[Decision 5](../docs/adr/0005-our-own-exact-arithmetic.md) explains why we didn't use Compute Engine for this part.
+[Decision 6](../docs/adr/0006-our-own-exact-arithmetic.md) explains why we didn't use Compute Engine for this part.
