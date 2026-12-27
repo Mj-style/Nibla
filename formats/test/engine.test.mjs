@@ -70,6 +70,14 @@ for (const [from, to, ...rest] of realSlips) {
   test(`confirms a real slip: ${from.join(' and ')} then ${to}`, () => assert.equal(replay(from, to, ...rest), ''));
 }
 
+test('numbers that break a condition prove nothing', () => {
+  const hint = structuredClone(hints[0]);
+  hint.step.assuming = ['x\\ne8'];
+  assert.match(proofProblems(hint).join('\n'), /condition x\\ne8 is false/);
+  hint.step.assuming = ['x\\ne1', 'x>0'];
+  assert.deepEqual(proofProblems(hint), []);
+});
+
 // Correct work, or work we can't judge. No numbers may turn any of these into a slip.
 const notSlips = [
   ['a second case covers it', ['x^{2}=4'], 'x=2', { x: '-2' }, [[['4', '4']]], [['-2', '2']], /covers these/, { beside: [['x=-2'], [[['-2', '-2']]]] }],

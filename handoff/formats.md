@@ -7,6 +7,7 @@
 **Broken or unsure:**
 
 - Ink sizes were measured on made-up strokes, not real handwriting.
+- Calculated answers can carry conditions (`assuming`), added on 2026-12-27 for the calculator. A step copies them so the checker sees them.
 - `formats/proof.mjs` handles equations, inequalities, `\lor` and systems. It rejects derivatives, integrals and limits, and cannot compare matrices yet.
 - Compute Engine misreads `\pm`, `a(b+c)` and cross products without reporting an error. The math team must handle these first.
 - Proofs for integral and ODE steps (versions 34 and 36) may need more than numbers for each variable. Extend `proof` then.

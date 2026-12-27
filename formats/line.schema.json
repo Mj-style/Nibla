@@ -25,13 +25,7 @@
     "follows": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/lineRef" } },
     "asked": { "description": "What the writer asked Nibla to do, such as solve.", "type": "string", "pattern": "^[a-z]+(-[a-z]+)*$" },
     "variable": { "description": "The variable to solve for, differentiate by, and so on.", "$ref": "#/$defs/latex" },
-    "assuming": {
-      "description": "Conditions the answer needs, all at once. Left out when there are none.",
-      "type": "array",
-      "minItems": 1,
-      "uniqueItems": true,
-      "items": { "$ref": "#/$defs/latex" }
-    }
+    "assuming": { "$ref": "#/$defs/conditions" }
   },
   "allOf": [
     {
@@ -46,6 +40,13 @@
     }
   ],
   "$defs": {
+    "conditions": {
+      "description": "What must be true, all at once. Left out when there is nothing.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/latex" }
+    },
     "latex": { "description": "Printable ASCII only.", "type": "string", "minLength": 1, "pattern": "^[ -~]+$" },
     "strokes": {
       "type": "array",

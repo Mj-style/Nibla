@@ -87,7 +87,7 @@ How the core arranges pages on disk is the core team's choice. It may use a data
   - Lines that define a variable used here, such as `a=5`, come after it. Without them, the checker would try other values of `a` and wrongly call `2a = 10` a slip.
   - For A × B, A comes first.
 - **`asked`** says what the writer asked for, such as `solve`, and `variable` says for which variable. Nibla never calculates unasked, so an answer without it is invalid. A faint answer the writer hasn't kept isn't saved.
-- **`assuming`** lists the conditions an answer needs, and all of them must be true. Simplifying (x²-1)/(x-1) to x+1 needs `["x-1\ne0"]`. Leave it out when there are none. Numbers that break a condition can't prove a slip in a later step that uses the answer. The checker has to follow that rule itself, because `proof.mjs` doesn't see conditions yet.
+- **`assuming`** lists the conditions an answer needs, and all of them must be true. Simplifying (x²-1)/(x-1) to x+1 needs `x-1\ne0`. Write each one with `=`, `<`, `>`, `\le`, `\ge` or `\ne`, and leave the list out when there are none.
 - **Answers are exact.** Save `\frac{1}{8}`, and work out 0.125 only when the writer taps. If there is no exact form, start with `\approx`.
 
 | `asked` so far | Meaning |
@@ -169,6 +169,8 @@ One false alarm costs more trust than one missed slip, so the checker stays quie
 | The slip is inside a line that follows nothing | `2(x-3)=2x-3` on its own |
 
 **Work further up** matters too. From √(x+2) = x, a writer may reach (x-2)(x+1) = 0 and then rightly drop x = -1. So `earlier` lists every full equation or inequality above `from` in the same work, and the numbers must make those true as well. After one slip, later steps often become `unsure` until it's fixed.
+
+**Conditions** carry over. If any line above in the same work is an answer with `assuming`, copy its conditions into the step's own `assuming`. Numbers that break one can't prove a slip.
 
 **Separate cases** need care. After x² = 4, a writer may put x = 2 on one line and x = -2 on the next. When several lines follow the same lines, `beside` lists the others, and it's a slip only if they are all false too. When such a line is added, check its neighbors again, because an earlier hint may no longer be true.
 

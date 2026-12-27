@@ -20,7 +20,12 @@ const breaks = [
   ['typed-slip', 'an answer nobody asked for', (p) => delete p.lines[2].asked, /asked/],
   ['typed-slip', 'conditions on a line that is not an answer', (p) => (p.lines[0].assuming = ['x\\ne1']), /assuming/],
   ['typed-slip', 'an empty list of conditions', (p) => (p.lines[2].assuming = []), /assuming/],
-  ['typed-slip', 'a condition that says nothing', (p) => (p.lines[2].assuming = ['x-1']), /not a condition/],
+  ...['x-1', 'x\\ne', 'x\\ne1\\lor y', '\\begin{cases}\\end{cases}'].map((condition) => [
+    'typed-slip', `${condition} as a condition`, (p) => (p.lines[2].assuming = [condition]), /not a condition/,
+  ]),
+  ['typed-slip', 'a hint that drops a condition', (p) => {
+    p.lines[0] = { ...p.lines[0], source: 'calculated', asked: 'simplify', follows: [{ line: p.lines[3].id }], assuming: ['x\\ne8'] };
+  }, /assuming must list/],
   ['typed-slip', 'a line that follows a missing line', (p) => (p.lines[3].follows = [{ line: otherId }]), /not on the page/],
   ['typed-slip', 'lines that follow each other', (p) => (p.lines[0].follows = [{ line: p.lines[1].id }]), /follows itself/],
   ['typed-slip', 'a hint with no proof', (p) => delete p.hints[0].proof, /proof/],
