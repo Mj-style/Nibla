@@ -1,0 +1,62 @@
+use std::fmt;
+
+use uuid::Uuid;
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Debug)]
+pub enum Error {
+    /// The page or stroke breaks the shared format. Says how.
+    Broken(String),
+    NoSuchPage(Uuid),
+    /// The page is already in the library.
+    PageExists(Uuid),
+    /// A change named an item, line or hint that isn't on the page.
+    NoSuchEntry(Uuid),
+    /// A change added something whose id is already on the page.
+    EntryExists(Uuid),
+    /// A newer Nibla made this page. It can be shown, but not changed.
+    NewerPage,
+    /// A newer Nibla made this library.
+    NewerLibrary,
+    /// The file is a database, but not one of ours.
+    NotALibrary,
+    /// The device couldn't read or write, for example because it is full.
+    Storage(String),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Error::Broken(why) => write!(f, "this isn't a valid Nibla page: {why}"),
+            Error::NoSuchPage(id) => write!(f, "there is no page {id}"),
+            Error::PageExists(id) => write!(f, "page {id} is already in the library"),
+            Error::NoSuchEntry(id) => write!(f, "{id} is not on the page"),
+            Error::EntryExists(id) => write!(f, "{id} is already on the page"),
+            Error::NewerPage => write!(f, "this page needs a newer Nibla"),
+            Error::NewerLibrary => write!(f, "this library needs a newer Nibla"),
+            Error::NotALibrary => write!(f, "this file isn't a Nibla library"),
+            Error::Storage(why) => write!(f, "the device couldn't save or read: {why}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<rusqlite::Error> for Error {
+    fn from(error: rusqlite::Error) -> Self {
+        Error::Storage(error.to_string())
+    }
+}
+
+impl From<std::io::Error> for Error {
+    fn from(error: std::io::Error) -> Self {
+        Error::Storage(error.to_string())
+    }
+}
+
+impl From<serde_json::Error> for Error {
+    fn from(error: serde_json::Error) -> Self {
+        Error::Broken(error.to_string())
+    }
+}

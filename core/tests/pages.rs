@@ -1,0 +1,338 @@
+//! Opening, changing and saving pages through the public interface.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use nibla_core::{Change, Channel, Entry, Error, Library, List, Page, Place, Stroke, Uuid};
+use serde_json::Value;
+
+const PAPER: &str = r##"{"kind":"plain","color":"#ffffffff","pattern":"blank"}"##;
+
+fn example(name: &str) -> String {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../formats/examples").join(name);
+    std::fs::read_to_string(path).unwrap()
+}
+
+fn blank() -> Page {
+    Page::blank(r#"{"width":61200,"height":79200}"#, PAPER).unwrap()
+}
+
+fn stroke() -> Entry {
+    let points = [(Channel::X, vec![9000, 9210, 9200]), (Channel::Y, vec![10, -5, 0]), (Channel::T, vec![0, 4, 8])];
+    Stroke {
+        id: Uuid::new_v4(),
+        tool: "pen".into(),
+        color: "#1a1a1aff".into(),
+        width: 140,
+        dash: "solid".into(),
+        start: 1798390832800,
+        points: BTreeMap::from(points),
+    }
+    .to_entry()
+    .unwrap()
+}
+
+fn add(entry: &Entry, place: Place) -> Change {
+    Change::Add { list: List::Items, entry: entry.clone(), place }
+}
+
+fn ids(page: &Page) -> Vec<Uuid> {
+    page.list(List::Items).iter().map(|entry| entry.id().unwrap()).collect()
+}
+
+/// Closes the library and opens it again, so tests see what is on the disk.
+fn reopen(library: Library, folder: &tempfile::TempDir) -> Library {
+    library.save().unwrap();
+    drop(library);
+    Library::open(folder.path()).unwrap()
+}
+
+#[test]
+fn every_example_page_comes_back_with_nothing_lost() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let mut pages = vec![];
+    let examples = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../formats/examples");
+    for file in std::fs::read_dir(examples).unwrap() {
+        let json = std::fs::read_to_string(file.unwrap().path()).unwrap();
+        let before: Value = serde_json::from_str(&json).unwrap();
+        if before["format"] == "nibla.page" {
+            let page = Page::parse(&json).unwrap();
+            library.add_page(&page).unwrap();
+            pages.push((page.id(), before));
+        }
+    }
+    assert!(pages.len() >= 4);
+    let library = reopen(library, &folder);
+    for (id, before) in pages {
+        let after: Value = serde_json::from_str(&library.page(id).unwrap().to_json()).unwrap();
+        assert_eq!(after, before);
+    }
+}
+
+#[test]
+fn unknown_fields_survive_editing_too() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let page = Page::parse(&example("from-a-newer-app.json")).unwrap();
+    library.add_page(&page).unwrap();
+    let old = &page.list(List::Items)[1];
+    let red = old.with("color", r##""#ff0000ff""##).unwrap();
+    library.change(
+        page.id(),
+        vec![
+            Change::Replace { list: List::Items, entry: red },
+            Change::Set { field: "bookmark".into(), json: Some(r#"{"note":"exam"}"#.into()) },
+            add(&stroke(), Place::End),
+        ],
+    );
+    let after: Value = serde_json::from_str(&reopen(library, &folder).page(page.id()).unwrap().to_json()).unwrap();
+    assert_eq!(after["items"][1]["color"], "#ff0000ff");
+    assert_eq!(after["items"][1]["sparkle"]["on"], true);
+    assert_eq!(after["items"][0]["kind"], "hologram");
+    assert_eq!(after["lines"][0]["mood"], "calm");
+    assert_eq!(after["weather"], "rain");
+    assert_eq!(after["bookmark"]["note"], "exam");
+    assert_eq!(after["paper"]["texture"], "linen");
+}
+
+#[test]
+fn numbers_and_text_keep_their_exact_spelling() {
+    let odd = r#"{"kind":"new","big":123456789012345678901234567890,"tiny":1.10e-400,"text":" a \" b\\","slash":"\/","no":null}"#;
+    let page = blank().to_json().replace(r#""items":[]"#, &format!(r#""items":[ {odd} ]"#));
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let page = Page::parse(&page).unwrap();
+    library.add_page(&page).unwrap();
+    let saved = library.page(page.id()).unwrap().list(List::Items)[0].json().to_owned();
+    for field in
+        [r#""big":123456789012345678901234567890"#, r#""tiny":1.10e-400"#, r#"" a \" b\\""#, r#""\/""#, r#""no":null"#]
+    {
+        assert!(saved.contains(field), "{field} was lost from {saved}");
+    }
+}
+
+#[test]
+fn a_page_from_a_newer_nibla_opens_but_never_changes() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let id = Uuid::new_v4();
+    let json = format!(r#"{{"format":"nibla.page","id":"{id}","layers":[[1.50]],"version":2}}"#);
+    let page = Page::parse(&json).unwrap();
+    assert!(page.is_newer());
+    library.add_page(&page).unwrap();
+    library.change(id, vec![add(&stroke(), Place::End)]);
+    let library = {
+        library.save().unwrap();
+        assert!(matches!(library.take_rejected()[0].why, Error::NewerPage));
+        reopen(library, &folder)
+    };
+    assert_eq!(library.page(id).unwrap().to_json(), json);
+}
+
+#[test]
+fn erasing_part_of_a_stroke_keeps_the_pieces_in_its_place() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let page = blank();
+    library.add_page(&page).unwrap();
+    let [back, middle, front, left, right] = [(); 5].map(|_| stroke());
+    library.change(page.id(), [&back, &middle, &front].map(|s| add(s, Place::End)).to_vec());
+    let was = middle.id().unwrap();
+    let gone = Change::Remove { list: List::Items, id: was };
+    library.change(page.id(), vec![add(&right, Place::After(was)), add(&left, Place::After(was)), gone]);
+    let library = reopen(library, &folder);
+    let expected: Vec<Uuid> = [&back, &left, &right, &front].map(|s| s.id().unwrap()).to_vec();
+    assert_eq!(ids(&library.page(page.id()).unwrap()), expected);
+}
+
+#[test]
+fn a_group_of_changes_is_saved_whole_or_not_at_all() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let page = blank();
+    library.add_page(&page).unwrap();
+    let (good, bad, after) = (stroke(), stroke(), stroke());
+    library.change(page.id(), vec![add(&good, Place::End)]);
+    let missing = Uuid::new_v4();
+    let group = vec![add(&bad, Place::End), Change::Remove { list: List::Items, id: missing }];
+    library.change(page.id(), group.clone());
+    library.change(page.id(), vec![add(&after, Place::End)]);
+    library.save().unwrap();
+
+    let rejected = library.take_rejected();
+    assert_eq!(rejected.len(), 1);
+    assert_eq!(rejected[0].changes, group, "the ink must come back to the app");
+    assert!(matches!(rejected[0].why, Error::NoSuchEntry(id) if id == missing));
+    assert!(library.take_rejected().is_empty());
+    assert_eq!(ids(&library.page(page.id()).unwrap()), [good.id().unwrap(), after.id().unwrap()]);
+}
+
+#[test]
+fn changes_that_make_no_sense_are_rejected() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let page = blank();
+    library.add_page(&page).unwrap();
+    let there = stroke();
+    library.change(page.id(), vec![add(&there, Place::End)]);
+    let set = |field: &str, json: Option<&str>| Change::Set { field: field.into(), json: json.map(Into::into) };
+    let nonsense = [
+        add(&there, Place::End),
+        add(&stroke(), Place::After(Uuid::new_v4())),
+        add(&Entry::parse(r#"{"kind":"new"}"#).unwrap(), Place::End),
+        Change::Replace { list: List::Items, entry: stroke() },
+        set("id", Some("1")),
+        set("items", Some("[]")),
+        set("paper", None),
+        set("weather", Some("{oops")),
+    ];
+    let count = nonsense.len();
+    for change in nonsense {
+        library.change(page.id(), vec![change]);
+    }
+    library.change(Uuid::new_v4(), vec![add(&stroke(), Place::End)]);
+    library.save().unwrap();
+    assert_eq!(library.take_rejected().len(), count + 1);
+    assert_eq!(library.page(page.id()).unwrap().list(List::Items), [there]);
+}
+
+#[test]
+fn broken_pages_are_refused() {
+    let good = blank().to_json();
+    Page::parse(&good).unwrap();
+    let id = blank().id();
+    let twice = format!(r#""items":[{{"id":"{id}"}},{{"id":"{id}"}}]"#);
+    for (from, to) in [
+        ("nibla.page", "other.page"),
+        (r#""version":1"#, r#""version":0"#),
+        (r#""version":1"#, r#""version":1.5"#),
+        (r#""version":1"#, r#""version":99999999999999999999"#),
+        (r#""lines":[]"#, r#""lines":{}"#),
+        (r#""lines":[],"#, ""),
+        (r#""lines":[]"#, r#""lines":[3]"#),
+        (r#""items":[]"#, &twice),
+        ("}", ""),
+    ] {
+        let bad = good.replace(from, to);
+        assert_ne!(bad, good, "{from} isn't in the page");
+        assert!(matches!(Page::parse(&bad), Err(Error::Broken(_))), "accepted {to}");
+    }
+}
+
+#[test]
+fn the_same_page_cannot_be_added_twice() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let page = blank();
+    library.add_page(&page).unwrap();
+    assert!(matches!(library.add_page(&page), Err(Error::PageExists(id)) if id == page.id()));
+    assert_eq!(library.page_ids().unwrap(), [page.id()]);
+    assert!(matches!(library.page(Uuid::new_v4()), Err(Error::NoSuchPage(_))));
+}
+
+#[test]
+fn changing_a_page_moves_its_changed_time_but_never_back() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let time = |id| library.page(id).unwrap().field("changed").unwrap().parse::<u64>().unwrap();
+    let old = Page::parse(&example("empty-whiteboard.json").replace("179839", "100000")).unwrap();
+    let future = 9_000_000_000_000_000;
+    let mut ahead: Value = serde_json::from_str(&blank().to_json()).unwrap();
+    ahead["changed"] = future.into();
+    let ahead = Page::parse(&ahead.to_string()).unwrap();
+    for page in [&old, &ahead] {
+        library.add_page(page).unwrap();
+        library.change(page.id(), vec![add(&stroke(), Place::End)]);
+    }
+    assert!(time(old.id()) > 1_700_000_000_000);
+    assert_eq!(time(ahead.id()), future);
+}
+
+#[test]
+fn strokes_are_saved_as_differences_and_read_back() {
+    let entry = stroke();
+    let json: Value = serde_json::from_str(entry.json()).unwrap();
+    assert_eq!(json["kind"], "stroke");
+    assert_eq!(json["points"]["x"], serde_json::json!([9000, 210, -10]));
+    assert_eq!(Stroke::from_entry(&entry).unwrap().to_entry().unwrap(), entry);
+}
+
+#[test]
+fn impossible_strokes_are_refused() {
+    let good = Stroke::from_entry(&stroke()).unwrap();
+    let with = |channel, values: Vec<i64>| {
+        let mut bad = good.clone();
+        bad.points.insert(channel, values);
+        bad
+    };
+    let mut no_time = good.clone();
+    no_time.points.remove(&Channel::T);
+    for bad in [
+        no_time,
+        with(Channel::Force, vec![1, 2]),
+        with(Channel::Force, vec![1, 2, 1001]),
+        with(Channel::T, vec![1, 2, 3]),
+        with(Channel::T, vec![0, 3, 2]),
+        Stroke { color: "#FF0000ff".into(), ..good.clone() },
+        Stroke { color: "red".into(), ..good.clone() },
+        Stroke { width: 0, ..good.clone() },
+        Stroke { tool: "crayon".into(), ..good.clone() },
+    ] {
+        assert!(matches!(bad.to_entry(), Err(Error::Broken(_))), "accepted {bad:?}");
+    }
+    let huge = format!(r#"{{"x":[{0},{0}],"y":[0,0],"t":[0,0]}}"#, i64::MAX);
+    assert!(Stroke::from_entry(&stroke().with("points", &huge).unwrap()).is_err());
+}
+
+/// Makes thousands of random edits and compares the page with a plain list
+/// after each batch. Many land in the same spot, so places run out and are respaced.
+#[test]
+fn random_edits_match_a_plain_list() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut library = Library::open(folder.path()).unwrap();
+    let page = blank();
+    library.add_page(&page).unwrap();
+    let mut model: Vec<Entry> = vec![];
+    let mut seed: u64 = 7;
+    let mut random = |below: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % below as u64) as usize
+    };
+    for round in 0..3000 {
+        let entry = stroke();
+        let change = match random(10) {
+            0..=1 if !model.is_empty() => {
+                let id = model.remove(random(model.len())).id().unwrap();
+                Change::Remove { list: List::Items, id }
+            }
+            2..=3 if !model.is_empty() => {
+                let i = random(model.len());
+                model[i] = model[i].with("width", &random(900).to_string()).unwrap();
+                Change::Replace { list: List::Items, entry: model[i].clone() }
+            }
+            4 => {
+                model.insert(0, entry.clone());
+                add(&entry, Place::Start)
+            }
+            5..=7 if !model.is_empty() => {
+                let i = random(model.len().min(3));
+                model.insert(i + 1, entry.clone());
+                add(&entry, Place::After(model[i].id().unwrap()))
+            }
+            _ => {
+                model.push(entry.clone());
+                add(&entry, Place::End)
+            }
+        };
+        library.change(page.id(), vec![change]);
+        if round % 250 == 0 {
+            library = reopen(library, &folder);
+            assert_eq!(library.page(page.id()).unwrap().list(List::Items), model);
+        }
+    }
+    assert_eq!(library.page(page.id()).unwrap().list(List::Items), model);
+    assert!(library.take_rejected().is_empty());
+}

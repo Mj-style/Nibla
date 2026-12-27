@@ -1,0 +1,46 @@
+name: Core
+on:
+  push:
+    branches: [main]
+    paths: [core/**, formats/**, .github/workflows/core.yml]
+  pull_request:
+    paths: [core/**, formats/**, .github/workflows/core.yml]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable && rustup default stable
+      - run: cargo test --locked
+      # The iPad app will need the core built for a real iPad and for the simulator.
+      - if: matrix.os == 'macos-latest'
+        run: |
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+          cargo build --locked --target aarch64-apple-ios
+          cargo build --locked --target aarch64-apple-ios-sim
+  style-and-format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: rustup update stable && rustup default stable && rustup component add clippy rustfmt
+      - run: cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings
+        working-directory: core
+      # Pages that have been through the core must still be valid shared pages.
+      - run: |
+          npm ci --prefix ../formats
+          pages=$(ls ../formats/examples/*.json | grep -v -e latex.json -e from-a-newer-app.json)
+          cargo run --locked --example resave -- resaved $pages
+          node ../formats/validate.mjs resaved/*.json
+        working-directory: core
