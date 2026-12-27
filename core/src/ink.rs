@@ -105,8 +105,7 @@ impl Stroke {
         if !["solid", "dashed", "dotted", "dashdot"].contains(&self.dash.as_str()) {
             return broken(format!("unknown dash {}", self.dash));
         }
-        let hex = |c: char| matches!(c, '0'..='9' | 'a'..='f');
-        if self.color.len() != 9 || !self.color.starts_with('#') || !self.color[1..].chars().all(hex) {
+        if !is_color(&self.color) {
             return broken(format!("color {} is not #rrggbbaa", self.color));
         }
         if !(1..=1_000_000_000).contains(&self.width) {
@@ -135,6 +134,11 @@ impl Stroke {
         }
         Ok(())
     }
+}
+
+/// True for `#rrggbbaa` in lowercase, the only way the format writes a color.
+pub(crate) fn is_color(text: &str) -> bool {
+    text.len() == 9 && text.starts_with('#') && text[1..].chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'))
 }
 
 fn channel(name: &str) -> Option<Channel> {

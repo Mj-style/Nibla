@@ -9,6 +9,14 @@ pub enum Error {
     /// The page or stroke breaks the shared format. Says how.
     Broken(String),
     NoSuchPage(Uuid),
+    /// There is no folder or notebook with this id.
+    NoSuchShelf(Uuid),
+    /// This is a notebook where a folder is needed, or the other way round.
+    WrongKind(Uuid),
+    /// A folder can't go inside itself.
+    IntoItself(Uuid),
+    /// This is deleted, or is inside something that is. Restore it first.
+    Deleted(Uuid),
     /// The page is already in the library.
     PageExists(Uuid),
     /// A change named an item, line or hint that isn't in that list.
@@ -36,6 +44,10 @@ impl fmt::Display for Error {
         match self {
             Error::Broken(why) => write!(f, "this isn't a valid Nibla page: {why}"),
             Error::NoSuchPage(id) => write!(f, "there is no page {id}"),
+            Error::NoSuchShelf(id) => write!(f, "there is no folder or notebook {id}"),
+            Error::WrongKind(id) => write!(f, "{id} is the wrong kind: a folder, not a notebook, or the reverse"),
+            Error::IntoItself(id) => write!(f, "folder {id} can't go inside itself"),
+            Error::Deleted(id) => write!(f, "{id} is deleted"),
             Error::PageExists(id) => write!(f, "page {id} is already in the library"),
             Error::NoSuchEntry(id) => write!(f, "{id} is not on the page"),
             Error::EntryExists(id) => write!(f, "{id} is already on the page"),

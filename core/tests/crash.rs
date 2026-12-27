@@ -29,7 +29,7 @@ fn numbered_stroke(number: u64) -> Stroke {
 fn writer() {
     let Ok(folder) = std::env::var(FOLDER) else { return };
     let library = Library::open(folder).unwrap();
-    let page = library.page_ids().unwrap()[0];
+    let page = library.pages(library.contents(None).unwrap()[0].id).unwrap()[0];
     let mut number = library.page(page).unwrap().list(List::Items).len() as u64;
     loop {
         let entry = numbered_stroke(number).to_entry().unwrap();
@@ -52,7 +52,7 @@ fn killing_the_app_loses_at_most_the_last_second() {
 fn kill_repeatedly(app: u64) -> usize {
     let folder = tempfile::tempdir().unwrap();
     let page = Page::blank("null", r##"{"kind":"plain","color":"#ffffffff","pattern":"blank"}"##).unwrap();
-    Library::open(folder.path()).unwrap().add_page(&page).unwrap();
+    Library::open(folder.path()).unwrap().new_notebook("Test", None, None, std::slice::from_ref(&page)).unwrap();
 
     let mut worst = 0;
     for round in 0..5 {

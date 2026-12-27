@@ -12,18 +12,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (out, files) = args.split_first().ok_or("say where to write the pages")?;
     let folder = tempfile::tempdir()?;
     let library = Library::open(folder.path())?;
+    let notebook = library.new_notebook("Resaved", None, None, &[])?;
     std::fs::create_dir_all(out)?;
 
     for file in files {
         let page = Page::parse(&std::fs::read_to_string(file)?)?;
-        library.add_page(&page)?;
+        library.add_pages(notebook, Place::End, std::slice::from_ref(&page))?;
         let name = Path::new(file).file_name().ok_or("not a file")?;
         std::fs::write(Path::new(out).join(name), library.page(page.id())?.to_json())?;
     }
 
     let paper = r##"{"kind":"plain","color":"#fffdf8ff","pattern":"lined","patternColor":"#c8c4bcff","spacing":2400}"##;
     let page = Page::blank(r#"{"width":61200,"height":79200}"#, paper)?;
-    library.add_page(&page)?;
+    library.add_pages(notebook, Place::End, std::slice::from_ref(&page))?;
     for row in 0..20 {
         let along = |f: fn(f64) -> f64| (0..60).map(move |i| f(i as f64 / 6.0) as i64);
         let points = BTreeMap::from([
