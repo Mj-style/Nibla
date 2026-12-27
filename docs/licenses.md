@@ -11,3 +11,4 @@ Check and record a license here before adding any code, model or dataset.
 | Handy | Ideas for lecture recording, no code used yet | MIT | Checked in its repository, 2026-12-27 |
 | MathWriting | Not used | Non-commercial | Ruled out |
 | CROHME | Not used | CC BY-NC-SA 3.0 | Ruled out |
+| ajv 8.21.0 | Checks the shared formats in tests only | MIT, with one BSD-3-Clause part (fast-uri) | Checked in the installed packages, 2026-12-27 |
