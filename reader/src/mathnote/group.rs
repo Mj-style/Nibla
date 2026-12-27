@@ -116,10 +116,27 @@ pub struct Symbol {
     pub top: Vec<(Name, f64)>,
 }
 
+impl Symbol {
+    /// How sure the reader is of this very symbol. `score` counts twins such as x and
+    /// \times together, so this takes off the share that went to the other twins.
+    pub fn sureness(&self) -> f64 {
+        let twin = |n: Name| COMMON_TWIN.iter().any(|(rare, common)| n.is(rare) && self.name.is(common));
+        let chance = |wanted: &dyn Fn(Name) -> bool| -> f64 {
+            self.top.iter().filter(|(n, _)| wanted(*n)).map(|(_, p)| p).sum()
+        };
+        let (own, twins) = (chance(&|n| n == self.name), chance(&twin));
+        if twins > 0.0 {
+            self.score * own / (own + twins)
+        } else {
+            self.score
+        }
+    }
+}
+
 type Group = Vec<usize>;
 
-/// The few best ways to split the strokes into symbols, best first.
-pub fn group(ink: &[Ink], classifier: &Classifier, page_size: f64, keep: usize) -> Vec<Vec<Symbol>> {
+/// The best way to split the strokes into symbols. Some strokes may be left out.
+pub fn group(ink: &[Ink], classifier: &Classifier, page_size: f64) -> Vec<Symbol> {
     let look = |group: &Group| {
         let strokes: Vec<&Ink> = group.iter().map(|&i| &ink[i]).collect();
         classifier.look(&strokes, page_size)
@@ -148,11 +165,10 @@ pub fn group(ink: &[Ink], classifier: &Classifier, page_size: f64, keep: usize) 
             break;
         }
     }
-    let mut found = search.found;
     let rank = |(score, symbols): &(f64, Vec<usize>)| score.powf(1.0 / symbols.len().max(1) as f64);
-    found.sort_by(|a, b| rank(b).total_cmp(&rank(a)));
-    found.truncate(keep);
-    found.iter().map(|(_, s)| join_pieces(s.iter().map(|&i| candidates[i].clone()).collect())).collect()
+    // The first of equals, as in the original.
+    let best = search.found.iter().rev().max_by(|a, b| rank(a).total_cmp(&rank(b)));
+    join_pieces(best.map_or(Vec::new(), |(_, s)| s.iter().map(|&i| candidates[i].clone()).collect()))
 }
 
 /// What a stroke looks like, with near-identical shapes treated as one.

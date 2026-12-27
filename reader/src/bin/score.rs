@@ -14,8 +14,8 @@ use nibla_reader::score::{score_page, Score};
 
 fn main() -> Result<(), String> {
     let (flags, folders): (Vec<_>, Vec<_>) = std::env::args().skip(1).partition(|a| a.starts_with("--"));
-    let [folder] = &folders[..] else {
-        return Err("name one folder of pages".into());
+    let ([folder], true) = (&folders[..], flags.iter().all(|f| f == "--list")) else {
+        return Err("name one folder of pages, and add --list to see the mistakes".into());
     };
     let weights = Path::new(env!("CARGO_MANIFEST_DIR")).join("data/mathnote.safetensors");
     let weights = std::fs::read(weights).map_err(|_| "run `python3 tools/get_mathnote.py` first")?;
@@ -37,7 +37,7 @@ fn main() -> Result<(), String> {
                 };
                 let start = Instant::now();
                 let page = std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|t| Page::parse(&t));
-                let result = page.map(|p| score_page(&reader, &p));
+                let result = page.and_then(|p| score_page(&reader, &p));
                 done.lock().expect("no worker crashed").push((path, result, start.elapsed()));
             });
         }
@@ -47,14 +47,17 @@ fn main() -> Result<(), String> {
     done.sort_by_key(|d| d.0);
     let (mut total, mut times) = (Score::default(), Vec::new());
     for (path, result, time) in done {
-        let (score, lines) = result.map_err(|e| format!("{}: {e}", path.display()))?;
-        if flags.iter().any(|f| f == "--list") && score.right < score.lines {
-            for (truth, read) in lines {
+        let (score, wrong) = result.map_err(|e| format!("{}: {e}", path.display()))?;
+        if !flags.is_empty() {
+            for (truth, read) in wrong {
                 println!("{}\n  written: {truth}\n  read:    {read}", path.display());
             }
         }
         times.push(time);
         total.add(score);
+    }
+    if total.lines == 0 {
+        return Err(format!("no lines to score, and {} that nobody has checked", total.unchecked));
     }
     print(&total, times);
     Ok(())
@@ -66,6 +69,8 @@ fn print(s: &Score, mut times: Vec<Duration>) {
     println!("Read exactly right             {} ({:.1}%)", s.right, share(s.right, s.lines));
     println!("Right, if lookalikes count     {} ({:.1}%)", s.right_shapes, share(s.right_shapes, s.lines));
     println!("Not read at all                {}", s.unread);
+    println!("Some strokes left out          {}", s.partly_read);
+    println!("Skipped, never checked         {}", s.unchecked);
     println!("Mistakes per 100 symbols       {:.1}", share(s.mistakes, s.symbols));
     times.sort();
     if let Some(slowest) = times.last() {

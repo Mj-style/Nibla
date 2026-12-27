@@ -26,23 +26,30 @@ node --test web/reader.test.mjs
 
 `data/` is ignored by git. Never commit it: it holds handwriting.
 
+## What a reading doesn't tell you
+
+- **Strokes can be left out.** The reader may skip strokes it can't explain. Any stroke that no symbol lists was not read, so don't use that line to check math. `Reading::unread` finds them.
+- **`score` is not a promise.** It says how sure the reader is of one symbol's shape. It says nothing about whether the symbol is in the right place.
+
 ## The score
 
-`score` reads every page in a folder and compares each line's reading with the LaTeX saved on that page. To score new handwriting, put Nibla pages in a folder whose lines have the right LaTeX in `reading.latex`, and pass that folder.
+`score` reads every page in a folder and compares each line's reading with the LaTeX saved on that page. To score new handwriting, put Nibla pages in a folder whose lines have the right LaTeX in `reading.latex`, and pass that folder. A line counts only if a person has checked it: it has no `reader`, or it has an `original` because the writer corrected it, or every symbol is `settled`. Otherwise a reader would be marked against its own guesses.
 
 On MathNote's own 285 expressions, 2026-12-27:
 
 | | |
 | --- | --- |
-| Lines read exactly right | 167 (58.6%) |
+| Lines read exactly right | 169 (59.3%) |
 | Right if lookalikes count, such as `x` for `\times` or `s` for `S` | 202 (70.9%) |
-| Mistakes per 100 symbols | 19.0 |
+| Mistakes per 100 symbols, not counting symbols in the wrong place | 18.6 |
 
-**Expect worse on real notes.** MathNote was trained on these same expressions, and the size that lines are scaled to was chosen on them too. Many are also random symbols and not real math, which pulls the other way. Only new handwriting from people who weren't in the training data will give an honest score.
+**Expect worse on real notes.** The two models that arrange symbols were trained on these same expressions, and the size that lines are scaled to was chosen on them too. Many are also random symbols and not real math, which pulls the other way. Only new handwriting from people who weren't in the training data will give an honest score.
 
 ## Use another model
 
-Everything outside `src/mathnote/` knows only the `Reader` trait in `src/lib.rs`. Write a new type that implements it, and give it another name in `made_by`, which is saved with every reading. Then change `Model` in `src/ffi.rs`, the door that Swift and JavaScript call, and the line that loads MathNote in `src/bin/score.rs`.
+Everything outside `src/mathnote/` knows only the `Reader` trait in `src/lib.rs`. Write a new type that implements it, with a `load(&[u8])` like MathNote's, and give it another name in `made_by`, which is saved with every reading. Then change `Model` in `src/ffi.rs`, the door that Swift and JavaScript call, and the line that loads MathNote in `src/bin/score.rs`.
+
+Strokes arrive with only their positions, because MathNote needs nothing else. Pages also save the time and force of each point, so add those to `Stroke` if a new model wants them.
 
 ## Files
 
@@ -50,5 +57,5 @@ Everything outside `src/mathnote/` knows only the `Reader` trait in `src/lib.rs`
 - `src/mathnote/`: MathNote in Rust. `mod.rs` lists where it differs from the original
 - `src/score.rs`, `src/bin/score.rs`: the score
 - `src/page.rs`: finds strokes and lines in a saved Nibla page
-- `src/ffi.rs`: the door for Swift and JavaScript; `web/reader.mjs` wraps it for the browser
+- `src/ffi.rs`: the door for Swift and JavaScript. `include/nibla_reader.h` describes it for Swift, and `web/reader.mjs` wraps it for the browser
 - `tools/get_mathnote.py`: gets the weights. `tools/original_answers.py`: runs the original, to compare with

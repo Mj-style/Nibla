@@ -6,8 +6,8 @@ use std::path::Path;
 use nibla_reader::mathnote::MathNote;
 use nibla_reader::page::Page;
 
-/// Tiny rounding differences can tip a close call, so a few may differ.
-const MOST_DIFFERENT: usize = 6;
+/// Samples that differ on purpose. `src/mathnote/mod.rs` lists the reasons.
+const DIFFERENT: [&str; 1] = ["run_001-047"]; // `<` above a bar is now `\leq`
 
 #[test]
 fn reads_the_samples_as_the_original_does() {
@@ -25,16 +25,16 @@ fn reads_the_samples_as_the_original_does() {
     for (name, original) in &answers {
         let json = std::fs::read_to_string(samples.join(format!("{name}.json"))).expect("a sample page");
         let page = Page::parse(&json).expect("a Nibla page");
-        let strokes: Vec<Vec<(f64, f64)>> = (page.handwriting()[0].1.iter())
+        let strokes: Vec<Vec<(f64, f64)>> = (page.handwriting().unwrap()[0].1.iter())
             .map(|s| s.points.iter().map(|p| (p.0 / 100.0, p.1 / 100.0)).collect())
             .collect();
         // The original measures size against the furthest point, in whole pixels.
         let furthest = strokes.iter().flatten().map(|p| p.0.max(p.1)).fold(0.0, f64::max).floor();
         let ours = reader.parse(&strokes, furthest).map_or(String::new(), |p| p.original_latex());
         if ours != *original {
-            different.push(format!("{name}\n  original: {original}\n  ours:     {ours}"));
+            println!("{name}\n  original: {original}\n  ours:     {ours}");
+            different.push(name.as_str());
         }
     }
-    println!("{} of {} differ\n{}", different.len(), answers.len(), different.join("\n"));
-    assert!(different.len() <= MOST_DIFFERENT, "{} differ:\n{}", different.len(), different.join("\n"));
+    assert_eq!(different, DIFFERENT);
 }

@@ -61,7 +61,10 @@ impl Weights {
             if raw.len() != count {
                 return Err(bad());
             }
-            let data = raw.as_chunks().0.iter().map(|&b| f32::from_le_bytes(b)).collect();
+            let data: Vec<f32> = raw.as_chunks().0.iter().map(|&b| f32::from_le_bytes(b)).collect();
+            if !data.iter().all(|v| v.is_finite()) {
+                return Err(bad());
+            }
             tensors.insert(name.clone(), Tensor { shape, data });
         }
         Ok(Self { tensors, metadata })

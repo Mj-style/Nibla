@@ -211,8 +211,9 @@ impl Builder<'_> {
                 }
             }
         }
-        let draft = &drafts[best];
-        Tree { names: variants[draft.variant].clone(), boxes: boxes.to_vec(), links: draft.links.clone() }
+        let Draft { variant, mut links, .. } = drafts.swap_remove(best);
+        untangle(&mut links, boxes, &votes[variant]);
+        Tree { names: variants[variant].clone(), boxes: boxes.to_vec(), links }
     }
 
     /// Places every symbol that is ready, trying several places for the unsure ones.
@@ -238,6 +239,10 @@ impl Builder<'_> {
                 draft.score += agrees(&chain.members, chain.options[0]);
                 draft.checks += 1;
             }
+        }
+        if unsure.is_empty() {
+            // The original adds a whole point here, which changes which drafts are kept.
+            draft.score += 1.0;
         }
         let mut drafts = vec![draft];
         for chain in &unsure {
@@ -371,6 +376,41 @@ impl Builder<'_> {
 
 fn sum(xs: &[f32]) -> f64 {
     f64::from(xs.iter().sum::<f32>())
+}
+
+/// Breaks loops, such as two fraction bars that each claim to be inside the other.
+/// Nothing in a loop hangs off the main line, so it would vanish from the LaTeX.
+fn untangle(links: &mut [Link], boxes: &[Box2], votes: &Votes) {
+    // Following parents for as many steps as there are symbols ends up inside a loop.
+    let up = |links: &[Link], from: usize| (0..links.len()).try_fold(from, |i, _| links[i].map(|(parent, _)| parent));
+    while let Some(start) = (0..links.len()).find_map(|i| up(links, i)) {
+        let mut around = vec![start];
+        while let Some((next, _)) = links[around[around.len() - 1]].filter(|&(next, _)| next != start) {
+            around.push(next);
+        }
+        // The widest symbol in the loop is the outermost, so it's the one that moves.
+        let widest = around.into_iter().max_by(|&a, &b| boxes[a].w.total_cmp(&boxes[b].w)).expect("a loop has symbols");
+        links[widest] = None;
+        let mut options = votes.positive(widest);
+        for inside in (0..links.len()).filter(|&i| i == widest || hangs_off(links, i, widest)) {
+            options[inside * EDGES..][..EDGES].fill(0.0);
+        }
+        let best = argmax(&options);
+        if options[best] > 0.0 {
+            links[widest] = link_at(best, votes.n);
+        }
+    }
+}
+
+fn hangs_off(links: &[Link], mut i: usize, root: usize) -> bool {
+    for _ in 0..links.len() {
+        match links[i] {
+            Some((parent, _)) if parent == root => return true,
+            Some((parent, _)) => i = parent,
+            None => return false,
+        }
+    }
+    false
 }
 
 /// The place in a flat list of votes, as a link.

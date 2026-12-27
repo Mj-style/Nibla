@@ -40,6 +40,24 @@ pub struct Line {
 #[derive(Deserialize)]
 pub struct SavedReading {
     pub latex: String,
+    original: Option<String>,
+    reader: Option<serde_json::Value>,
+    #[serde(default)]
+    symbols: Vec<SavedSymbol>,
+}
+
+#[derive(Deserialize)]
+struct SavedSymbol {
+    #[serde(default)]
+    settled: bool,
+}
+
+impl SavedReading {
+    /// Did a person decide what this line says? Otherwise it's only what a reader guessed.
+    pub fn is_checked(&self) -> bool {
+        let settled = !self.symbols.is_empty() && self.symbols.iter().all(|s| s.settled);
+        self.reader.is_none() || self.original.is_some() || settled
+    }
 }
 
 impl Page {
@@ -48,7 +66,7 @@ impl Page {
     }
 
     /// The strokes of each handwritten line, in the order the line lists them.
-    pub fn handwriting(&self) -> Vec<(&Line, Vec<Stroke>)> {
+    pub fn handwriting(&self) -> Result<Vec<(&Line, Vec<Stroke>)>, String> {
         let running = |steps: &[i64]| -> Vec<f64> {
             let add = |at: &mut i64, step: &i64| {
                 *at = at.saturating_add(*step);
@@ -56,17 +74,15 @@ impl Page {
             };
             steps.iter().scan(0, add).collect()
         };
-        let strokes: HashMap<&str, Stroke> = (self.items.iter())
-            .filter(|i| i.kind == "stroke")
-            .filter_map(|i| {
-                let (id, p) = (i.id.as_ref()?, i.points.as_ref()?);
+        let mut strokes: HashMap<&str, Stroke> = HashMap::new();
+        for item in self.items.iter().filter(|i| i.kind == "stroke") {
+            if let (Some(id), Some(p)) = (&item.id, &item.points) {
                 let points = running(&p.x).into_iter().zip(running(&p.y)).collect();
-                Some((id.as_str(), Stroke { id: id.clone(), points }))
-            })
-            .collect();
+                strokes.insert(id, Stroke { id: id.clone(), points });
+            }
+        }
+        let find = |id: &String| strokes.get(id.as_str()).cloned().ok_or(format!("stroke {id} isn't on the page"));
         let handwritten = self.lines.iter().filter(|l| !l.strokes.is_empty());
-        handwritten
-            .map(|l| (l, l.strokes.iter().filter_map(|id| strokes.get(id.as_str()).cloned()).collect()))
-            .collect()
+        handwritten.map(|l| Ok((l, l.strokes.iter().map(find).collect::<Result<_, _>>()?))).collect()
     }
 }

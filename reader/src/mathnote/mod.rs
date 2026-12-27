@@ -1,7 +1,7 @@
 //! MathNote OCR, rewritten in Rust so that it runs inside the iPad app and in Chrome.
 //!
-//! Original: <https://github.com/YonatanNemtsov/mathnote-ocr> by Yonatan Nemtsov, at
-//! commit 410741e, Apache-2.0. This follows its default settings. The steps are:
+//! Original: <https://github.com/YonatanNemtsov/mathnote-ocr>, copyright 2026 Yonatan
+//! Nemtsov, at commit 410741e, Apache-2.0 (`docs/licenses/mathnote-ocr.txt`). This follows its default settings. The steps are:
 //!
 //! 1. `group` finds which strokes make one symbol, asking `classify` what each looks like.
 //! 2. `tree` works out how the symbols relate, using `subset`, `votes` and `whole`.
@@ -10,12 +10,21 @@
 //! Where this differs from the original on purpose:
 //!
 //! - Every line is moved and scaled to one usual size first (`fit`), because the original
-//!   reads the same writing worse when it is larger.
+//!   reads the same writing worse when it is larger or smaller.
 //! - `<` or `>` above a bar becomes `\le` or `\ge`. The original has this rule, but it looks
 //!   for names that its symbol model never gives.
 //! - Scribbles stop early (the limits in `group` and `tree`), where the original could
 //!   search for a very long time.
+//! - Two bars that each claim to be inside the other are put right (`untangle`). The
+//!   original can lose everything inside such a loop.
+//! - Three patterns of separate strokes, for i, j, `!` and pi, now work. The original has
+//!   them in an order that never matches.
+//! - Symbols on the main line are always written from left to right.
 //! - The LaTeX is rewritten into the forms Nibla's other parts expect (`for_nibla`).
+//!
+//! Where a symbol has votes for fewer than three places, the original fills up the list
+//! with places nobody voted for, in no fixed order. Ours are in a fixed order, so a few
+//! unclear lines come out differently.
 
 mod classify;
 pub mod draw;
@@ -76,22 +85,10 @@ impl MathNote {
         if ink.is_empty() {
             return None;
         }
-        // Of the three best groupings, take the one whose symbols are surest after joining.
-        let sureness = |symbols: &[Symbol]| {
-            let product: f64 = symbols.iter().map(|s| s.score).product();
-            (product.powf(1.0 / symbols.len() as f64) * 1e6).round()
-        };
-        let mut best: Option<(f64, Vec<Symbol>)> = None;
-        for symbols in group::group(&ink, &self.classifier, page_size, 3) {
-            if symbols.is_empty() {
-                continue;
-            }
-            let sure = sureness(&symbols);
-            if best.as_ref().is_none_or(|(b, _)| sure > *b) {
-                best = Some((sure, symbols));
-            }
+        let mut symbols = group::group(&ink, &self.classifier, page_size);
+        if symbols.is_empty() {
+            return None;
         }
-        let mut symbols = best?.1;
         symbols.sort_by(|a, b| a.bbox.x.total_cmp(&b.bbox.x));
         let builder = Builder { asker: Asker::new(&self.subset), whole: &self.whole };
         let tree = builder.build(&symbols);
@@ -109,7 +106,11 @@ fn fit(strokes: &[&Stroke]) -> (Vec<Vec<(f64, f64)>>, f64) {
     const USUAL_STROKE: f64 = 20.0;
     const PAGE: f64 = 300.0;
     let boxes: Vec<Box2> = strokes.iter().map(|s| real_box(&s.points)).collect();
-    let mut sizes: Vec<f64> = boxes.iter().map(Box2::diagonal).filter(|&d| d > 0.0).collect();
+    // Dots say nothing about the size of the writing, and a pen often slides a little in
+    // one. A long bar says less than an upright stroke, so it counts as a third.
+    let size = |b: &Box2| if b.h < 0.3 * b.w { b.w / 3.0 } else { b.diagonal() };
+    let largest = boxes.iter().map(size).fold(0.0, f64::max);
+    let mut sizes: Vec<f64> = boxes.iter().filter(|b| b.diagonal() > largest / 6.0).map(Box2::diagonal).collect();
     sizes.sort_by(f64::total_cmp);
     let usual = sizes.get(sizes.len() / 2).copied().unwrap_or(1.0);
     let scale = USUAL_STROKE / usual;
@@ -149,16 +150,25 @@ impl Reader for MathNote {
             if piece.symbols.is_empty() {
                 continue;
             }
-            let score = piece.symbols.iter().map(|&s| parsed.symbols[s].score).fold(1.0, f64::min);
+            let score = piece.symbols.iter().map(|&s| parsed.symbols[s].sureness()).fold(1.0, f64::min);
             let others = match piece.symbols[..] {
-                [only] => others(&parsed.symbols[only]),
+                // Swapping a bracket or a command with arguments would break the LaTeX around it.
+                [only] if !takes_more(&piece.text) => others(&parsed.symbols[only]),
                 _ => Vec::new(),
             };
             let score = round(score.clamp(0.0, 1.0));
             found.push(ReadSymbol { at: [start, latex.len()], strokes: ids(&piece.symbols), score, others });
         }
+        if latex.is_empty() {
+            return None;
+        }
         Some(Reading { latex, reader: self.made_by(), symbols: found })
     }
+}
+
+fn takes_more(latex: &str) -> bool {
+    let commands = ["\\left", "\\right", "\\frac", "\\sqrt", "\\binom"];
+    !latex.ends_with("arrow") && commands.iter().any(|c| latex.starts_with(c))
 }
 
 fn round(score: f64) -> f64 {
@@ -183,7 +193,6 @@ fn nibla_name(latex: &str) -> &str {
         "\\leq" => "\\le",
         "\\geq" => "\\ge",
         "\\neq" => "\\ne",
-        "\\prime" => "'",
         "sqrt" | "\\sqrt" => "\\sqrt{}",
         other => other,
     }

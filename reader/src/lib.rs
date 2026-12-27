@@ -39,6 +39,7 @@ pub struct ReadSymbol {
     pub at: [usize; 2],
     pub strokes: Vec<String>,
     pub score: f64,
+    /// Left empty where a swap would break the LaTeX around it, such as for `\frac`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub others: Vec<Other>,
 }
@@ -50,10 +51,20 @@ pub struct Other {
     pub score: f64,
 }
 
-/// Any handwriting model.
-pub trait Reader {
+impl Reading {
+    /// The strokes that this reading leaves out. If there are any, part of the line is
+    /// missing from the LaTeX, so don't trust it for checking math.
+    pub fn unread<'a>(&self, strokes: &'a [Stroke]) -> Vec<&'a str> {
+        let used = |s: &&Stroke| self.symbols.iter().any(|symbol| symbol.strokes.contains(&s.id));
+        strokes.iter().filter(|s| !used(s)).map(|s| s.id.as_str()).collect()
+    }
+}
+
+/// Any handwriting model. Several threads may use one at the same time.
+pub trait Reader: Send + Sync {
     fn made_by(&self) -> MadeBy;
 
     /// Reads one line. `None` means nothing could be read, so the line stays as ink.
+    /// A reader may leave out strokes it can't make sense of: see [`Reading::unread`].
     fn read(&self, strokes: &[Stroke]) -> Option<Reading>;
 }

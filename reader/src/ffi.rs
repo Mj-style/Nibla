@@ -86,12 +86,13 @@ pub unsafe extern "C" fn nibla_read(reader: *const Model, strokes: *const u8, le
     if out.is_null() {
         return;
     }
-    out.write(Buffer::EMPTY);
+    // JavaScript can't promise an aligned address.
+    out.write_unaligned(Buffer::EMPTY);
     if reader.is_null() || strokes.is_null() {
         return;
     }
     if let Some(json) = read_json(&*reader, std::slice::from_raw_parts(strokes, len)) {
-        out.write(Buffer::new(json));
+        out.write_unaligned(Buffer::new(json));
     }
 }
 

@@ -41,6 +41,9 @@ impl Classifier {
             .iter()
             .map(|l| names::find(l).ok_or(format!("unknown symbol {l}")))
             .collect::<Result<Vec<_>, _>>()?;
+        if labels.is_empty() {
+            return Err("the symbol list is empty".into());
+        }
         let mut filters = Vec::new();
         for (i, (from, to)) in LAYERS.into_iter().enumerate() {
             let name = format!("classifier.conv{}", i + 1);

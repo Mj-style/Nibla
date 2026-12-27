@@ -2,6 +2,8 @@
 //
 //   const reader = await loadReader(wasm, weights);   // two ArrayBuffers
 //   reader.read([{ id, x: [...], y: [...] }]);         // the `reading` of a line, or null
+//
+// A stroke that no symbol lists was not read, so don't trust that line for checking math.
 
 export async function loadReader(wasm, weights) {
   const { instance } = await WebAssembly.instantiate(wasm, {});

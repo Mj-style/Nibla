@@ -1,8 +1,9 @@
 //! Scores a reader against lines whose right answer is known.
 //!
-//! A sample is a normal Nibla page: each handwritten line's saved `reading.latex` is the
-//! right answer, because the writer checked it. Any [`Reader`] can be scored, so a new
-//! model can be compared with MathNote on the same samples.
+//! A sample is a normal Nibla page, and a line's saved `reading.latex` is the right answer.
+//! Lines that no person has checked are skipped, or a reader would be scored against its own
+//! guesses. Any [`Reader`] can be scored, so a new model can be compared with MathNote on
+//! the same samples.
 
 use std::collections::BTreeMap;
 
@@ -19,9 +20,14 @@ pub struct Score {
     pub right_shapes: usize,
     /// Lines the reader gave no answer for.
     pub unread: usize,
+    /// Lines where the reader left out some strokes.
+    pub partly_read: usize,
+    /// Lines left out of the score because no person has checked them.
+    pub unchecked: usize,
     /// Symbols, exponent signs and fractions in the right answers.
     pub symbols: usize,
-    /// How many have to be added, removed or changed to fix the readings.
+    /// How many have to be added, removed or changed to fix the readings. This misses a
+    /// symbol that's in the wrong place, as in `x^{2y}` for `x^{2}y`.
     pub mistakes: usize,
     /// What was written, what was read instead, and how often.
     pub mixups: BTreeMap<(String, String), usize>,
@@ -33,6 +39,8 @@ impl Score {
         self.right += other.right;
         self.right_shapes += other.right_shapes;
         self.unread += other.unread;
+        self.partly_read += other.partly_read;
+        self.unchecked += other.unchecked;
         self.symbols += other.symbols;
         self.mistakes += other.mistakes;
         for (pair, times) in other.mixups {
@@ -42,6 +50,7 @@ impl Score {
 
     pub fn of(truth: &str, reading: Option<&str>) -> Self {
         let (right, read) = (tokens(truth), tokens(reading.unwrap_or("")));
+        let answered = reading.is_some();
         let shapes = |tokens: &[String]| tokens.iter().map(|t| shape(t).to_string()).collect::<Vec<_>>();
         // Braces only group, so they aren't counted as symbols.
         let symbols = |tokens: &[String]| -> Vec<String> {
@@ -55,28 +64,38 @@ impl Score {
         }
         Self {
             lines: 1,
-            right: usize::from(right == read),
-            right_shapes: usize::from(shapes(&right) == shapes(&read)),
-            unread: usize::from(reading.is_none()),
+            right: usize::from(answered && right == read),
+            right_shapes: usize::from(answered && shapes(&right) == shapes(&read)),
+            unread: usize::from(!answered),
             symbols: a.len(),
             mistakes: changes.len(),
             mixups,
+            ..Self::default()
         }
     }
 }
 
-/// Scores every handwritten line on a page that has a right answer. Also gives, for each
-/// line, the right answer and what was read.
-pub fn score_page(reader: &dyn Reader, page: &Page) -> (Score, Vec<(String, String)>) {
+/// Scores every handwritten line on a page that has a right answer. Also gives the right
+/// answer and what was read, for each line that was read wrong.
+pub fn score_page(reader: &dyn Reader, page: &Page) -> Result<(Score, Vec<(String, String)>), String> {
     let mut total = Score::default();
-    let mut lines = Vec::new();
-    for (line, strokes) in page.handwriting() {
+    let mut wrong = Vec::new();
+    for (line, strokes) in page.handwriting()? {
         let Some(truth) = &line.reading else { continue };
-        let read = reader.read(&strokes).map(|r| r.latex);
-        total.add(Score::of(&truth.latex, read.as_deref()));
-        lines.push((truth.latex.clone(), read.unwrap_or_default()));
+        if !truth.is_checked() {
+            total.unchecked += 1;
+            continue;
+        }
+        let reading = reader.read(&strokes);
+        let latex = reading.as_ref().map(|r| r.latex.as_str());
+        let mut score = Score::of(&truth.latex, latex);
+        score.partly_read = usize::from(reading.as_ref().is_some_and(|r| !r.unread(&strokes).is_empty()));
+        if score.right == 0 {
+            wrong.push((truth.latex.clone(), latex.unwrap_or_default().to_string()));
+        }
+        total.add(score);
     }
-    (total, lines)
+    Ok((total, wrong))
 }
 
 /// One of the symbols that are drawn the same way.
@@ -279,6 +298,38 @@ mod tests {
     fn lookalikes_are_counted_apart() {
         let s = Score::of("O", Some("0"));
         assert_eq!((s.right, s.right_shapes), (0, 1));
+    }
+
+    #[test]
+    fn only_checked_lines_are_scored() {
+        struct SaysX;
+        impl Reader for SaysX {
+            fn made_by(&self) -> crate::MadeBy {
+                crate::MadeBy { name: "x".into(), version: "1".into() }
+            }
+            fn read(&self, _: &[crate::Stroke]) -> Option<crate::Reading> {
+                Some(crate::Reading { latex: "x".into(), reader: self.made_by(), symbols: Vec::new() })
+            }
+        }
+        let line = |reading: &str| format!(r#"{{"id": "l", "strokes": ["s"], "reading": {{"latex": "x"{reading}}}}}"#);
+        let by = r#", "reader": {"name": "mathnote", "version": "1"}"#;
+        let lines = [
+            line(""),
+            line(by),
+            line(&format!(r#"{by}, "original": "y""#)),
+            line(&format!(r#"{by}, "symbols": [{{"at": [0, 1], "strokes": ["s"], "settled": true}}]"#)),
+            line(&format!(r#"{by}, "symbols": [{{"at": [0, 1], "strokes": ["s"]}}]"#)),
+        ];
+        let stroke = r#"{"kind": "stroke", "id": "s", "points": {"x": [1, 2], "y": [1, 2]}}"#;
+        let page = format!(r#"{{"items": [{stroke}], "lines": [{}]}}"#, lines.join(","));
+        let (score, _) = score_page(&SaysX, &Page::parse(&page).unwrap()).unwrap();
+        assert_eq!((score.lines, score.right, score.partly_read, score.unchecked), (3, 3, 3, 2));
+    }
+
+    #[test]
+    fn a_line_with_a_missing_stroke_is_an_error() {
+        let page = Page::parse(r#"{"lines": [{"id": "l", "strokes": ["gone"]}]}"#).unwrap();
+        assert!(page.handwriting().is_err());
     }
 
     #[test]
