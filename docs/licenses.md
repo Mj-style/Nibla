@@ -21,3 +21,12 @@ Check and record a license here before adding any code, model or dataset.
 | uuid 1.30.0 | Makes ids | MIT or Apache-2.0 | Checked in the crate, 2026-12-27 |
 | tempfile 3.27.0 | Tests only | MIT or Apache-2.0 | Checked in the crate, 2026-12-27 |
 | Smaller crates that those bring in | Parts of the core | MIT, Apache-2.0 or Zlib, except unicode-ident, which adds Unicode-3.0 and is only used while building | Checked with `cargo tree --format '{p} {l}'`, 2026-12-27 |
+| UniFFI 0.33.0 (`uniffi` and the `uniffi_*` crates) | Writes the link between Swift and Rust. Part of it is inside the app | MPL-2.0 | Checked in the crates and its repository, 2026-12-27. See the note below |
+| Smaller crates that UniFFI brings in | Mostly tools used while building | MIT, Apache-2.0 or Zlib, except unicode-ident, which adds Unicode-3.0 | Checked with `cargo tree -p nibla-swift --all-features`, 2026-12-27 |
+
+**What MPL-2.0 asks of us.** It covers UniFFI's own files, not ours, so Nibla stays Apache-2.0 and could still charge. We must:
+
+- tell people who get the app that it contains UniFFI, and where its source is: [github.com/mozilla/uniffi-rs](https://github.com/mozilla/uniffi-rs)
+- publish our version of any UniFFI file we change. We haven't changed any
+
+The app has no license screen yet. It needs one before anyone besides MananJ gets the app. This is our own reading, not a lawyer's.

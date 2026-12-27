@@ -6,3 +6,5 @@ target/
 resaved/
 build/
 xcuserdata/
+/ios/NiblaCore/**/Built/
+.build/

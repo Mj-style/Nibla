@@ -6,6 +6,7 @@
 	objectVersion = 77;
 	objects = {
 
+		4E49424C4100000000000020 /* NiblaCore in Frameworks */ = {isa = PBXBuildFile; productRef = 4E49424C4100000000000021 /* NiblaCore */; };
 		4E49424C4100000000000001 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 4E49424C4100000000000002 /* Project object */;
@@ -58,6 +59,9 @@
 				4E49424C4100000000000008 /* Nibla */,
 			);
 			name = Nibla;
+			packageProductDependencies = (
+				4E49424C4100000000000021 /* NiblaCore */,
+			);
 			productName = Nibla;
 			productReference = 4E49424C4100000000000005 /* Nibla.app */;
 			productType = "com.apple.product-type.application";
@@ -103,6 +107,9 @@
 				Base,
 			);
 			mainGroup = 4E49424C410000000000000A;
+			packageReferences = (
+				4E49424C4100000000000022 /* XCLocalSwiftPackageReference "NiblaCore" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 4E49424C410000000000000B /* Products */;
 			projectDirPath = "";
@@ -123,6 +130,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				4E49424C4100000000000020 /* NiblaCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -276,6 +284,14 @@
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
+		};
+		4E49424C4100000000000022 /* XCLocalSwiftPackageReference "NiblaCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = NiblaCore;
+		};
+		4E49424C4100000000000021 /* NiblaCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = NiblaCore;
 		};
 	};
 	rootObject = 4E49424C4100000000000002 /* Project object */;

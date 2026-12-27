@@ -1,10 +1,19 @@
 # iPad and Chrome site handoff
 
-**Written:** 2026-12-27 17:15 UTC, by the version 1 thread.
+**Written:** 2026-12-27, by the version 1 thread. Updated the same day by the thread that connected the core.
 
 **Works:** see [pull request 1](https://github.com/Mj-style/Nibla/pull/1) for the state of the build. The iPad app and the Chrome site show only their name, version and build code. `docs/install-and-roll-back.md` has the steps for people.
 
+**Notes core:** the app now saves and reopens one trial page through the Rust core. It's a plain test screen, not the design, and draws with a pencil or a finger.
+
 **How it fits together**
+
+- Run `scripts/build-core.sh` before building the app, and again after `core/` changes. GitHub's checks do this.
+- `ios/NiblaCore` is a Swift package around the core. Write `import NiblaCore`. The app and the tests use it.
+- Without a Mac, test the package on Linux with Swift 6.3: `scripts/build-core.sh linux && swift test --package-path ios/NiblaCore`.
+- `StrokeRecorder` turns pen samples into strokes and says when to send them. The pen for version 2 can build on it.
+- `offMain` runs calls that wait for the disk. Only `change`, `trouble` and `takeRejected` may run on the main thread.
+- `TrialPage.swift` and `TrialCanvas.swift` are meant to be replaced. They redraw the whole page for every pen move, so a full page will feel slow. They keep their page in a folder called "Trial library", away from where real notes will go.
 
 - `ios/Nibla.xcodeproj` lists folders, not files, so new Swift files in `ios/Nibla` are picked up without editing the project.
 - The version number lives only in the project file (`MARKETING_VERSION`). The site reads it from there. Raise it in both places in that file when you start a version, because a tag that doesn't match it won't build.
@@ -16,8 +25,9 @@
 - GitHub has too few cloud Macs. A Mac job that waits 15 minutes is cancelled and shows as failed, with "not acquired by Runner" in its notes. The code isn't at fault, so run it again. GitHub [expects this to ease in January and February 2027](https://github.com/kalonji-tools/purba/issues/1741). We use an Intel Mac because fewer of those jobs are lost.
 - Nobody has installed the `.ipa` on the real iPad yet. That is the test version 1 has to pass.
 - The site can't publish until MananJ sets **Settings > Pages > Source** to **GitHub Actions**.
-- The Rust core is not linked into the app yet. `ENABLE_USER_SCRIPT_SANDBOXING` may block a build step that runs Cargo.
-- There is only a slow test that opens the app. The ink team needs a unit test target before it starts.
+- Apple first guesses the pencil's force and corrects it a moment later. The trial page ignores the corrections, so the pen for version 2 should apply them (`touchesEstimatedPropertiesUpdated`).
+- The app has no screen that lists licenses. See `docs/licenses.md`.
+- Tests of the app itself are slow ones that open it. Faster tests belong in `ios/NiblaCore/Tests`.
 - Checks run on a branch as it is, not as it would be after merging. Update a branch from `main` before merging it.
 
 **Next:** MananJ installs it. Then tag `v1` and do the practice rollback in `docs/install-and-roll-back.md`.

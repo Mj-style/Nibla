@@ -2,7 +2,7 @@ name: iPad app
 
 on:
   pull_request:
-    paths: [ios/**, scripts/package-ipa.sh, .github/workflows/ipad.yml]
+    paths: [core/**, formats/examples/**, ios/**, scripts/*.sh, .github/workflows/ipad.yml]
   push:
     branches: [main]
     tags: ["v*"]
@@ -26,12 +26,15 @@ jobs:
     # GitHub is short of Apple Silicon Macs until early 2027, and cancels jobs that wait
     # 15 minutes. Its Intel Macs have the same Xcode, build the same app and wait less.
     runs-on: macos-26-intel
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.COMMIT }}
           persist-credentials: false
+
+      - name: Build the Rust core
+        run: scripts/build-core.sh ios
 
       - name: Test on a simulated iPad Air
         run: |

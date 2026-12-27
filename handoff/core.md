@@ -12,6 +12,9 @@
 | `order.rs` | Keeps strokes and pages in order |
 | `page.rs` | A page in memory, kept as the JSON it came with |
 | `ink.rs` | Turns pen points into the shared stroke format and back |
+| [swift/](../core/swift/src/lib.rs) | Lets Swift call all of this. See [decision 6](../docs/adr/0006-swift-calls-the-core-through-uniffi.md) |
+
+When you add something to the core that the app needs, add it to `core/swift/src/lib.rs` too, with a test in `ios/NiblaCore/Tests`.
 
 **Folders and notebooks (version 5)**
 
@@ -37,13 +40,12 @@
 
 **Broken or unsure**
 
-- Swift can't call the core yet. UniFFI is the usual way, but its license is MPL-2.0, so record that first.
 - All speeds were measured on made-up ink on a cloud machine. Measure again on the iPad, where making sure data is on the disk takes longer.
 - Losing power can't be tested here. We rely on SQLite's own promise for that.
 - A library can't be opened, even to read, while the device has almost no room at all (under about 32 KB). Nothing is lost, and it opens once there is room.
 - One damaged entry stops its whole page from opening. The rest of that page is still in the database, but nothing reads it out yet.
 - PDF and image files aren't stored yet.
 
-**Next:** let Swift call the core, so versions 3 and 5 can be tried on the iPad. After that, storing PDF and image files (version 8), then search (version 24).
+**Next:** storing PDF and image files (version 8), then search (version 24).
 
 **Skills to use:** `tdd`, `diagnosing-bugs`
