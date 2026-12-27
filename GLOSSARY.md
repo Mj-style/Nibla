@@ -1,0 +1,45 @@
+# Nibla
+
+The words this project uses for writing math, checking it and calculating with it.
+
+## Notes
+
+**Library**:
+Everything one person has stored in Nibla.
+_Avoid_: Vault, workspace
+
+**Stroke**:
+One mark made between the pen touching the page and lifting off.
+_Avoid_: Path, line
+
+**Line**:
+One row of math on a page, made of **Strokes** or typed.
+_Avoid_: Row, equation
+
+## Checking
+
+**Reading**:
+The math Nibla believes a handwritten **Line** says. The writer can correct it.
+_Avoid_: OCR result, transcription
+
+**Step**:
+The move from one **Line** to the next **Line** that follows from it.
+_Avoid_: Transition
+
+**Slip**:
+A **Step** the math engine has proved wrong.
+_Avoid_: Error, mistake
+
+**Mark**:
+The small sign in the margin that shows a **Slip**.
+_Avoid_: Alert, warning
+
+**Hint**:
+The explanation shown when the writer taps a **Mark**.
+_Avoid_: Suggestion
+
+## Calculating
+
+**Answer**:
+A result Nibla calculated, shown faintly until the writer taps to keep it.
+_Avoid_: Autofill, output
