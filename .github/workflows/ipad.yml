@@ -38,18 +38,26 @@ jobs:
           (cd core && rustup toolchain install) # The version in rust-toolchain.toml.
           scripts/build-core.sh ios
 
+      # These Macs are slow. A simulator that is still starting up, or a second copy of it,
+      # makes the tests of the app time out.
+      - name: Start one simulated iPad Air
+        run: |
+          id=$(xcrun simctl list devices available -j | jq -re '.devices["com.apple.CoreSimulator.SimRuntime.iOS-26-2"][] | select(.name == "iPad Air 11-inch (M3)").udid')
+          xcrun simctl bootstatus "$id" -b
+          echo "SIMULATOR=platform=iOS Simulator,id=$id" >>"$GITHUB_ENV"
+
       # Naming the tests makes this fail if Xcode doesn't find them.
       - name: Test Swift calling the core on a simulated iPad Air
         working-directory: ios/NiblaCore
         run: |
           xcodebuild test -scheme NiblaCore -only-testing:NiblaCoreTests \
-            -destination 'platform=iOS Simulator,name=iPad Air 11-inch (M3),OS=26.2' \
+            -destination "$SIMULATOR" -parallel-testing-enabled NO \
             -derivedDataPath ../../build/core-test
 
       - name: Test the app on a simulated iPad Air
         run: |
           xcodebuild test -project ios/Nibla.xcodeproj -scheme Nibla \
-            -destination 'platform=iOS Simulator,name=iPad Air 11-inch (M3),OS=26.2' \
+            -destination "$SIMULATOR" -parallel-testing-enabled NO \
             -only-testing:NiblaUITests/SavingTests -test-iterations 6 `# TEMPORARY` \
             -derivedDataPath build/test -resultBundlePath build/test.xcresult \
             NIBLA_COMMIT="${COMMIT:0:7}"
