@@ -16,7 +16,7 @@ use crate::{Change, Error, Page, Result};
 /// How long to wait before trying again when the device can't save.
 const RETRY: Duration = Duration::from_secs(1);
 
-/// After this many pages fail in a row, the device is the problem, not the pages.
+/// After this many edits fail in a row, the device is the problem, not the pages.
 const GIVE_UP: usize = 20;
 
 /// Everything one person has stored in Nibla, kept in one folder.
@@ -52,6 +52,8 @@ struct Queue {
     sent: u64,
     /// Counts failed attempts, so that `save` can tell when one fails.
     failures: u64,
+    /// The newest edit that existed when the last failed attempt began.
+    failed_through: u64,
     trouble: Option<Error>,
     /// Someone is waiting, so try again now.
     hurry: bool,
@@ -81,7 +83,11 @@ impl Library {
     pub fn page(&self, id: Uuid) -> Result<Page> {
         // If the device is full, pages without waiting changes can still be read.
         if self.shared.queue().waiting.iter().any(|edit| edit.page == id) {
-            self.save()?;
+            let saved = self.save();
+            // An error may be about another page, which mustn't stop this one from opening.
+            if self.shared.queue().waiting.iter().any(|edit| edit.page == id) {
+                saved?;
+            }
         }
         self.shared.store().page(id)
     }
@@ -107,12 +113,14 @@ impl Library {
     pub fn save(&self) -> Result<()> {
         let mut queue = self.shared.queue();
         let (target, failures) = (queue.sent, queue.failures);
+        queue.hurry = true;
+        self.shared.news.notify_all();
         while queue.waiting.front().is_some_and(|edit| edit.number <= target) {
-            if let Some(error) = queue.trouble.clone().filter(|_| queue.failures > failures) {
+            // An attempt that began before the newest change says nothing about that change.
+            let failed = queue.failures > failures && queue.failed_through >= target;
+            if let Some(error) = queue.trouble.clone().filter(|_| failed) {
                 return Err(error);
             }
-            queue.hurry = true;
-            self.shared.news.notify_all();
             queue = self.shared.wait(queue);
         }
         Ok(())
@@ -165,6 +173,7 @@ impl Shared {
                 return;
             }
             queue.hurry = false;
+            let tried = queue.sent;
             // Everything waiting is saved in one go, so a slow disk can't fall behind.
             let batch: Vec<Arc<Edit>> = queue.waiting.iter().cloned().collect();
             drop(queue);
@@ -174,11 +183,14 @@ impl Shared {
             let mut queue = self.queue();
             queue.waiting.retain(|edit| !outcome.finished.contains(&edit.number));
             queue.rejected.extend(outcome.rejected);
-            queue.failures += u64::from(outcome.trouble.is_some());
+            if outcome.trouble.is_some() {
+                queue.failures += 1;
+                queue.failed_through = tried;
+            }
             queue.trouble = outcome.trouble;
             self.news.notify_all();
             if queue.trouble.is_some() {
-                if queue.closing {
+                if queue.closing && queue.sent == tried {
                     return;
                 }
                 let _ = self.news.wait_timeout_while(queue, RETRY, |q| !q.hurry && !q.closing);
@@ -190,20 +202,31 @@ impl Shared {
     /// one, so that a single damaged page can't stop the others from being saved.
     fn save_batch(&self, batch: &[Arc<Edit>]) -> Outcome {
         let mut outcome = Outcome::default();
-        if self.try_to_save(batch, &mut outcome).is_ok() {
-            return outcome;
+        match self.try_to_save(batch, &mut outcome) {
+            Ok(()) => return outcome,
+            // Every page would wait for the same lock, one after the other.
+            Err(Error::Busy) => {
+                outcome.trouble = Some(Error::Busy);
+                return outcome;
+            }
+            Err(_) => {}
         }
         let mut stuck = HashSet::new();
+        let mut failed_in_a_row = 0;
         for edit in batch {
             // Later edits to a stuck page must wait, or they'd be saved out of order.
             if stuck.contains(&edit.page) {
                 continue;
             }
-            if let Err(error) = self.try_to_save(std::slice::from_ref(edit), &mut outcome) {
-                outcome.trouble = Some(error);
-                stuck.insert(edit.page);
-                if stuck.len() == GIVE_UP {
-                    break;
+            match self.try_to_save(std::slice::from_ref(edit), &mut outcome) {
+                Ok(()) => failed_in_a_row = 0,
+                Err(error) => {
+                    outcome.trouble = Some(error);
+                    stuck.insert(edit.page);
+                    failed_in_a_row += 1;
+                    if failed_in_a_row == GIVE_UP {
+                        break;
+                    }
                 }
             }
         }
@@ -355,8 +378,83 @@ mod tests {
         assert!(library.save().is_err());
         assert!(library.trouble().is_some());
         assert_eq!(library.shared.queue().waiting.len(), 2, "both edits to the bad page wait, in order");
+        write_some(&library, good.id());
+        assert_eq!(count(&library, good.id()), 2, "a good page still opens");
+        drop(library);
+        assert_eq!(count(&Library::open(folder.path()).unwrap(), good.id()), 2);
+    }
+
+    #[test]
+    fn ink_sent_during_a_failing_save_is_still_tried_when_closing() {
+        let (folder, library, bad) = library_with_page();
+        let good = Page::blank("null", "{}").unwrap();
+        library.add_page(&good).unwrap();
+        damage(&folder, bad);
+        // Holding the store stops the saver after it has taken its batch.
+        let store = library.shared.store();
+        library.change(bad, vec![Change::Set { field: "bookmark".into(), json: None }]);
+        std::thread::sleep(Duration::from_millis(100));
+        write_some(&library, good.id());
+        library.shared.queue().closing = true;
+        drop(store);
         drop(library);
         assert_eq!(count(&Library::open(folder.path()).unwrap(), good.id()), 1);
+    }
+
+    #[test]
+    fn save_tries_the_newest_ink_before_giving_an_error() {
+        let (folder, library, bad) = library_with_page();
+        let good = Page::blank("null", "{}").unwrap();
+        library.add_page(&good).unwrap();
+        damage(&folder, bad);
+        let store = library.shared.store();
+        library.change(bad, vec![Change::Set { field: "bookmark".into(), json: None }]);
+        std::thread::sleep(Duration::from_millis(100));
+        write_some(&library, good.id());
+        std::thread::scope(|scope| {
+            let saving = scope.spawn(|| library.save());
+            std::thread::sleep(Duration::from_millis(100));
+            drop(store);
+            assert!(saving.join().unwrap().is_err());
+        });
+        assert!(library.shared.queue().waiting.iter().all(|edit| edit.page == bad));
+    }
+
+    #[test]
+    fn many_damaged_pages_do_not_stop_a_good_one() {
+        let (folder, library, good) = library_with_page();
+        let bad: Vec<Page> = (0..GIVE_UP + 5).map(|_| Page::blank("null", "{}").unwrap()).collect();
+        for page in &bad {
+            library.add_page(page).unwrap();
+            damage(&folder, page.id());
+        }
+        let store = library.shared.store();
+        for page in &bad {
+            library.change(page.id(), vec![Change::Set { field: "bookmark".into(), json: None }]);
+            write_some(&library, good);
+        }
+        drop(store);
+        assert!(library.save().is_err());
+        assert_eq!(count(&library, good), bad.len());
+    }
+
+    #[test]
+    fn a_locked_library_is_not_waited_for_once_per_page() {
+        let (folder, library, _) = library_with_page();
+        let pages: Vec<Page> = (0..10).map(|_| Page::blank("null", "{}").unwrap()).collect();
+        for page in &pages {
+            library.add_page(page).unwrap();
+        }
+        let lock = rusqlite::Connection::open(folder.path().join("library.sqlite")).unwrap();
+        lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+        for page in &pages {
+            write_some(&library, page.id());
+        }
+        let started = std::time::Instant::now();
+        assert_eq!(library.save(), Err(Error::Busy));
+        assert!(started.elapsed() < Duration::from_secs(6), "ten waits would last 10 seconds");
+        drop(lock);
+        library.save().unwrap();
     }
 
     #[test]

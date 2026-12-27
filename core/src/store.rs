@@ -64,7 +64,8 @@ impl Store {
             return Err(Error::Damaged("library.sqlite is missing, but library.sqlite-wal is still there".into()));
         }
         let mut db = Connection::open(&file)?;
-        db.busy_timeout(std::time::Duration::from_secs(5))?;
+        // Short, because autosave tries again by itself.
+        db.busy_timeout(std::time::Duration::from_secs(1))?;
 
         let number = |db: &Connection, name| db.pragma_query_value(None, name, |row| row.get::<_, i64>(0));
         let tables: i64 = db.query_row("SELECT count(*) FROM sqlite_schema", [], |row| row.get(0))?;
@@ -166,7 +167,7 @@ impl Store {
             let entry = tx.savepoint()?;
             match apply_edit(&entry, edit) {
                 Ok(()) => entry.commit()?,
-                Err(error @ (Error::Storage(_) | Error::Full)) => return Err(error),
+                Err(error @ (Error::Storage(_) | Error::Full | Error::Busy)) => return Err(error),
                 Err(error) => rejected.push((i, error)), // Dropping `entry` undoes this edit alone.
             }
         }
@@ -208,13 +209,17 @@ fn apply_change(db: &Connection, page: i64, change: &Change) -> Result<()> {
         Change::Add { list, entry, place } => {
             let id = entry.id().ok_or_else(|| Error::Broken("a new entry needs an id".into()))?;
             check_stroke(entry)?;
-            check_id_is_new(db, page, *list, entry, id)?;
+            if place_of(db, page, *list, id)?.is_some() {
+                return Err(Error::EntryExists(id));
+            }
+            check_id_is_free(db, page, *list, entry, id)?;
             let place = make_room(db, page, *list, *place)?;
             insert(db, page, *list, place, entry)
         }
         Change::Replace { list, entry } => {
             let id = entry.id().ok_or_else(|| Error::Broken("a changed entry needs an id".into()))?;
             check_stroke(entry)?;
+            check_id_is_free(db, page, *list, entry, id)?;
             let rows = db
                 .prepare_cached("UPDATE entry SET body = ?4 WHERE page = ?1 AND list = ?2 AND id = ?3")?
                 .execute(params![page, *list as i64, id, pack(entry.json())?])?;
@@ -250,14 +255,15 @@ fn check_stroke(entry: &Entry) -> Result<()> {
     if entry.kind() == Some("stroke") { Stroke::from_entry(entry).map(|_| ()) } else { Ok(()) }
 }
 
-/// Nothing on a page shares an id, except a typed line and the item that draws it.
-fn check_id_is_new(db: &Connection, page: i64, list: List, entry: &Entry, id: Uuid) -> Result<()> {
+/// Looks for the id in the other lists. Nothing on a page shares an id, except a
+/// typed line and the item that draws it.
+fn check_id_is_free(db: &Connection, page: i64, list: List, entry: &Entry, id: Uuid) -> Result<()> {
     let page_id: Uuid = db.prepare_cached("SELECT id FROM page WHERE num = ?1")?.query_row([page], |row| row.get(0))?;
     if id == page_id {
         return Err(Error::EntryExists(id));
     }
-    let mut find = db.prepare_cached("SELECT list, body FROM entry WHERE page = ?1 AND id = ?2")?;
-    let mut rows = find.query(params![page, id])?;
+    let mut find = db.prepare_cached("SELECT list, body FROM entry WHERE page = ?1 AND id = ?2 AND list <> ?3")?;
+    let mut rows = find.query(params![page, id, list as i64])?;
     while let Some(row) = rows.next()? {
         let other_list: i64 = row.get(0)?;
         let other = Entry::parse(&unpack(&row.get::<_, Vec<u8>>(1)?)?)?;

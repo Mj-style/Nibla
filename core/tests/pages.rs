@@ -186,6 +186,7 @@ fn changes_that_make_no_sense_are_rejected() {
         add(&there.with("id", &format!("\"{}\"", page.id())).unwrap(), Place::End),
         Change::Replace { list: List::Items, entry: there.with("width", "0").unwrap() },
         add(&stroke().with("points", r#"{"x":[1,2],"y":[1],"t":[0,1]}"#).unwrap(), Place::End),
+        add(&stroke().with("points", r#"{"x":[1],"x":[2],"y":[1],"t":[0]}"#).unwrap(), Place::End),
         set("id", Some("1")),
         set("items", Some("[]")),
         set("paper", None),
@@ -211,6 +212,7 @@ fn broken_pages_are_refused() {
         ("nibla.page", "other.page"),
         (r#""version":1"#, r#""version":0"#),
         (r#""version":1"#, r#""version":1.5"#),
+        (r#""version":1"#, r#""version":0.99999999999999999999"#),
         (r#""version":1"#, r#""version":99999999999999999999"#),
         (r#""lines":[]"#, r#""lines":{}"#),
         (r#""lines":[],"#, ""),
@@ -306,6 +308,13 @@ fn a_typed_line_shares_its_id_with_the_item_that_draws_it() {
         library.save().unwrap();
         assert!(library.take_rejected().is_empty());
         assert_eq!(library.page(page.id()).unwrap().list(List::Lines).len(), 1);
+
+        // Once the item is something else, the two may no longer share an id.
+        let id = drawn.id().unwrap();
+        let image = Entry::parse(&format!(r#"{{"kind":"image","id":"{id}"}}"#)).unwrap();
+        library.change(page.id(), vec![Change::Replace { list: List::Items, entry: image }]);
+        library.save().unwrap();
+        assert_eq!(library.take_rejected()[0].why, Error::EntryExists(id));
     }
 }
 

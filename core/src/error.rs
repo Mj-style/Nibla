@@ -25,6 +25,8 @@ pub enum Error {
     Damaged(String),
     /// The device has no room left.
     Full,
+    /// Something else is using the library.
+    Busy,
     /// The device couldn't read or write for another reason.
     Storage(String),
 }
@@ -42,6 +44,7 @@ impl fmt::Display for Error {
             Error::NotALibrary => write!(f, "this file isn't a Nibla library"),
             Error::Damaged(why) => write!(f, "something saved is damaged: {why}"),
             Error::Full => write!(f, "the device is full"),
+            Error::Busy => write!(f, "something else is using the library"),
             Error::Storage(why) => write!(f, "the device couldn't save or read: {why}"),
         }
     }
@@ -53,6 +56,7 @@ impl From<rusqlite::Error> for Error {
     fn from(error: rusqlite::Error) -> Self {
         match error.sqlite_error_code() {
             Some(rusqlite::ErrorCode::DiskFull) => Error::Full,
+            Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked) => Error::Busy,
             _ => Error::Storage(error.to_string()),
         }
     }

@@ -2,8 +2,9 @@
 
 use std::collections::BTreeMap;
 
+use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value;
+use serde_json::value::RawValue;
 use uuid::Uuid;
 
 use crate::{Entry, Error, Result, page};
@@ -142,7 +143,7 @@ fn channel(name: &str) -> Option<Channel> {
 
 /// Skips channels from a newer Nibla, so its strokes can still be drawn.
 fn known_channels<'de, D: Deserializer<'de>>(json: D) -> std::result::Result<BTreeMap<Channel, Vec<i64>>, D::Error> {
-    let all = BTreeMap::<String, Value>::deserialize(json)?;
+    let all = page::fields(<&RawValue>::deserialize(json)?.get()).map_err(D::Error::custom)?;
     let known = all.into_iter().filter_map(|(name, values)| Some((channel(&name)?, values)));
-    known.map(|(channel, values)| Ok((channel, Vec::deserialize(values).map_err(serde::de::Error::custom)?))).collect()
+    known.map(|(channel, values)| Ok((channel, serde_json::from_str(&values).map_err(D::Error::custom)?))).collect()
 }

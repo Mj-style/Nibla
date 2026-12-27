@@ -224,11 +224,16 @@ fn take_list(head: &mut Fields, list: List) -> Result<Vec<Entry>> {
 }
 
 pub(crate) fn number(head: &Fields, field: &str) -> Result<u64> {
-    let value: Option<f64> = head.get(field).and_then(|json| json.parse().ok());
-    // JSON has one kind of number, so 1.0 is a whole number too. Above 2^53,
-    // whole numbers stop being exact, and the format doesn't allow them.
-    let whole = value.filter(|n| n.fract() == 0.0 && (0.0..=9_007_199_254_740_991.0).contains(n));
-    whole.map(|n| n as u64).ok_or_else(|| Error::Broken(format!("{field} is not a whole number")))
+    // JSON has one kind of number, so 1.0 is a whole number too.
+    let whole = head.get(field).map(|json| match json.split_once('.') {
+        Some((whole, zeros)) if zeros.chars().all(|digit| digit == '0') => whole,
+        _ => json,
+    });
+    // Above 2^53, JavaScript can't hold whole numbers exactly, so the format stops there.
+    whole
+        .and_then(|text| text.parse().ok())
+        .filter(|n| *n <= 9_007_199_254_740_991)
+        .ok_or_else(|| Error::Broken(format!("{field} is not a whole number")))
 }
 
 /// Only the exact form the shared format allows, so that one id has one spelling.
