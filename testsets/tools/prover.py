@@ -51,8 +51,9 @@ def points(symbols, count=60, seed=5):
     small = [2, 3, -1, 5, -2]
     for k in range(len(small)):
         yield {s: sp.Integer(small[(k + j) % len(small)]) for j, s in enumerate(names)}
-    for _ in range(count):
-        yield {s: sp.Rational(rng.randint(-60, 60), rng.choice([7, 11, 13])) for s in names}
+    for k in range(count):
+        reach = 60 if k % 3 else 400  # some far out, for math such as sqrt(x-9)
+        yield {s: sp.Rational(rng.randint(-reach, reach), rng.choice([7, 11, 13])) for s in names}
 
 
 def show(point):

@@ -1,7 +1,7 @@
 """Checks the test PDF against its list of pages. Usage: python tools/check_pdf.py OUT.pdf
 
-pypdf reads the sizes and words. If pdftoppm is installed (part of Poppler), a few pages
-of each kind are drawn too, to see that the crosshairs are where the list says.
+pypdf reads the sizes and words. Then every page is drawn with pdftoppm, which is part
+of Poppler, to see that the crosshairs are where the list says.
 """
 import collections
 import json
@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ProcessPoolExecutor
 
 from PIL import Image
 from pypdf import PdfReader
@@ -33,7 +34,22 @@ def red_near(image, x, y):
             and not any(red((x + 8, y + d)) for d in (-5, 5)))
 
 
+def draw(path, want):
+    """Draws one page and looks for its crosshairs."""
+    n = str(want["page"])
+    with tempfile.TemporaryDirectory() as folder:
+        subprocess.run(["pdftoppm", "-cropbox", "-r", "144", "-f", n, "-l", n, "-singlefile", "-png",
+                        str(path), f"{folder}/p"], check=True)
+        image = Image.open(f"{folder}/p.png").convert("RGB")
+    bad = [f"page {n} ({want['kind']}): no crosshair at {x}, {y}" for x, y in want["marks"] if not red_near(image, x, y)]
+    if [image.width / 2, image.height / 2] != [want["width"], want["height"]]:
+        bad.append(f"page {n}: drawn at the wrong size")
+    return bad
+
+
 def main(path):
+    if not shutil.which("pdftoppm"):
+        sys.exit("pdftoppm is missing. Install Poppler first.")
     path = pathlib.Path(path)
     pages = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
     pdf = PdfReader(path)
@@ -56,23 +72,11 @@ def main(path):
     for want in pages:
         if want["code"] and found[want["code"]] != [want["page"]]:
             bad.append(f"page {want['page']}: {want['code']} is on pages {found[want['code']]}")
-    drawn = 0
-    if shutil.which("pdftoppm"):
-        kinds = collections.defaultdict(list)
-        for want in pages:
-            kinds[want["kind"], want["width"]].append(want)
-        for want in [w for group in kinds.values() for w in group[:2]]:
-            with tempfile.TemporaryDirectory() as folder:
-                n = str(want["page"])
-                subprocess.run(["pdftoppm", "-cropbox", "-r", "144", "-f", n, "-l", n, "-singlefile", "-png",
-                                str(path), f"{folder}/p"], check=True)
-                image = Image.open(f"{folder}/p.png").convert("RGB")
-            drawn += 1
-            for x, y in want["marks"]:
-                if not red_near(image, x, y):
-                    bad.append(f"page {n} ({want['kind']}): no crosshair at {x}, {y}")
+    with ProcessPoolExecutor() as pool:
+        for found_wrong in pool.map(draw, [path] * len(pages), pages, chunksize=10):
+            bad += found_wrong
     print("\n".join(bad[:40]))
-    print(f"{len(pages)} pages read, {drawn} drawn, {len(bad)} wrong")
+    print(f"{len(pages)} pages read and drawn, {len(bad)} wrong")
     sys.exit(bool(bad))
 
 

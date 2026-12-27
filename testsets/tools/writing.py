@@ -60,13 +60,13 @@ def augmented(rows):
     return rf"\left[\begin{{array}}{{{'c' * (len(rows[0]) - 1)}|c}}{body}\end{{array}}\right]"
 
 
-def tidy(latex):
+def tidy(latex, ode=False):
     """The spelling the shared line format uses: x^{2}, \\ln(x), and y(x) in an ODE."""
+    if ode and not re.search(r"\\,dx|dy\}\{y", latex):  # dy/y = 2x dx is separated, so y stays bare
+        latex = re.sub(r"(?<![d\\])y'*(?![a-z('])", lambda m: m.group() + "(x)", latex)
     latex = re.sub(r"\^([A-Za-z0-9])", r"^{\1}", latex)
     latex = re.sub(r"(\\(?:int|sum))_([A-Za-z0-9])", r"\1_{\2}", latex)
     latex = re.sub(r"(\\(?:ln|sin|cos|tan)(?:\^\{\w+\})?) ([a-z0-9]+)", r"\1(\2)", latex)
-    if re.search(r"y'|\\frac\{d\}\{dx\}\\left\[.*y", latex) and not latex.startswith("y''="):
-        latex = re.sub(r"(?:(?<![a-z\\])|(?<=x))y'*(?![('])", lambda m: m.group() + "(x)", latex)
     return latex
 
 

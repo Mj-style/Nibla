@@ -55,7 +55,7 @@ def arithmetic(r):
     return value_problem("arithmetic", r.choice([
         rf"{over(a, b)}+{over(c, d)}\cdot {e}", rf"({a}-{b})^2-{c}\cdot {d}", rf"{over(a, b)}\div {over(c, d)}",
         rf"-{a}^2+{b}({c}-{d})", rf"2^{{-{min(a, 6)}}}+{over(b, c)}", rf"\sqrt{{{a * a * b}}}",
-        rf"{over(f'{a}+{b}', f'{c}+{d}')}-{e}", rf"{a}-({b}-({c}-{d}))", rf"|{a}-{b}{c}|\cdot {d}",
+        rf"{over(f'{a}+{b}', f'{c}+{d}')}-{e}", rf"{a}-({b}-({c}-{d}))", rf"|{a}-{b * c}|\cdot {d}",
         rf"0.{a}{b}+{over(c, 4)}", rf"\frac{{{min(a, 7)}!}}{{{b}}}", rf"\sqrt[3]{{{a ** 3}}}\cdot {over(b, c)}"]))
 
 
@@ -161,7 +161,7 @@ def integrand(r):
     ax = times(a, "x")
     return r.choice([
         f"({poly([nz(r), nz(r), nz(r)])})", rf"\sin({ax})", rf"\cos({ax})", f"e^{{-{ax}}}", rf"x\sin({ax})",
-        rf"xe^{{{ax}}}", rf"x^2e^{{{ax}}}", over(a, f"x+{b}"), over(1, f"x^2+{a * a}"), rf"x(x^2+{a})^{n}",
+        rf"xe^{{{ax}}}", rf"x^2e^{{{ax}}}", over(a, f"x+{b}"), over(1, f"x^2+{a * a}"), f"x(x^2+{a})^{max(n, 2)}",
         rf"\sin^2({ax})", over("x", f"x^2+{a}"), rf"x^2\cos({ax})", over(1, rf"\sqrt{{x+{b}}}"),
         over(1, f"(x+{a})(x+{a + b})"), r"\ln({})".format(poly([a, b])), rf"e^{{x}}\sin({ax})", rf"\cos^3({ax})"])
 
@@ -189,7 +189,7 @@ def definite(r):
     f = integrand(r)
     low = r.choice([0, 0, 1])
     high = r.choice([low + 1, low + 2, r"\pi"] if "sin" in f or "cos" in f else [low + 1, low + 2, low + 3])
-    if r.random() < .12 and "e^{-" in f:
+    if "e^{-" in f or f.startswith(r"\frac{1}{x^2+"):
         high = r"\infty"
     latex = rf"\int_{{{low}}}^{{{high}}} {f}\,dx"
     answer = sp.simplify(read(latex).doit())
@@ -203,13 +203,14 @@ def definite(r):
 def graph(r):
     a, b, k = nz(r, 1, 4), nz(r), nz(r, 1, 3)
     kx = times(k, "x")
+    waves = "" if a == 1 else str(a)
     f, breaks = r.choice([
         (poly([nz(r, -3, 3), b]), []), (poly([nz(r, -2, 2), b, nz(r)]), []), (poly([1, 0, -a, nz(r, -3, 3)]), []),
-        (rf"{a}\sin({kx})", []), (rf"\cos({kx})+{a}", []), (f"e^{{-{kx}}}", []), (rf"\ln(x+{a})", [-a]),
-        (rf"\sqrt{{x+{a}}}", [-a]), (over(a, poly([1, -b])), [b]), (rf"|{poly([k, b])}|", []),
-        (over("x", f"x^2+{a}"), []), (over("x^2", poly([1, 0, -a * a])), [-a, a]), (rf"x\sin({kx})", []),
-        (rf"e^{{-x^2}}\cos({kx})", []), (rf"\arctan({kx})", []), (r"\tan x", ["pi/2 + n*pi"]),
-        (rf"\frac{{\sin({kx})}}{{x}}", [0])])
+        (rf"{waves}\sin({kx})", []), (rf"\cos({kx})+{a}", []), (f"e^{{-{kx}}}", []), (rf"\ln(x+{a})", [("asymptote", -a)]),
+        (rf"\sqrt{{x+{a}}}", [("end", -a)]), (over(a, poly([1, -b])), [("asymptote", b)]), (rf"|{poly([k, b])}|", []),
+        (over("x", f"x^2+{a}"), []), (over("x^2", poly([1, 0, -a * a])), [("asymptote", -a), ("asymptote", a)]), (rf"x\sin({kx})", []),
+        (rf"e^{{-x^2}}\cos({kx})", []), (rf"\arctan({kx})", []), (r"\tan x", [("asymptote", r"\frac{\pi}{2}+n\pi")]),
+        (rf"\frac{{\sin({kx})}}{{x}}", [("hole", 0)])])
     e = read(f)
     points = []
     for n in range(-40, 41):
@@ -220,7 +221,7 @@ def graph(r):
             v = sp.nan
         points.append([str(at), str(v) if v.is_real and v.is_finite else None])
     return {"topic": "graph", "ask": "graph", "latex": f"y={f}", "window": {"x": [-10, 10], "y": [-10, 10]},
-            "breaks": [str(v) for v in breaks], "points": points}
+            "breaks": [{"kind": kind, "x": str(at)} for kind, at in breaks], "points": points}
 
 
 # Version 27
@@ -261,12 +262,14 @@ def series(r):
 
 
 def eigen(r):
-    n = r.choice([2, 2, 3])
-    if r.random() < .6:
+    n = r.choice([2, 3])
+    if n == 3 or r.random() < .4:
         p = random_matrix(r, n, n, -2, 2)
-        if abs(p.det()) != 1:
-            return None
+        while abs(p.det()) != 1:
+            p = random_matrix(r, n, n, -2, 2)
         d = sp.diag(*[r.randint(-4, 5) for _ in range(n)])
+        if r.random() < .4:
+            d[1, 1] = d[0, 0]
         if r.random() < .3 and d[0, 0] == d[1, 1]:
             d[0, 1] = 1
         m = p * d * p.inv()
@@ -276,8 +279,8 @@ def eigen(r):
         return None
     pairs = []
     for value, times_, vectors in m.eigenvects():
-        pairs.append({"value": str(sp.nsimplify(value)), "multiplicity": int(times_),
-                      "vectors": [[str(sp.simplify(v)) for v in vec] for vec in vectors]})
+        pairs.append({"value": tidy(exact(sp.nsimplify(value))), "multiplicity": int(times_),
+                      "vectors": [[tidy(exact(sp.simplify(v))) for v in vec] for vec in vectors]})
     return {"topic": "eigen", "ask": "eigenvalues-and-eigenvectors", "latex": tex(m), "eigen": pairs}
 
 
@@ -383,13 +386,13 @@ BANKS = [
 ]
 
 
-def spell(value):
+def spell(value, ode):
     """tidy() for every piece of LaTeX in a problem."""
     if isinstance(value, str):
-        return tidy(value)
+        return tidy(value, ode)
     if isinstance(value, dict):
-        return {k: spell(v) for k, v in value.items()}
-    return [spell(v) for v in value]
+        return {k: spell(v, ode) for k, v in value.items()}
+    return [spell(v, ode) for v in value]
 
 
 def make(name, version, makers, seed):
@@ -405,7 +408,7 @@ def make(name, version, makers, seed):
             if p is None or (key := p.get("latex", p.get("question"))) in seen:
                 continue
             seen.add(key)
-            p.update({k: spell(p[k]) for k in ("latex", "answer", "general", "matrix", "coefficients") if k in p})
+            p.update({k: spell(p[k], maker is ode) for k in ("latex", "answer", "general", "matrix", "coefficients") if k in p})
             kept += 1
             out.append({"id": f"{name}-{len(out) + 1:03}", "version": version, **p})
     return out

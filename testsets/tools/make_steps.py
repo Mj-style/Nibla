@@ -88,8 +88,13 @@ def letters(latex):
 
 def draw(template, rng):
     relation, before, after, slips, *given = template(rng)
-    slips = [tuple(tidy(t) if k else t for k, t in enumerate(slip)) for slip in slips]
-    return relation, tidy(before), tidy(after), slips, [tidy(g) for g in given[0]] if given else []
+    ode = relation in ("ode", "characteristic")
+
+    def spelled(latex):
+        return tidy(latex, ode)
+
+    slips = [tuple(spelled(t) if k else t for k, t in enumerate(slip)) for slip in slips]
+    return relation, spelled(before), spelled(after), slips, [spelled(g) for g in given[0]] if given else []
 
 
 def make(name, version, templates, correct, slips, seed):
@@ -97,9 +102,11 @@ def make(name, version, templates, correct, slips, seed):
     algebra = version in (16, 25)
     seen, out = set(), []
     for verdict, wanted in (("holds", correct), ("slip", slips)):
-        kept = tried = 0
+        kept = tried = turn = 0
         while kept < wanted:
-            template = templates[tried % len(templates)]
+            # Each template gets 10 tries at its turn, so a fussy one still gets its share.
+            template = templates[turn // 10 % len(templates)]
+            turn += 1
             tried += 1
             if tried > 60 * wanted:
                 raise SystemExit(f"{name}: templates ran out at {kept} {verdict} steps")
@@ -127,6 +134,7 @@ def make(name, version, templates, correct, slips, seed):
                     continue
             seen.add((first, second, *given))
             kept += 1
+            turn += -turn % 10
             sign = "=" if rule in CONTINUES else ""
             record = {"id": f"{name}-{'c' if verdict == 'holds' else 's'}{kept:03}", "version": version,
                       "topic": topic.replace("_", "-"), "rule": rule}

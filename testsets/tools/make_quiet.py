@@ -15,18 +15,19 @@ Run make_steps.py first, because this uses the correct algebra steps it saved.
 """
 import json
 import random
+import re
 from fractions import Fraction as F
 
 from make_steps import ROOT, proof_of, step_of, write
 from prover import Undecided, judge
-from reader import TOKEN, ReadError
+from reader import TOKEN, ReadError, read
 from steps_algebra import nz
 from writing import num, poly, tidy, times
 
 # written, read as
 LOOKALIKES = [("1", "7"), ("7", "1"), ("5", "s"), ("2", "z"), ("z", "2"), ("6", "b"), ("9", "g"), ("0", "6"),
               ("4", "9"), ("9", "4"), ("3", "8"), ("8", "3"), ("+", "t"), ("t", "+"), ("x", "y"), ("5", "6"),
-              ("-", "="), ("a", "9"), ("n", "m"), ("1", "l"), ("+", "-")]
+              ("-", "="), ("a", "9"), ("n", "m"), ("1", "l")]
 
 
 # Correct work that looks like a slip. Each function returns
@@ -113,17 +114,17 @@ TRAPS = [split_cases, split_product, dropped_extra_root, dropped_negative_length
 
 def slip_without_equals(r):
     a, b = nz(r, 2, 9), nz(r)
-    return [f"{a}({poly([1, b])})"], poly([a, b]), "expansion", f"={poly([a, a * b])}"
+    return [f"{a}({poly([1, b])})"], poly([a, b]), "expansion", f"={poly([a, a * b])}", {}
 
 
 def wrong_after_putting_in(r):
     b, at = nz(r), nz(r, 3, 6)
-    return [poly([1, 0, b])], f"={2 * at}{b:+d}", "arithmetic", f"={at * at}{b:+d}"
+    return [poly([1, 0, b])], f"={2 * at}{b:+d}", "arithmetic", f"={at * at}{b:+d}", {"x": str(at)}
 
 
 def wrong_intercept(r):
     m, b = nz(r, 2, 9), nz(r)
-    return [f"y={poly([m, b])}"], f"{times(m, 'x')}={b}", "moved-term", f"{times(m, 'x')}={-b}"
+    return [f"y={poly([m, b])}"], f"{times(m, 'x')}={b}", "moved-term", f"{times(m, 'x')}={-b}", {"y": "0"}
 
 
 MISSES = [slip_without_equals, wrong_after_putting_in, wrong_intercept]
@@ -159,10 +160,10 @@ def trap(name, k, before, after, tempting, context):
     return out
 
 
-def miss(name, k, before, after, reason, fix):
+def miss(name, k, before, after, reason, fix, put_in):
     out = {"id": f"{name}-{k:02}", "version": 16, "topic": name}
     out["step"] = step_of(out["id"], tidy(before[0]), tidy(after))
-    return {**out, "verdict": "slip", "must_catch": False, "reason": reason, "fix": tidy(fix)}
+    return {**out, "verdict": "slip", "must_catch": False, "reason": reason, "fix": tidy(fix), "put_in": put_in}
 
 
 def load(name):
@@ -201,7 +202,7 @@ def new_problems(rng, steps, wanted):
 
 
 def pieces(latex):
-    """The line cut at every point where the pen could pause and leave readable LaTeX."""
+    """The line cut at every point where the pen could pause and leave something a reader could write down."""
     cuts, depth = [], 0
     for m in TOKEN.finditer(latex):
         t = m.group()
@@ -209,7 +210,18 @@ def pieces(latex):
         if depth == 0 and not t.startswith("\\"):
             digits = range(m.start() + 1, m.end() + 1) if t[0].isdigit() else [m.end()]
             cuts += digits
-    return [latex[:c] for c in cuts if c < len(latex)]
+    return [latex[:c] for c in cuts if c < len(latex) and complete(latex[:c])]
+
+
+def complete(latex):
+    """Whether a line is whole apart from what comes after a final +, - or =."""
+    start = latex[:-1] if latex[-1] in "+-=" else latex
+    for side in re.split(r"\\lor|\\le|\\ge|[=<>]", start):
+        try:
+            read(side.replace(r"\pm", "+"))
+        except ReadError:
+            return False
+    return True
 
 
 def half_written(rng, steps, wanted):
@@ -249,7 +261,8 @@ def misread(rng, steps, wanted):
         i += len(s["sign"])
         out.append({"topic": "misread", "rule": s["rule"], "step": [s["before"], s["sign"] + after],
                     "verdict": "unsure", "expect": "ask", "written": s["sign"] + s["after"],
-                    "symbol": {"at": [i, i + 1], "written": written, "read_as": read_as}, "looks_like": looks})
+                    "symbol": {"at": [i, i + 1], "written": written, "read_as": read_as, "score": 0.5,
+                               "others": [{"latex": written, "score": 0.4}]}, "looks_like": looks})
     return out
 
 
@@ -257,8 +270,8 @@ def main():
     rng = random.Random("1-stay-quiet")
     steps = load("algebra-signs") + load("algebra-equations")
     simple = [s for s in steps if r"\begin" not in s["before"] + s["after"]]
-    out = fill(rng, TRAPS, 140, trap)
-    for version, group in [(17, half_written(rng, simple, 150)), (19, misread(rng, simple, 210)),
+    out = fill(rng, TRAPS, 150, trap)
+    for version, group in [(17, half_written(rng, simple, 150)), (19, misread(rng, simple, 200)),
                            (17, new_problems(rng, simple, 100))]:
         for k, s in enumerate(group, 1):
             name = f"{s['topic']}-{k:03}"

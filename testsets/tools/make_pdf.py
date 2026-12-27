@@ -9,7 +9,7 @@ several paper sizes. OUT.json lists what each page should look like:
 - "marks", the centers of the printed crosshairs, from the top left of the page as shown.
   Ink drawn on them must still be on them after export
 
-The PDF is 35 MB, so it isn't kept in the repository. The same command always makes the same file.
+The PDF is 32 MB, so it isn't kept in the repository. The same command always makes the same file.
 """
 import hashlib
 import io
@@ -20,12 +20,14 @@ import random
 import sys
 
 from PIL import Image, ImageDraw, ImageFont
+from reportlab import rl_config
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 
 PAGES = 500
+VERA = next(p for folder in rl_config.TTFSearchPath if (p := pathlib.Path(folder) / "Vera.ttf").exists())
 LETTER, A4, A5, A3 = (612, 792), (595, 842), (420, 595), (842, 1191)
 CHAPTERS = ["Lines and slopes", "Quadratics", "Systems of equations", "Matrices", "Limits", "Derivatives", "Integrals",
             "Series", "Vectors", "Surfaces", "Double integrals", "First order equations", "Second order equations",
@@ -128,7 +130,7 @@ def scan(rng, n):
     w, h = 1700, 2200
     page = Image.new("L", (w, h), 238)
     draw = ImageDraw.Draw(page)
-    font = ImageFont.load_default(34)
+    font = ImageFont.truetype(VERA, 27)
     for k in range(38):
         draw.text((190, 200 + k * 48), sentence(rng)[:74], fill=45, font=font)
     draw.text((760, 2090), f"scan {n}", fill=45, font=font)

@@ -19,8 +19,12 @@ const fail = (what) => {
   if (failed <= 30) console.log(what);
 };
 
-const { folders, notebooks } = json('library.json');
-const folderIds = new Set(folders.map((f) => f.id));
+const { folders, notebooks, starred_pages: starred, trashed_pages: thrown } = json('library.json');
+const folderIds = new Map(folders.map((f) => [f.id, f]));
+const inTrash = (folder) => {
+  for (let f = folderIds.get(folder); f; f = folderIds.get(f.parent)) if (f.trashed) return true;
+  return false;
+};
 for (const f of folders) if (f.parent && !folderIds.has(f.parent)) fail(`folder ${f.name} is inside a missing folder`);
 const owner = new Map();
 const byFile = new Map();
@@ -32,6 +36,9 @@ for (const book of notebooks) {
     owner.set(id, book);
   }
 }
+
+for (const id of [...starred, ...thrown]) if (!owner.has(id)) fail(`page ${id} is starred or in the trash, but in no notebook`);
+const gone = new Set(thrown);
 
 const words = (text) => new Set(text.toLowerCase().match(/[\p{L}\p{N}\p{M}_]+/gu) ?? []);
 const searches = json('searches.json').map((s) => ({ ...s, wanted: s.search.toLowerCase().split(' '), kept: [], trash: 0 }));
@@ -64,12 +71,12 @@ for (const name of readdirSync(dir).filter((f) => f.startsWith('pages-')).sort()
     }
     strokes += page.items.length;
     if (count % Number(every) === 0) for (const p of pageProblems(page)) fail(`page ${page.id}: ${p}`);
-    look(`page ${page.id}`, `${pdfText.get(page.id) ?? ''} ${page.bookmark?.note ?? ''}`, book.trashed);
+    look(`page ${page.id}`, `${pdfText.get(page.id) ?? ''} ${page.bookmark?.note ?? ''}`, gone.has(page.id) || book.trashed || inTrash(book.folder));
     count += 1;
   }
 }
 if (seen.size !== owner.size) fail(`${owner.size} pages listed, ${seen.size} saved`);
-for (const book of notebooks) look(`notebook ${book.id}`, book.title, book.trashed);
+for (const book of notebooks) look(`notebook ${book.id}`, book.title, book.trashed || inTrash(book.folder));
 
 for (const s of searches) {
   const found = s.kept.sort();

@@ -8,9 +8,12 @@ It writes:
   100,000 real pages would take gigabytes, so give this text straight to the search index
 - searches.json: searches, and exactly which pages they must find
 
+Something is in the trash if it, its notebook or any folder around it was thrown away.
+
 It covers the awkward cases too: an empty notebook, an empty folder, two notebooks with the
-same name, titles in other alphabets, endless whiteboards, and a 200-page notebook full of ink.
-Most other pages have only a little ink. About 1 in 100 is a full page of handwriting.
+same name, titles in other alphabets, endless whiteboards, and a 200-page notebook full of
+ink (shorter in libraries under 2,000 pages). Most other pages have only a little ink. About
+1 in 100 is a full page of handwriting.
 
 The same command always makes the same library.
 """
@@ -58,6 +61,26 @@ WEIGHTS = list(itertools.accumulate(1 / (k + 3) for k in range(len(WORDS))))
 
 def text(rng, n):
     return " ".join(rng.choices(WORDS, cum_weights=WEIGHTS, k=n))
+
+
+def printed(rng, n):
+    """Text as a book has it: capitals, commas, full stops and now and then an accent or a hyphen."""
+    out = []
+    for w in text(rng, n).split():
+        r = rng.random()
+        if not out or out[-1].endswith("."):
+            w = w.capitalize()
+        elif r < 0.02:
+            w = w.upper()
+        elif r < 0.03:
+            w = w.replace("e", "\u00e9").replace("o", "\u00f6")
+        out.append(w + (rng.choice((",", ",", ".", ";")) if r > 0.85 else ""))
+    return " ".join(out)
+
+
+def rare_word(k):
+    """A word that is on one PDF page only."""
+    return "qu" + "".join("bdfgklmnpr"[int(d)] + "aeiou"[int(d) // 2] for d in str(k))
 
 
 def new_id(rng):
@@ -122,9 +145,9 @@ def make_notebook(plan):
     for n in range(1, plan["length"] + 1):
         if plan["file"]:
             paper = {"kind": "file", "file": plan["file"], "page": n}
-            pdf.append({"file": plan["file"], "page": n, "text": text(rng, rng.randint(120, 320))})
+            pdf.append({"file": plan["file"], "page": n, "text": printed(rng, rng.randint(120, 320))})
         pages.append(make_page(rng, paper, plan["full"] or rng.random() < 0.008, plan["board"]))
-    return plan, pages, pdf
+    return plan, pages, pdf, [rng.random() < 0.01 for _ in pages], [rng.random() < 0.005 for _ in pages]
 
 
 def plan_library(total):
@@ -143,6 +166,10 @@ def plan_library(total):
         folders.append({"id": new_id(rng), "name": f"Level {depth}", "color": COLORS[0],
                         "parent": folders[-1]["id"] if depth > 1 else None})
     folders.append({"id": new_id(rng), "name": "Empty folder", "color": COLORS[1], "parent": None})
+    for f in folders:
+        f["trashed"] = False
+    # One folder with folders inside it, thrown away whole.
+    next(f for f in folders if f["name"] == "Chemistry")["trashed"] = True
     homes = [f["id"] for f in folders[:-1]] + [None]
 
     def notebook(title, length, **more):
@@ -192,6 +219,8 @@ def make_searches(index, rng):
     picks = {"one": [w for n, w in by_count if n == 1], "some": [w for n, w in by_count if 5 <= n <= 60],
              "many": [w for n, w in by_count if 300 <= n <= 3000], "very many": [w for n, w in by_count[-20:]]}
     queries = [(kind, w) for kind, words in picks.items() for w in rng.sample(words, min(20, len(words)))]
+    rare = [w for n, w in by_count if n == 1 and w.startswith("qu")]
+    queries += [("one page of a PDF", w) for w in rng.sample(rare, min(20, len(rare)))]
     queries += [("two words", f"{a} {b}") for a, b in zip(rng.choices(WORDS[:300], k=20), rng.choices(WORDS[:2000], k=20))]
     queries += [("title", t) for t in ("Übung", "матрицы", "数学ノート", "FULL OF INK", "same name")]
     queries += [("nothing", w) for w in ("zzqqxx", "wxyzzy", "qqqq")]
@@ -221,13 +250,22 @@ def main():
         old.unlink()
     folders, plans = plan_library(args.pages)
     index, books, count, out = Index(), [], 0, None
+    starred, thrown, pdf_count = [], [], 0
+    above = {f["id"]: f for f in folders}
+
+    def in_trash(folder):
+        return folder is not None and (above[folder]["trashed"] or in_trash(above[folder]["parent"]))
+
     # mtime=0 keeps the date out of the file, so the same command makes the same bytes.
     def open_file(name):
         return gzip.GzipFile(args.out / name, "wb", compresslevel=3, mtime=0)
 
     with ProcessPoolExecutor() as pool, open_file("pdf-text.jsonl.gz") as pdf_out:
-        for plan, pages, pdf in pool.map(make_notebook, plans, chunksize=4):
+        for plan, pages, pdf, stars, trash in pool.map(make_notebook, plans, chunksize=4):
+            gone = plan["trashed"] or in_trash(plan["folder"])
             for k, page in enumerate(pages):
+                starred += [page["id"]] * stars[k]
+                thrown += [page["id"]] * trash[k]
                 if count % PAGES_PER_FILE == 0:
                     if out:
                         out.close()
@@ -235,16 +273,20 @@ def main():
                 out.write((dump(page) + "\n").encode())
                 count += 1
                 if pdf:
+                    if pdf_count % 100 == 0:
+                        pdf[k]["text"] += f" {rare_word(pdf_count)}."
+                    pdf_count += 1
                     pdf_out.write((dump(pdf[k]) + "\n").encode())
                 where = f"page {page['id']}"
                 index.add(where, " ".join([pdf[k]["text"] if pdf else "", page.get("bookmark", {}).get("note", "")]),
-                          plan["trashed"])
-            index.add(f"notebook {plan['id']}", plan["title"], plan["trashed"])
+                          gone or trash[k])
+            index.add(f"notebook {plan['id']}", plan["title"], gone)
             books.append({k: plan[k] for k in ("id", "title", "folder", "tags", "starred", "trashed", "file")}
                          | {"pages": [p["id"] for p in pages]})
     if out:
         out.close()
-    (args.out / "library.json").write_text(dump({"folders": folders, "notebooks": books}), encoding="utf-8")
+    (args.out / "library.json").write_text(
+        dump({"folders": folders, "notebooks": books, "starred_pages": starred, "trashed_pages": thrown}), encoding="utf-8")
     searches = make_searches(index, random.Random(SEED))
     (args.out / "searches.json").write_text(
         "[\n" + ",\n".join(map(dump, searches)) + "\n]\n", encoding="utf-8", newline="\n")

@@ -27,7 +27,7 @@ def d_poly(r):
 
 
 def d_function(r):
-    a, b, n, m = nz(r), nz(r), r.randint(2, 7), r.randint(2, 4)
+    a, b, n, m = nz(r), nz(r), r.randint(5, 8), r.randint(2, 4)
     f = terms((a, power("x", n)), (b, power("x", m)))
     return "derivative-of", f"f(x)={f}", f"f'(x)={terms((a * n, power('x', n - 1)), (b * m, power('x', m - 1)))}", [
         ("power-not-lowered", f"f'(x)={terms((a * n, power('x', n)), (b * m, power('x', m - 1)))}")]
@@ -107,7 +107,7 @@ def d_root(r):
     a, b = nz(r, 1, 9), nz(r)
     inside = poly([a, b])
     return "same-value", d(rf"\sqrt{{{inside}}}"), over(a, rf"2\sqrt{{{inside}}}"), [
-        ("missed-chain-rule", over(1, rf"2\sqrt{{{inside}}}") if a > 1 else over(1, rf"\sqrt{{{inside}}}"))]
+        ("missed-chain-rule", over(1, rf"2\sqrt{{{inside}}}")) if a > 1 else ("lost-the-half", over(1, rf"\sqrt{{{inside}}}"))]
 
 
 def d_negative_power(r):
@@ -121,7 +121,7 @@ def d_inverse(r):
     ax = times(a, "x")
     sq = times(a * a, "x^2")
     return "same-value", d(rf"\arctan({ax})"), over(a, f"1+{sq}"), [
-        ("flipped-sign", over(a, f"1-{sq}")), ("missed-chain-rule", over(a, f"1+{times(a, 'x^2')}") if a > 1 else over(1, "1+x"))]
+        ("flipped-sign", over(a, f"1-{sq}")), ("power-missed-the-number", over(a, f"1+{times(a, 'x^2')}")) if a > 1 else ("lost-the-square", over(1, "1+x"))]
 
 
 def d_tidy(r):
@@ -188,7 +188,7 @@ def i_log(r):
     body = rf"\ln|{poly([1, b])}|"
     return "antiderivative", i(over(a, poly([1, b]))), f"{times(a, body)}+C", [
         ("flipped-sign", f"{times(-a, body)}+C"), ("missing-constant", times(a, body)),
-        ("used-the-power-rule", f"{over(-a, f'({poly([1, b])})^2')}+C")]
+        ("differentiated-instead", f"{over(-a, f'({poly([1, b])})^2')}+C")]
 
 
 def i_constants_differ(r):
@@ -350,9 +350,8 @@ def o_exponentiate(r):
 
 
 def o_integrating_factor(r):
-    a, k, b = nz(r), nz(r), nz(r)
-    if a + k == 0:
-        k = -k
+    a, b = nz(r), nz(r)
+    k = nz(r, skip=(a, -a))
     left = f"y'{'+' if a > 0 else '-'}{times(abs(a), 'y')}"
     f = f"e^{{{times(a, 'x')}}}"
     return "ode", f"{left}={times(b, f'e^{{{times(k, "x")}}}')}", \
@@ -418,7 +417,7 @@ def o_complex(r):
     before = terms((1, "y''"), (-2 * a, "y'"), (a * a + w * w, "y")) + "=0"
     good = rf"y={e}(C_1\cos({wx})+C_2\sin({wx}))"
     return "ode", before, good, [("wrong-kind-of-solution", f"y=C_1e^{{{times(w + a, 'x')}}}+C_2e^{{{times(a - w, 'x')}}}")
-                                 if a != w else ("wrong-kind-of-solution", f"y=C_1e^{{{times(2 * w, 'x')}}}+C_2")]
+                                 if abs(a) != w else ("wrong-kind-of-solution", f"y=C_1e^{{{times(2 * w, 'x')}}}+C_2")]
 
 
 def o_start(r):
