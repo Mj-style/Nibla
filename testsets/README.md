@@ -85,7 +85,7 @@ These are too big for the repository. The commands below make the same files eac
 | --- | --- | --- | --- |
 | 500-page PDF, 32 MB | 8, 9 | `python tools/make_pdf.py test-book-500.pdf` | `python tools/check_pdf.py test-book-500.pdf` |
 | 100,000-page library, 136 MB | 24 | `python tools/make_library.py library` | `node tools/check-library.mjs library` |
-| 10,000-page library, 31 MB | 5, 15 | `python tools/make_library.py library --pages 10000` | The same |
+| 10,000-page library, 27 MB | 5, 15 | `python tools/make_library.py library --pages 10000` | The same |
 
 - **The PDF** has dense graphs, full-page scans, and sideways, rotated and cropped pages. Crosshairs are printed at known places on every page. For version 9, draw ink on them, export, and see whether it's still on them in other readers. The start of `make_pdf.py` explains the list that comes with it.
 - **The library** comes with searches and exactly which pages each must find. A search finds a page or notebook when every word matches a whole word there. Capitals don't matter, but accents do. Trash is counted apart, because whether search should show it isn't decided. Page order, folders, tags, stars and trash are in `library.json`, which is our own layout until the core team settles theirs. It also has a 200-page notebook full of ink, for scrolling in version 4.

@@ -19,5 +19,5 @@ Check and record a license here before adding any code, model or dataset.
 | pypdf 7.4.2 | Checks the test PDF | BSD-3-Clause | Checked in the installed package, 2026-12-27 |
 | charset-normalizer, pluggy, iniconfig | Installed along with ReportLab and pytest | MIT | Checked in the installed packages, 2026-12-27 |
 | Pygments, packaging | Installed along with pytest | BSD-2-Clause, and Apache-2.0 or BSD-2-Clause | Checked in the installed packages, 2026-12-27 |
-| Poppler | Draws PDF pages in one check. Not installed by our code or shipped | GPL | From its project page |
+| Poppler | Draws PDF pages in one check. Not installed by our code or shipped | GPL-2.0 or later | Checked in the Ubuntu package, 2026-12-27 |
 | Test sets in `testsets/` | Tests only | Apache-2.0, ours | Generated for Nibla. No textbook or dataset was copied |
