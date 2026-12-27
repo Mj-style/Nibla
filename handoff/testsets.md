@@ -14,6 +14,7 @@
 **Broken or unsure:**
 
 - The steps are generated, so they only cover mistakes we thought of. Add real ones from homework when we have them.
+- `check.py` can't tell when a slip has the wrong `mistake` name but a name that exists, or when a physics formula is swapped for another with the same unit. The saved ones were read through by reviewers.
 - `library.json` is our own layout. Change `make_library.py` once the core team settles how a library is stored.
 - These still need real material that a program can't make: drawn shapes (version 11), handwriting (13, 26 and 48), homework (14), photos (23), and Goodnotes and Notability notebooks (47).
 

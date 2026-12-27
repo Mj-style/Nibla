@@ -8,15 +8,17 @@ import json
 import pathlib
 import re
 import sys
+import uuid
 from concurrent.futures import ProcessPoolExecutor
 from fractions import Fraction as F
 
 import mpmath as mp
 import sympy as sp
 
-from make_steps import CONTINUES, REASONS, proof_of
+from make_quiet import verdict
+from make_steps import CONTINUES, REASONS, SETS, proof_of
 from physics import CONSTANTS
-from prover import holds, judge, solutions
+from prover import holds, judge, reversible, solutions
 from reader import read, read_line, symbol
 
 ROOT = pathlib.Path(__file__).parent.parent
@@ -283,7 +285,7 @@ def check_vectors(p):
     want = {"N": size([x + y for x, y in zip(a, b)]), "J": dot, "rad": mp.acos(dot / size(a) / size(b)), "N m": size(turn)}
     need(p["unit"] in want and close(want[p["unit"]], mp.mpf(p["decimal"]), 8), "the numbers in the question disagree")
     word = {"N": "total force", "J": "work", "rad": "radians", "N m": "torque"}[p["unit"]]
-    need(word in p["question"] and p.get("vector", turn) == turn, "wrong unit or vector")
+    need(word in p["question"] and p.get("vector") == (turn if p["unit"] == "N m" else None), "wrong unit or vector")
 
 
 UNITS = {  # which unit goes with which formula
@@ -333,6 +335,8 @@ def check_problem(p):
             need(close(answer(b) - answer(a), mp.mpf(c["value"])), "answer changes differently")
     elif topic == "graph":
         f = numeric(read(p["latex"].removeprefix("y=")), [symbol("x")])
+        need([F(t) for t, _ in p["points"]] == [F(k, 4) for k in range(-40, 41)], "should have a point every quarter from -10 to 10")
+        need(p["window"] == {"x": [-10, 10], "y": [-10, 10]}, "wrong window")
         for t, v in p["points"]:
             try:
                 got = f(mp.mpf(F(t).numerator) / F(t).denominator)
@@ -414,9 +418,62 @@ def check_row_note(s):
         need(done == read(s["fix"]), "the fix is not what the note says")
 
 
+# What else each kind of trap must save. Without it, some of these really would be slips.
+TRAP_FIELDS = {
+    "split-cases": {"beside", "tempting"}, "split-product": {"beside", "tempting"},
+    "dropped-extra-root": {"earlier", "tempting"}, "dropped-negative-length": {"earlier", "tempting"},
+    "looked-up-value": {"higher_on_the_page", "tempting"}, "real-root-only": set(), "rounded": set(),
+    "note-beside-work": set(), **dict.fromkeys(("intercept", "inverse-function", "expression-to-equation", "carried-on",
+                                                "new-letter", "put-a-number-in"), {"tempting"}),
+}
+
+
+def check_trap(topic, before, after, s):
+    """Whether the new line is the kind of correct work its topic names."""
+    x, y = symbol("x"), symbol("y")
+    if topic in ("expression-to-equation", "note-beside-work"):
+        if topic == "note-beside-work":
+            read_line(before)
+            read(after)
+        else:
+            read(before)
+            need(after == f"{before}=0", "not the same expression set to 0")
+    elif topic == "put-a-number-in":
+        gap = read(before) - read(after.removeprefix("="))
+        need(after.startswith("=") and any(v.is_rational for v in sp.solve(gap, x)), "no number put in gives this")
+    elif topic == "looked-up-value":
+        point = {}
+        for line in s["higher_on_the_page"]:
+            name, value = line.split("=")
+            point[symbol(name)] = read(value)
+        need(sp.expand(read(before).subs(point) - read(after.removeprefix("="))) == 0, "the value higher up gives something else")
+    elif topic == "rounded":
+        value, shown = before.removeprefix("x="), after.removeprefix(r"x\approx ")
+        places = len(shown.split(".")[1])
+        need(abs(F(str(read(value))) - F(shown)) <= F(1, 2 * 10**places), "rounded wrongly")
+    elif topic == "real-root-only":
+        need(judge("follows", before, after) is None and judge("follows", after, before) is None, "not the real root")
+    else:
+        _, left, right = read_line(before)[0][0]
+        if topic == "carried-on":
+            gap = sp.expand(left - read(after.removeprefix("=")))
+            need(after.startswith("=") and gap.is_number and gap != 0, "not the left side with its number moved away")
+            return
+        _, new_left, new_right = read_line(after)[0][0]
+        if topic == "intercept":
+            need(new_right == 0 and new_left in (x, right), "neither x nor y is set to 0")
+        elif topic == "inverse-function":
+            need(left == y and new_left == x and sp.expand(new_right - right.subs(x, y)) == 0, "x and y are not swapped")
+        elif topic == "new-letter":
+            need(new_left.is_Symbol and new_left not in (left - right).free_symbols, "the letter is not new")
+
+
 def check_quiet(s):
     """Correct work that looks wrong. The false proof must look convincing."""
     step = s["step"]
+    has = {k for k in ("beside", "earlier") if step.get(k)} | {k for k in ("tempting", "higher_on_the_page") if s.get(k)}
+    need(has == TRAP_FIELDS[s["topic"]], f"has {sorted(has)}, should have {sorted(TRAP_FIELDS[s['topic']])}")
+    check_trap(s["topic"], step["from"][0]["latex"], step["to"]["latex"], s)
     if "beside" in step:  # with its neighbours, the new line must cover every solution
         whole = r"\lor ".join([step["to"]["latex"]] + [q["latex"] for q in step["beside"]])
         need(judge("follows", step["from"][0]["latex"], whole) is None, "the cases leave a solution out")
@@ -426,6 +483,9 @@ def check_quiet(s):
                 need(holds(read_line(step["to"]["latex"]), point), "it drops a real solution")
     if "tempting" in s:
         check_proof({k: v for k, v in step.items() if k != "earlier"}, {k: v for k, v in s["tempting"].items() if k != "earlier"})
+
+
+MISS_REASONS = {"slip-without-equals": "expansion", "wrong-after-putting-in": "arithmetic", "wrong-intercept": "moved-term"}
 
 
 def check_miss(s):
@@ -438,24 +498,51 @@ def check_miss(s):
             return all(holds(read_line(after), p) for p in points)
         return sp.expand(read(before).subs(put_in) - read(after.removeprefix("="))) == 0
 
+    need(s["reason"] == MISS_REASONS[s["topic"]], "the reason does not fit")
     need(right(s["fix"]) and not right(step["to"]["latex"]), "the slip is right, or the fix is wrong")
 
 
+VERSIONS = {name: version for name, version, *_ in SETS} | {"half-written": 17, "misread": 19, "new-problem": 17}
+
+
+def check_label(s):
+    """The fields every step has, whatever it is about."""
+    need(s["version"] == VERSIONS.get(s["id"].rsplit("-", 1)[0], 16), "wrong version")
+    if "step" in s:
+        need(s["verdict"] in ("holds", "slip", "unsure"), "no such verdict")
+        step = s["step"]
+        ids = [q["line"] for part in ("from", "earlier", "beside") for q in step.get(part, [])] + [step["to"]["line"]]
+        need(len(set(ids)) == len(ids) and all(str(uuid.UUID(i)) == i for i in ids), "line ids must be different UUIDs")
+
+
+def looks_like(s, after):
+    """What a checker that sees only the text would say."""
+    after = after.removeprefix("=") if s["rule"] in CONTINUES else after
+    return verdict({"rule": s["rule"], "before": s["step"]["from"][0]["latex"]}, after)
+
+
 def check_step(s):
+    check_label(s)
     texts = json.dumps({k: v for k, v in s.items() if k != "id"})
     need(texts.isascii(), "LaTeX must be plain ASCII")
     topic = s["topic"]
     if topic == "new-problem":
         need(s["expect"] == "no-step" and len(s["lines"]) == 2, "wrong label")
+        for line in s["lines"]:
+            read_line(line)
+        need(s["looks_like"] == verdict({"rule": "follows", "before": s["lines"][0]}, s["lines"][1]) != "correct", "wrong looks_like")
     elif topic == "half-written":
         need(s["verdict"] == "unsure" and truth_with(s, s["finished"]) is None, "the full line is not correct")
         after = s["step"]["to"]["latex"]
         need(s["finished"].startswith(after) and s["finished"] != after, "not the start of the line")
+        need(s["looks_like"] == looks_like(s, after), "wrong looks_like")
     elif topic == "misread":
         need(s["verdict"] == "unsure" and truth_with(s, s["written"]) is None, "the written line is not correct")
         (i, end), k = s["symbol"]["at"], s["symbol"]
         need(s["written"][i:end] == k["written"], "wrong symbol")
         need(s["written"][:i] + k["read_as"] + s["written"][end:] == s["step"]["to"]["latex"], "wrong reading")
+        need(s["expect"] == "ask" and k["written"] in [o["latex"] for o in k["others"]], "nothing to ask about")
+        need(s["looks_like"] == looks_like(s, s["step"]["to"]["latex"]) != "correct", "wrong looks_like")
     elif "rule" not in s:
         need(s["verdict"] == ("slip" if "must_catch" in s else "unsure"), "wrong label")
         (check_miss if "must_catch" in s else check_quiet)(s)
@@ -465,15 +552,21 @@ def check_step(s):
             check_row_note(s)
         if s["verdict"] == "holds":
             need(proof is None, f"called correct, but {proof}")
+            rule, before, after, _ = unpack(s)
+            gains = rule == "follows" and not reversible(before, after)
+            need(s.get("adds_solutions", False) == gains, "adds_solutions is wrong")
             return
-        need(proof, "called a slip, but no proof")
-        need(s["reason"] == REASONS.get(s["mistake"], "other"), "the reason does not fit the mistake")
+        need(s["verdict"] == "slip" and proof, "called a slip, but no proof")
+        need(s["mistake"] in REASONS and s["reason"] == REASONS[s["mistake"]], "the reason does not fit the mistake")
+        # This one slips in the first line, so there is no right second line.
+        need(("fix" in s) == (s["mistake"] != "added-different-units"), "a fix is missing, or can't be one")
         if "proof" in s:
             check_proof(s["step"], s["proof"])
         else:
             need(proof == s["evidence"], f"the evidence is now {proof}")
         if "fix" in s:
             need(truth_with(s, s["fix"]) is None, "the fix is wrong")
+            need(s["fix"].removeprefix("=") != s["step"]["from"][0]["latex"], "the fix only repeats the first line")
 
 
 def check_record(line):

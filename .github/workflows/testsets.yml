@@ -33,4 +33,4 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
           python tools/make_pdf.py /tmp/book.pdf && python tools/check_pdf.py /tmp/book.pdf
-      - run: python tools/make_library.py /tmp/library --pages 2000 && node tools/check-library.mjs /tmp/library
+      - run: python tools/make_library.py /tmp/library --pages 10000 && node tools/check-library.mjs /tmp/library

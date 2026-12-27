@@ -22,10 +22,16 @@ const fail = (what) => {
 const { folders, notebooks, starred_pages: starred, trashed_pages: thrown } = json('library.json');
 const folderIds = new Map(folders.map((f) => [f.id, f]));
 const inTrash = (folder) => {
-  for (let f = folderIds.get(folder); f; f = folderIds.get(f.parent)) if (f.trashed) return true;
+  // No real folder is this deep, so stop there in case two folders are inside each other.
+  for (let f = folderIds.get(folder), depth = 0; f && depth <= folders.length; f = folderIds.get(f.parent), depth += 1) if (f.trashed) return true;
   return false;
 };
 for (const f of folders) if (f.parent && !folderIds.has(f.parent)) fail(`folder ${f.name} is inside a missing folder`);
+for (const f of folders) {
+  let up = f;
+  for (let depth = 0; up && depth <= folders.length; depth += 1) up = folderIds.get(up.parent);
+  if (up) fail(`folder ${f.name} is inside itself`);
+}
 const owner = new Map();
 const byFile = new Map();
 for (const book of notebooks) {
@@ -39,9 +45,11 @@ for (const book of notebooks) {
 
 for (const id of [...starred, ...thrown]) if (!owner.has(id)) fail(`page ${id} is starred or in the trash, but in no notebook`);
 const gone = new Set(thrown);
+if (new Set(starred).size !== starred.length || gone.size !== thrown.length) fail('a page is starred or thrown away twice');
 
 const words = (text) => new Set(text.toLowerCase().match(/[\p{L}\p{N}\p{M}_]+/gu) ?? []);
 const searches = json('searches.json').map((s) => ({ ...s, wanted: s.search.toLowerCase().split(' '), kept: [], trash: 0 }));
+if (!searches.length) fail('there are no searches');
 function look(where, text, trashed) {
   const has = words(text);
   for (const s of searches) {
