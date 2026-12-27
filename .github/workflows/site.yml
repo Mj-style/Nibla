@@ -14,11 +14,18 @@ on:
 permissions:
   contents: read
 
+# One publish at a time, from start to finish, so an older one can't land on top of a newer one.
+concurrency:
+  group: site-${{ github.event_name == 'pull_request' && github.ref || 'live' }}
+
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Refuse to publish from another branch
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+        run: echo "::error::Leave 'Use workflow from' on main, and type the version in the box below it."; exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Empty except on a rollback, and then GitHub picks the usual commit.
@@ -31,10 +38,9 @@ jobs:
           path: build/site
 
   deploy:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
-    concurrency: site
     permissions:
       pages: write
       id-token: write
