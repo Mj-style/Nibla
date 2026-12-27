@@ -1,59 +1,60 @@
 // Says what went wrong in a step that is already proven wrong.
 //
 // It mends the new line in the ways people usually slip, such as turning one sign around. When
-// a mended line follows, that was the slip. `follows` tells whether a line would be right.
+// a mended line follows, that was the slip.
 import * as p from '../polynomial.mjs';
 import * as v from '../value.mjs';
 import { attempt } from '../attempt.mjs';
+import { lettersIn } from '../read.mjs';
 import { write } from '../write.mjs';
-import { allNodes, bare, nodes, readLine, sidesOf, termsOf } from './line.mjs';
+import { allNodes, lastSide, nodes, sidesOf, termsOf, withoutBrackets } from './line.mjs';
 import { valueOf, workOut } from './numbers.mjs';
 import { solve } from './solve.mjs';
 
-const mostTries = 24;
+const mostTries = 16;
+const longestFix = 80;
 
-/** { reason, parts, fix }. Without a clear cause, the reason is `other` and nothing is pointed at. */
-export function explain({ work, general }, step, follows) {
+/**
+ * { reason, parts, fix, alike }. Without a clear cause, the reason is `other` and nothing is
+ * pointed at. `alike` is false if the new line has nothing in common with what it should be.
+ * `newLineWorks` and `oldLineWorks` tell whether the step would be right with another line there.
+ */
+export function explain({ work, general }, step, { newLineWorks, oldLineWorks }) {
   const { from, to } = work;
-  const inNew = (at) => ({ line: step.to.line, at });
+  const inNew = ({ at }) => ({ line: step.to.line, at });
+  const inOld = ({ at }) => ({ line: step.from[0].line, at });
   let left = mostTries;
-  const mends = (latex) => left-- > 0 && follows(latex);
+  const works = (test, latex) => Boolean(latex) && left-- > 0 && test(latex);
 
   const turned = turnedAround(to);
-  if (turned && mends(turned.latex)) return { reason: 'inequality-direction', parts: [inNew(turned.at)], fix: turned.latex };
+  if (turned && works(newLineWorks, turned.latex)) return { reason: 'inequality-direction', parts: [inNew(turned)], fix: turned.latex, alike: true };
 
-  const terms = sidesOf(to).flatMap((side) => everyTerm(side, to.latex));
-  for (const term of terms) {
-    const fix = flip(to.latex, term);
-    if (fix && mends(fix)) return { reason: crossed(from, to, term) ? 'moved-term' : 'sign', parts: [inNew(term.node.at)], fix };
-  }
-  // -(x-7) written as -x-7 has one sign wrong, but -(-x+7) written as -x+7 has two.
-  for (const [i, first] of terms.entries()) {
-    for (const second of terms.slice(i + 1)) {
-      // The later one first, so that the earlier one's place doesn't change.
-      const [early, late] = first.node.at[0] < second.node.at[0] ? [first, second] : [second, first];
-      const once = flip(to.latex, late);
-      const fix = once && flip(once, early);
-      if (fix && mends(fix)) return { reason: 'sign', parts: [early, late].map(({ node }) => inNew(node.at)), fix };
-    }
-  }
-  const compared = attempt(() => compare(work, general));
-  const { wrong = [], latex, sameKinds } = compared ?? {};
-  const putRight = latex && follows(latex) ? { fix: latex } : {};
+  const mended = signInNewLine(from, to, (latex) => works(newLineWorks, latex));
+  if (mended) return { ...mended, parts: mended.terms.map(({ node }) => inNew(node)) };
 
   const lost = attempt(() => lostSolution(work, general));
-  if (lost && !lost.problem) {
-    return { reason: 'lost-solution', parts: [], ...(lost.latex && follows(lost.latex) && { fix: lost.latex }) };
-  }
+  if (lost && !lost.problem) return { reason: 'lost-solution', parts: [], ...tidyFix(lost.latex, step, newLineWorks), alike: true };
 
-  const misread = from[0].every || !isPlainArithmetic([from[0]]) ? null : signInOldLine(from[0], to, follows);
-  if (misread) {
-    const parts = [{ line: step.from[0].line, at: misread.term.node.at }];
-    return { reason: misread.moved ? 'moved-term' : 'sign', parts, ...putRight };
-  }
+  const compared = attempt(() => compare(work, general)) ?? {};
+  const { wrong = [], latex, sameKinds = false, alike = false } = compared;
+  const fix = tidyFix(latex, step, newLineWorks);
 
-  const reason = leftOutBrackets(from, to) ? 'expansion' : sameKinds && isPlainArithmetic([...from, to]) ? 'arithmetic' : 'other';
-  return { reason, parts: wrong.map(inNew), ...putRight };
+  const old = from[0].every || !isPlainArithmetic([from[0]]) ? null : signInOldLine(from[0], to, (other) => works(oldLineWorks, other));
+  if (old) return { reason: old.moved ? 'moved-term' : 'sign', parts: [inOld(old.term.node)], ...fix, alike: true };
+
+  const expanded = to.relations.length === 1 && leftOutBrackets(from, to);
+  const added = sameKinds && isPlainArithmetic([...from, to]) && (to.continued || fix.fix);
+  return { reason: expanded ? 'expansion' : added ? 'arithmetic' : 'other', parts: wrong.map(inNew), ...fix, alike };
+}
+
+/** A corrected line, if it is right and worth showing. */
+function tidyFix(latex, step, newLineWorks) {
+  if (!latex || latex.length > longestFix) return {};
+  const bare = (text) => text.replace(/\s/g, '');
+  if (step.from.some((quote) => bare(quote.latex) === bare(latex))) return {};
+  // The writer's 0.6 would come back as a fraction.
+  if ([...step.from, step.to].some((quote) => quote.latex.includes('.'))) return {};
+  return newLineWorks(latex) ? { fix: latex } : {};
 }
 
 /** An inequality with its sign pointing the other way. */
@@ -80,12 +81,45 @@ function everyTerm(side, latex) {
   });
 }
 
-/** The line with the sign in front of one term turned around. */
+/** The line with the sign in front of one term turned around, or null if that can't be written neatly. */
 function flip(latex, { node, negative, operator }) {
-  if (operator === null) return `${latex.slice(0, node.at[0])}-${latex.slice(node.at[0])}`;
-  if (/^\\pm/.test(latex.slice(operator))) return null;
-  const starts = /(?:^|[=<>({[]|\\l?eq?|\\geq?|\\lor|\\\\)\s*$/.test(latex.slice(0, operator));
-  return latex.slice(0, operator) + (negative ? (starts ? '' : '+') : '-') + latex.slice(operator + 1);
+  let turned;
+  if (operator === null) turned = `${latex.slice(0, node.at[0])}-${latex.slice(node.at[0])}`;
+  else if (latex.startsWith('\\pm', operator)) return null;
+  else {
+    const starts = /(?:^|[=<>({[|]|\\(?:le|leq|ge|geq|ne|neq|lor|\\|lvert))\s*$/.test(latex.slice(0, operator));
+    turned = latex.slice(0, operator) + (negative ? (starts ? '' : '+') : '-') + latex.slice(operator + 1);
+  }
+  return /[+-]\s*[+-]|\\(?:cdot|div)\s*[+-]/.test(turned) ? null : turned;
+}
+
+/** One or two signs in the new line that make it right when turned around: { reason, terms, fix, alike }. */
+function signInNewLine(from, to, works) {
+  // In x+3=6\lor x-2=6 the idea is wrong, not a sign.
+  if (to.relations.length > 1 && to.relations.some(({ sides }) => sides[0]?.type !== 'letter')) return null;
+  const all = sidesOf(to).flatMap((side) => {
+    const terms = everyTerm(side, to.latex);
+    // For x=4 that should be x=-4, the sign belongs with the 4. -x=4 is right too, but nobody writes that.
+    const mayAdd = (term) => term.operator !== null || to.continued || !lettersIn(term.node).size;
+    return terms.filter(mayAdd).map((term) => ({ ...term, whole: terms.length === 1 }));
+  });
+  // Signs that were written come first, because that is where the writer went wrong.
+  const terms = [...all.filter((term) => term.operator !== null), ...all.filter((term) => term.operator === null)];
+  for (const term of terms) {
+    const fix = flip(to.latex, term);
+    if (works(fix)) return { reason: crossed(from, to, term) ? 'moved-term' : 'sign', terms: [term], fix, alike: !term.whole };
+  }
+  // -(x-7) written as -x-7 has one sign wrong, but -(-x+7) written as -x+7 has two.
+  for (const [i, first] of terms.entries()) {
+    for (const second of terms.slice(i + 1)) {
+      // The later one first, so that the earlier one's place doesn't change.
+      const [early, late] = [first, second].sort((a, b) => a.node.at[0] - b.node.at[0]);
+      const once = flip(to.latex, late);
+      const fix = once && flip(once, early);
+      if (works(fix)) return { reason: 'sign', terms: [early, late], fix, alike: true };
+    }
+  }
+  return null;
 }
 
 const text = (node, latex) => latex.slice(...node.at).replace(/\s/g, '');
@@ -108,12 +142,12 @@ function crossed(from, to, term) {
  * Or 2x-5x, then =7x: the 5x lost its sign. Either way, the new line is right for an old
  * line with one sign turned around. Gives that term, and whether it moved.
  */
-function signInOldLine(before, to, follows) {
+function signInOldLine(before, to, works) {
   const [sides, after] = [equationSides(before), equationSides(to)];
   for (const side of sidesOf(before)) {
-    for (const term of everyTerm(side, before.latex).slice(0, mostTries)) {
+    for (const term of everyTerm(side, before.latex)) {
       const other = flip(before.latex, term);
-      if (!other || !follows.from(other)) continue;
+      if (!works(other)) continue;
       if (!sides || !after) return { term, moved: false };
       const i = sides.indexOf(side);
       const stayed = termsOf(after[i], to.latex).some((t) => text(t.node, to.latex) === text(term.node, before.latex));
@@ -138,14 +172,14 @@ function lostSolution({ from, earlier, to }, { found, complete }) {
   return { latex: alone ? all.map((known) => `${letters[0]}=${write(known.get(letters[0]))}`).join('\\lor ') : null };
 }
 
-/** Compares the new line with what it should have come to: { wrong, latex, sameKinds }. */
+/** Compares the new line with what it should have come to: { wrong, latex, sameKinds, alike }. */
 function compare({ from, to }, { found }) {
   if (from.length > 1 && !to.continued) return null;
   if (to.relations.length !== 1 || found.length !== 1) return null;
   const { known } = found[0];
   const { sides } = to.relations[0];
   if (to.continued) {
-    const should = valueOf(from[0].relations.at(-1).sides.at(-1), known);
+    const should = valueOf(lastSide(from[0]), known);
     const values = sides.slice(1).map((side) => valueOf(side, known));
     const first = values.findIndex((value) => !value || !should || !v.equal(value, should));
     return first < 0 || !should || !values[first] ? null : mismatch(sides[first + 1], should, to.latex, known);
@@ -154,7 +188,7 @@ function compare({ from, to }, { found }) {
   const before = equationSides(from[0]);
   const after = equationSides(to);
   if (!before || !after) return null;
-  const values = [...before, ...after].map((side) => valueOf(side, new Map()));
+  const values = [...before, ...after].map((side) => valueOf(side));
   if (values.includes(null)) return null;
   const [a, b, x, y] = values;
   if (v.equal(b, y) && !v.equal(a, x)) return mismatch(after[0], a, to.latex, new Map());
@@ -167,17 +201,19 @@ function mismatch(side, should, latex, known) {
   const fixed = latex.slice(0, side.at[0]) + write(should) + latex.slice(side.at[1]);
   const terms = termsOf(side, latex).map(({ node, negative }) => ({ node, value: signed(valueOf(node, known), negative) }));
   const simple = terms.every(({ value }) => value && p.asRational(value.bottom) && value.top.size <= 1);
-  if (!simple || !p.asRational(should.bottom)) return { wrong: [], latex: fixed, sameKinds: false };
+  if (!simple || !p.asRational(should.bottom)) return { wrong: [], latex: fixed, sameKinds: false, alike: false };
   const kinds = (value) => [...value.top.keys()];
   const total = terms.reduce((sum, { value }) => v.add(sum, value), v.fromNumber(0));
   const gap = v.subtract(total, should);
-  const wrong = terms.filter(({ value }) => kinds(value).some((kind) => gap.top.has(kind))).map(({ node }) => node.at);
+  const isWrong = ({ value }) => kinds(value).some((kind) => gap.top.has(kind));
+  const wrong = terms.filter(isWrong).map(({ node }) => node);
+  const alike = terms.some((term) => !isWrong(term) && v.hasLetters(term.value));
   const sameKinds = kinds(gap).every((kind) => total.top.has(kind) && should.top.has(kind));
-  return { wrong, latex: fixed, sameKinds };
+  return { wrong, latex: fixed, sameKinds, alike };
 }
 const signed = (value, negative) => (value && negative ? v.negate(value) : value);
 
-const isSum = (tree) => /^(?:add|subtract)$/.test(bare(tree).type);
+const isSum = (tree) => /^(?:add|subtract)$/.test(withoutBrackets(tree).type);
 /** Whether the old line has brackets to multiply out, such as 2(x+3) or (x+1)^2, that the new line no longer has. */
 function leftOutBrackets(from, to) {
   const products = (line) =>
@@ -190,6 +226,6 @@ function leftOutBrackets(from, to) {
 const isPlainArithmetic = (lines) =>
   lines.every((line) =>
     allNodes(line).every(
-      ({ type, left, right }) => /^(?:number|letter|constant|negate|add|subtract|group)$/.test(type) || (type === 'multiply' && [left, right].some((part) => bare(part).type === 'number')),
+      ({ type, left, right }) => /^(?:number|letter|constant|negate|add|subtract|group)$/.test(type) || (type === 'multiply' && [left, right].some((part) => withoutBrackets(part).type === 'number')),
     ),
   );

@@ -28,7 +28,11 @@ export function solve(equations, order, numbers) {
       const gap = difference(equation, known);
       if (gap && v.isZero(gap)) continue;
       const letters = gap ? lettersOf(gap) : lettersLeft(equation, known);
-      if (!letters.length) return; // no numbers can make this one true
+      if (!letters.length) {
+        // No numbers can make this one true, unless it was only too hard to work out.
+        if (!gap) state.complete = false;
+        return;
+      }
       open.push({ equation, gap, letters: order.filter((letter) => letters.includes(letter)) });
     }
     if (!open.length) return finish(known, tried);
@@ -170,7 +174,8 @@ function unfold([a, b], letter, known) {
     const index = hidden.type === 'root' ? (hidden.index ? valueOf(hidden.index, known) : v.fromNumber(2)) : null;
     const power = index && v.asRational(index);
     const without = hidden.type === 'absolute' ? [inside, v.negate(inside)].map((side) => v.subtract(alone, side)) : [v.subtract(v.power(alone, power, () => {}), inside)];
-    const answers = without.map((side) => rootsOf(side.top, letter));
+    // The line may also be true where the root is multiplied by zero, as in x\\sqrt{x+2}=2x.
+    const answers = [...without, parts.get(1)].map((side) => rootsOf(side.top, letter));
     return { roots: answers.flatMap(({ roots }) => roots), complete: answers.every(({ complete }) => complete) };
   }
   // Otherwise try some whole numbers.

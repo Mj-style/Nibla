@@ -23,7 +23,7 @@ export function maybe(work) {
 }
 
 /** What a tree comes to, or null if it has no value. `known` maps letters to values, which may hold letters too. */
-export function valueOf(tree, known) {
+export function valueOf(tree, known = new Map()) {
   return maybe(() => {
     const value = evaluate(tree, () => {}, known);
     if (isMatrix(value)) return null;
@@ -58,7 +58,7 @@ export function workOut(line, point, borrowed = null) {
     sides.push(values);
     truths.push(truth);
   }
-  return { sides, true: line.bare || (line.every ? truths.every(Boolean) : truths.some(Boolean)), last: sides.at(-1).at(-1) };
+  return { sides, true: line.isExpression || (line.every ? truths.every(Boolean) : truths.some(Boolean)), last: sides.at(-1).at(-1) };
 }
 
 /** The value of `value` once letters in it are replaced. */

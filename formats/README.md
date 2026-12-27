@@ -157,7 +157,7 @@ One false alarm costs more trust than one missed slip, so the checker stays quie
 | Case | Example |
 | --- | --- |
 | The new line is a bare expression | `x=2`, then `x^{2}+1` |
-| A bare expression is followed by a full equation | `x^{2}-4`, then `x^{2}-4=0` |
+| A bare expression, or a line that starts with a relation, is followed by a full equation | `x^{2}-4`, then `x^{2}-4=0`. `=(x-2)(x+2)`, then `(x-2)(x+2)=0` |
 | The new line starts with a relation, and the first line in `from` is an inequality, or an equation whose left side is more than a name like `y` or `f(x)` | `2x+6=10`, then `=2x` |
 | The new line has a variable that `from` doesn't | `2x+6=10`, then `y=x+1` |
 | The new line loses a variable. This is fine when `from` has several lines or a system | `y=2x+3`, then `x=0` for an intercept. `x^{2}+1`, then `=2^{2}+1` |

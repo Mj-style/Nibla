@@ -5,17 +5,20 @@ import { lettersIn, read } from '../read.mjs';
 // Real math that hints can't be proved with yet, or that the reader would take for something simpler.
 // \times could be a cross product, and & only lines things up.
 const notYet = /\\times|\\approx|\\mp|\\begin\{(?!cases\})|(?<!\\)&|\\(?:text|det)|'/;
+// y(x+1) is likely a function, O(x^2) stands for small terms left out, and j may be the square root of -1.
+const notNumbers = /(?<![a-zA-Z\\]|\\[a-zA-Z]*)(?:y\s*(?:\\left\s*)?[([]|[Oj](?![a-zA-Z]))|(?<=[a-zA-Z])(?<!\\[a-zA-Z]*)(?:y\s*(?:\\left\s*)?[([]|j)/;
 const functionName = /^\s*([a-zA-Z]\([a-z]\))\s*(?==)/;
 
 /**
- * { latex, every, relations, bare, continued, name, letters }
+ * { latex, every, relations, isExpression, continued, name, letters }
  *
  * `relations` holds { sides, signs }, where a side is a tree from read.mjs. `every` is true
  * when all of them must hold, as in a system. `name` is y in y=2x+3. The first side is null
- * in a line that carries on from the one before. Throws a Problem if it can't be read.
+ * in a line that carries on from the one before. An expression has no relation at all. Throws a Problem if it can't be read.
  */
 export function readLine(latex) {
-  if (notYet.test(latex)) throw new Problem('unsupported', 'not checked yet');
+  const called = latex.match(functionName)?.[0].length ?? 0;
+  if (notYet.test(latex) || notNumbers.test(latex.slice(called))) throw new Problem('unsupported', 'not checked yet');
   const every = /^\s*\\begin\{cases\}/.test(latex);
   const relations = every ? read(latex).map(({ sides, signs }) => ({ sides, signs })) : choices(latex).map(readRelation);
   if (relations.some(({ sides }) => sides.at(-1) === null)) throw new Problem('unreadable', 'unfinished');
@@ -30,7 +33,7 @@ export function readLine(latex) {
     latex,
     every,
     relations,
-    bare: signs.length === 0,
+    isExpression: signs.length === 0,
     continued,
     name: named ? sides[0].name : null,
     letters: new Set(relations.flatMap((r) => r.sides.flatMap((side) => [...lettersIn(side)]))),
@@ -75,7 +78,7 @@ export const sidesOf = (line) => line.relations.flatMap(({ sides }) => sides.fil
 export const allNodes = (line) => sidesOf(line).flatMap((side) => [...nodes(side)]);
 
 /** What is inside any brackets around a tree. */
-export const bare = (tree) => (tree.type === 'group' ? bare(tree.inside) : tree);
+export const withoutBrackets = (tree) => (tree.type === 'group' ? withoutBrackets(tree.inside) : tree);
 
 /**
  * The terms of a sum, as { node, negative, operator }. `operator` is where its plus or minus
@@ -90,3 +93,9 @@ export function termsOf(tree, latex) {
   if (tree.type === 'negate') return [{ node: tree.inside, negative: true, operator: tree.at[0] }];
   return [{ node: tree, negative: false, operator: null }];
 }
+
+/** The last side of a line, which a line starting with = carries on from. */
+export const lastSide = (line) => line.relations.at(-1).sides.at(-1);
+export const isEquation = (line) => line.relations.every(({ signs }) => signs.length > 0 && signs.every((sign) => sign === '='));
+export const isInequality = (line) => line.relations.every(({ signs }) => signs.length > 0 && signs.every((sign) => /[<>]/.test(sign)));
+export const lettersOfAll = (lines) => new Set(lines.flatMap((line) => [...line.letters]));

@@ -1,12 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { check, checkLine } from '../src/checker/check.mjs';
+import { check as checkStep, checkLine as checkOnPage } from '../src/checker/check.mjs';
 
 // The shared format's own checks need `npm ci` in ../formats. Without it, only they are skipped.
 const installed = existsSync(new URL('../../formats/node_modules/ajv', import.meta.url));
 const { checkProblems, pageProblems } = installed ? await import('../../formats/validate.mjs') : {};
 const { proofProblems } = installed ? await import('../../formats/proof.mjs') : {};
+
+if (!installed && process.env.CI) throw new Error('run npm ci in formats/ first');
+
+// The app would hide a bug in the checker. The tests must not.
+const onError = (error) => {
+  throw error;
+};
+const check = (step, options) => checkStep(step, { onError, ...options });
+const checkLine = (page, line) => checkOnPage(page, line, { onError });
 
 let count = 0;
 const id = () => `00000000-0000-4000-8000-${String(++count).padStart(12, '0')}`;
@@ -58,6 +67,30 @@ const slips = [
   ['x^{3}-6x^{2}+11x-6=0', 'x=1\\lor x=2', 'lost-solution'],
   ['\\frac{6}{7}-\\frac{3}{9}', '=\\frac{3}{2}'],
   ['0.5x+1=4', '0.5x=5', 'moved-term'],
+  // Signs belong with the number, and a fix must be worth showing.
+  ['-5x=20', 'x=4', 'sign', ['4'], 'x=-4'],
+  ['x-3=-5', 'x=2', undefined, undefined, 'x=-2'],
+  ['x^{2}-9=0', 'x^{2}=-9', 'moved-term', ['9'], 'x^{2}=9'],
+  ['x^{2}+5x+6=0', '(x-2)(x-3)=0', 'sign', ['2', '3'], '(x+2)(x+3)=0'],
+  ['x^{2}-6x+5=0', '(x+3)^{2}=4', 'sign', ['3'], '(x-3)^{2}=4'],
+  ['(x+3)(x-2)=6', 'x+3=6\\lor x-2=6', 'other', []],
+  ['3x=12', 'x=12', 'other'],
+  ['(x-3)^{2}=4', 'x-3=\\pm4', 'other'],
+  ['y=mx+b', '=mx-b', 'sign', ['b'], '=mx+b'],
+  ['P=2(l+w)', '=2l+w', 'expansion', ['w'], '=2l+2w'],
+  ['A=(a+b)^{2}', '=a^{2}+b^{2}', 'expansion', []],
+  ['\\begin{cases}x+y=3\\\\x-y=1\\end{cases}', '\\begin{cases}x=2\\\\y=5\\end{cases}'],
+  ['\\begin{cases}y=2x-4\\\\x+4y=2\\end{cases}', 'x+4(2x+4)=2'],
+  // Every way of writing brackets must also pass the shared format's proof.
+  ['m\\left(3+x\\right)', '=3m-mx'],
+  ['x_{2}(x_{1}+1)', '=x_1x_2-x_2'],
+  ['\\beta(3-1)', '=3\\beta'],
+  ['a[x+1]', '=ax+2a'],
+  ['x+4', '=x+-4', undefined, undefined, '=x+4'],
+  ['0.5x=10', 'x=22'],
+  ['2\\{x+3\\}', '=2x+3'],
+  ['5\\,-\\,(x+3)', '=5-x+3'],
+  [' \\begin{cases}x+y=3\\\\x-y=1\\end{cases} ', '2x=5'],
 ];
 for (const [from, to, reason, parts, fix] of slips) {
   test(`slip: ${title(from, to)}`, () => {
@@ -84,6 +117,24 @@ const right = [
 ];
 for (const [from, to] of right) {
   test(`holds: ${title(from, to)}`, () => assert.deepEqual(verdict(stepOf(from, to)), { verdict: 'holds' }));
+}
+
+// The corrected line is left out when it would look odd or say nothing new.
+for (const [from, to] of [['0.2+0.3', '=0.6'], ['(x+1)^{20}', '=x^{20}+1'], ['x+1=3', 'x=3'], ['2x>6', 'x>6'], ['(x-1)(x-2)=2', 'x-1=2\\lor x-2=2']]) {
+  test(`no fix shown: ${title(from, to)}`, () => {
+    const answer = verdict(stepOf(from, to));
+    assert.equal(answer.verdict, 'slip');
+    assert.equal(answer.hint.fix, undefined);
+  });
+}
+
+// A lost solution must not count as proven right.
+for (const [from, to] of [
+  ['x\\sqrt{x+2}=2x', '\\sqrt{x+2}=2'],
+  ['x|x-3|=2x', '|x-3|=2'],
+  [[...Array(17).keys()].map((n) => `x=${n}`).join('\\lor '), [...Array(16).keys()].map((n) => `x=${n}`).join('\\lor ')],
+]) {
+  test(`not proven right: ${title(from, to)}`, () => assert.notEqual(verdict(stepOf(from, to)).verdict, 'holds'));
 }
 
 // Correct or reasonable work that numbers alone would call wrong.
@@ -160,12 +211,123 @@ const quiet = {
     ['x\\approx2', 'x=3'],
   ],
   'no letters left after an impossible start': [['x=x+1', '2x=2x+3']],
+  // From here on, found by reviewers.
+  'the negative root, or a smaller first letter': [
+    ['v^{2}=2gh', 'v=-\\sqrt{2gh}'],
+    ['y=\\pm\\sqrt{25-x^{2}}', 'y=-\\sqrt{25-x^{2}}'],
+    ['y=x^{2}', 'x=-\\sqrt{y}'],
+    ['|v|=at', 'v=-at'],
+    ['x^{2}=y^{2}', 'x=-y'],
+    ['|x|', '=-x'],
+    ['|x-3|', '=3-x'],
+    ['|x^{2}-4|', '=4-x^{2}'],
+    ['\\sqrt{(1-x)^{2}}', '=1-x'],
+    ['\\sqrt{(a-b)^{2}}', '=a-b'],
+    ['|a-b|=c', 'a-b=c'],
+    ['|1-y|=Ae^{-x}', '1-y=Ae^{-x}'],
+    ['(R-h)^{2}=R^{2}-a^{2}', 'R-h=\\sqrt{R^{2}-a^{2}}'],
+    ['\\frac{a}{x^{2}}=\\frac{b}{(d-x)^{2}}', '\\sqrt{a}(d-x)=\\sqrt{b}x'],
+    ['|x-9|>y', 'x-9>y'],
+    ['(x-1)(y^{3}+y)=x^{2}-1', 'y^{3}+y=x+1'],
+  ],
+  'slopes that are not polynomials': [
+    ['\\frac{1}{x}', '=-\\frac{1}{x^{2}}'],
+    ['\\sqrt{x}', '=\\frac{1}{2\\sqrt{x}}'],
+    ['x^{-1}', '=-x^{-2}'],
+    ['y=e^{2x}', 'y=2e^{2x}'],
+    ['xe^{x}', '=e^{x}+xe^{x}'],
+    ['f(x)=\\frac{1}{x}', 'f(x)=-\\frac{1}{x^{2}}'],
+    ['\\frac{x}{x+1}', '=\\frac{1}{(x+1)^{2}}'],
+    ['\\frac{1}{x^{2}}', '=-\\frac{1}{x}'],
+    ['\\frac{1}{\\sqrt{x}}', '=2\\sqrt{x}'],
+    ['f(x)=x^{4}', '=12x^{2}'],
+  ],
+  'a second curve or equation': [
+    ['y=\\sqrt{x}', 'y=x^{2}'],
+    ['y=\\frac{1}{x}', 'y=x'],
+    ['y=e^{x}', 'y=x'],
+    ['y=|x|', 'y=x+2'],
+    ['y=(x-1)^{2}', 'y=x+1'],
+    ['y=x(4-x)', 'y=x'],
+    ['x+y=5', 'y=2x-1'],
+    ['x+y=9', 'x=2y'],
+    ['a=2b+1', 'a+b=7'],
+    ['3x+2y=6', 'y=x-2'],
+    ['x^{2}+y^{2}=25', 'y=x+1'],
+    ['2(x+y)=20', 'xy=24'],
+    ['y-2=3(x-1)', 'y-2=-\\frac{1}{3}(x-1)'],
+  ],
+  'the next answer, or one that was picked': [
+    ['x=\\frac{\\pi}{4}', 'x=\\frac{5\\pi}{4}'],
+    ['x=1+\\sqrt{5}', 'x=1-\\sqrt{5}'],
+    ['x=\\frac{-4+6}{2}', 'x=\\frac{-4-6}{2}'],
+    ['x=2+3', 'x=2-3'],
+    ['t=0\\lor t=\\frac{20}{4.9}', 't=4.08'],
+    ['x=\\pm\\sqrt{5}', 'x=\\sqrt{5}'],
+    ['x=\\frac{3\\pm\\sqrt{17}}{2}', 'x=3.56'],
+    ['x=2\\pm3', 'x=5'],
+    ['x-2=0\\lor x+3=0', 'x-2=0'],
+    ['\\frac{-2\\pm4}{2}', '=1'],
+    ['\\begin{cases}x+y=10\\\\xy=24\\end{cases}', 'x=4'],
+    [['h=20t-5t^{2}', 'h=15'], 't=1'],
+    ['x=\\frac{\\pi}{4}+2\\pi n\\lor x=\\frac{5\\pi}{4}+2\\pi n', 'x=\\frac{\\pi}{4}+\\pi n'],
+  ],
+  'the second of two cases': [
+    ['x-2=0', 'x+1=0'],
+    ['2x-3=5', '2x-3=-5'],
+    ['x+2>0', 'x-3>0'],
+    ['x-3\\ge0', '5-x>0'],
+    ['2x-1<3', '2x-1>-3'],
+  ],
+  'whole numbers and positive letters in inequalities': [
+    ['\\frac{1}{n}<0.01', 'n>100'],
+    ['\\frac{1}{n+1}<\\frac{1}{100}', 'n+1>100'],
+    ['\\frac{2}{n^{3}}<0.001', 'n^{3}>2000'],
+    ['n^{2}>100', 'n>10'],
+    ['\\frac{1}{x}<2', '1<2x'],
+  ],
+  'more kinds of rounding': [
+    ['x^{2}-3x-2=0', 'x=3.56', { beside: ['x=-0.56'] }],
+    ['1000\\pi', '=3140'],
+    ['\\frac{4}{3}\\pi\\cdot10^{3}', '=4190'],
+    ['x=\\frac{2000}{3}', 'x=670'],
+    ['100\\pi r^{2}', '=314r^{2}'],
+    ['\\frac{100}{3}x', '=33x'],
+    ['\\pi r^{2}', '=\\frac{22}{7}r^{2}'],
+    ['\\frac{1}{7}', '=0.1'],
+    ['\\frac{1}{6}', '=0.2'],
+    ['9x+4.4=15', 'x=1'],
+    ['y=100\\cdot2^{\\frac{t}{5}}', 'y=100e^{0.14t}'],
+    ['100\\cdot2^{\\frac{t}{10}}', '=100(1.07)^{t}'],
+    ['A=\\sqrt{2}xy', '=1.41xy'],
+  ],
+  'units, and letters that are not numbers': [
+    ['2km+500m', '=2.5km'],
+    ['5cm+20mm', '=7cm'],
+    ['1m+20cm', '=120cm'],
+    ['1+x+\\frac{x^{2}}{2}+O(x^{3})', '=1+x+O(x^{2})'],
+    ['(2+3j)(1+j)', '=-1+5j'],
+    ['y(x+1)', '=yx+2y'],
+  ],
+  'running equals signs': [['12\\cdot2', '=24+1=25'], ['12\\cdot2', '=24\\cdot3=72'],  ['y=-x^{2}+4', 'y=0=-x^{2}+4']],
+  'an expression set to zero': [
+    ['=(x-2)(x+2)', '(x-2)(x+2)=0', { earlier: ['f(x)=x^{2}-4'] }],
+    ['=(x-2)(x-3)', 'x=2\\lor x=3'],
+  ],
+  'inverses with roots': [
+    ['y=\\sqrt{x+1}', 'x=\\sqrt{y+1}'],
+    ['y=\\sqrt{x+1}', 'x^{2}=y+1'],
+    ['y=\\frac{1}{\\sqrt{x}}', 'x=\\frac{1}{\\sqrt{y}}'],
+    ['y=|x|+1', 'x=|y|+1'],
+  ],
+  'a continued bound': [['<n^{2}+1', 'n^{2}<n^{2}+1']],
 };
 for (const [why, steps] of Object.entries(quiet)) {
   for (const [from, to, more] of steps) {
     test(`quiet, ${why}: ${title(from, to)}`, () => assert.notEqual(verdict(stepOf(from, to, more)).verdict, 'slip'));
   }
 }
+
 
 test('an earlier line and a neighbor can be part of the proof', () => {
   const { hint } = verdict(stepOf('x+2=x^{2}', 'x=3', { earlier: ['\\sqrt{x+2}=x'], beside: ['x=-1'] }));
@@ -226,6 +388,32 @@ test('uses the conditions of answers above', () => {
   page.lines[1].assuming = ['x-2\\ne0'];
   assert.notEqual(checkLine(page, page.lines[2].id).verdict, 'slip');
 });
+test('is quiet when a value worked out elsewhere on the page explains the step', () => {
+  const start = [['2a=10'], ['a=5', [0]], ['a^{2}+2a']];
+  assert.equal(onPage([...start, ['=a^{2}+10', [2]]], 3), 'unsure');
+  assert.equal(onPage([...start, ['=a^{2}+3a', [2]]], 3), 'slip');
+  assert.equal(onPage([['f(x)=x^{2}'], ['2t+6=10'], ['2t=16', [1]]], 2), 'slip');
+});
+test('counts a condition written anywhere on the page', () => {
+  assert.equal(onPage([['x>0'], ['x^{2}=16'], ['x=4', [1]]], 2), 'unsure');
+  assert.equal(onPage([['x^{2}=3x'], ['x\\ne0', [0]], ['x=3', [0]]], 2), 'unsure');
+});
+test('counts the other answer when it is written under this one', () => {
+  assert.equal(onPage([['x^{2}=9'], ['x=3', [0]], ['x=-3', [1]]], 1), 'unsure');
+});
+test('marks only the wrong one of two answers', () => {
+  const work = [['(x-2)(x-3)=0'], ['x=2', [0]], ['x=-3', [0]]];
+  assert.deepEqual([onPage(work, 1), onPage(work, 2)], ['unsure', 'slip']);
+});
+test('is quiet when an expression is factored and then set to zero', () => {
+  assert.equal(onPage([['x^{2}-4'], ['=(x-2)(x+2)', [0]], ['(x-2)(x+2)=0', [1]]], 2), 'unsure');
+});
+test('an unexpected error gives unsure and is reported', () => {
+  let seen;
+  const answer = checkStep({ from: [quote('x')], to: {} }, { onError: (error) => (seen = error) });
+  assert.equal(answer.verdict, 'unsure');
+  assert.ok(seen instanceof TypeError);
+});
 test('says nothing about a first line, an unread line, a calculated line or a missing one', () => {
   const page = pageOf([['2x'], ['=3x', [0]], ['=3x', [0]], ['=3x', [0]]]);
   assert.equal(checkLine(page, page.lines[0].id).verdict, 'unsure');
@@ -248,7 +436,7 @@ test('survives lines that follow each other in a circle', () => {
 // ---- The test sets ----
 
 const steps = (name) => readFileSync(new URL(`../../testsets/steps/${name}.jsonl`, import.meta.url), 'utf8').trim().split('\n').map(JSON.parse);
-for (const [name, least] of [['algebra-signs', 0.95], ['algebra-equations', 0.6]]) {
+for (const [name, least] of [['algebra-signs', 0.95], ['algebra-equations', 0.85]]) {
   test(`test set ${name}: no false alarms, and at least ${least * 100}% of slips caught`, () => {
     const alarms = [];
     let [slipCount, caught] = [0, 0];

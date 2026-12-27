@@ -12,18 +12,21 @@ check({ from: [{ line: idA, latex: '2(x-3)=10' }], to: { line: idB, latex: '2x+6
 checkLine(page, lineId); // finds the step on a page first
 ```
 
-Steps, pages and hints are in the [shared formats](../../../formats/README.md). The answer is `holds`, `unsure` or `slip`, and only a slip has a hint. An iPad's JavaScript may have no `crypto.randomUUID`, so pass `{ newId }` there to make the hint's id.
+Steps, pages and hints are in the [shared formats](../../../formats/README.md). The answer is `holds`, `unsure` or `slip`, and only a slip has a hint. An iPad's JavaScript may have no `crypto.randomUUID`, so pass `{ newId }` there to make the hint's id. An unexpected error inside the checker also gives `unsure`, so that a bug never stops the writer. Pass `{ onError }` to hear about it.
 
 ## How it decides
 
 1. **Read** every line (`line.mjs`). If any line is unclear, the answer is `unsure`.
-2. **Rule out** steps that can't be judged, such as an equation that adds a new letter (`cannotJudge` in `quiet.mjs`). These are the rules in "When to answer unsure".
+2. **Rule out** steps that can't be judged, such as an equation that adds a new letter (`cannotJudge` in `quiet.mjs`). These come from "When to answer unsure".
 3. **Try to prove it right.** Solve the old lines (`solve.mjs`) and see whether every solution fits the new one.
-4. **Look for habits** that are fine but look wrong, such as rounding 2/3 to 0.67 (`looksDeliberate` in `quiet.mjs`). [Decision 7](../../../docs/adr/0007-the-checker-stays-quiet-about-habits.md) lists them.
-5. **Try to prove it wrong.** Find numbers that make every old line true, then work out the new line with them, exactly. `solve.mjs` may suggest bad numbers, but they are always tested before they count.
-6. **Explain** (`explain.mjs`). Turn one sign around, or two, and see whether the line comes right. That gives the `reason`, the `parts` and the `fix`. A fix is given only if the checker proves it right.
+4. **Look for habits** that are fine but look wrong, such as units (`looksDeliberate` in `quiet.mjs`).
+5. **Try numbers** (`points.mjs`). Find numbers that make every old line true, then work out the new line with them, exactly. `solve.mjs` may suggest bad numbers, but they are always tested before they count.
+6. **Doubt it.** If the step is right in some sensible region, such as all positive numbers, stay quiet (`rightSomewhere` in `quiet.mjs`).
+7. **Explain** (`explain.mjs`). Turn one sign around, or two, and see whether the line comes right. That gives the `reason`, the `parts` and the `fix`. A fix is given only if the checker proves it right.
 
-With several letters, a slip must show up whichever letter is solved for, and for big numbers as well as small ones. That is what keeps it quiet about dividing by a letter, or about |x-3| = x-3.
+`page.mjs` finds the step on a page. It also looks at the rest of the page before it marks anything: a condition such as x > 0, a value worked out elsewhere, or the other answer written further down.
+
+[Decision 7](../../../docs/adr/0007-the-checker-stays-quiet-about-habits.md) explains steps 4 and 6 with examples.
 
 ## What the caller must do
 
