@@ -64,6 +64,8 @@ def main(path):
         crop, paper = page.cropbox, page.mediabox
         if crop.left < paper.left or crop.bottom < paper.bottom or crop.right > paper.right or crop.top > paper.top:
             bad.append(f"page {n}: the crop goes past the edge of the paper")
+        if len({tuple(mark) for mark in want["marks"]}) != 5:
+            bad.append(f"page {n}: should have five crosshairs")
         text = page.extract_text()
         if want["code"] is None and text.strip():
             bad.append(f"page {n}: a scan with text in it")

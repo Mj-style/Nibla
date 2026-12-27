@@ -36,8 +36,17 @@ SETS = [
 ]
 
 
-# Our names for mistakes, and the reason codes in the shared hint format.
-REASONS = {
+# Our names for mistakes, and the reason codes in the shared hint format. A new kind must be added here.
+REASONS = dict.fromkeys((
+    "added-denominators", "added-different-units", "added-instead", "added-the-limits", "cancelled-one-term",
+    "changed-one-side", "constant-in-the-wrong-place", "converted-the-wrong-way", "differentiated-instead",
+    "divided-one-term", "dropped-log", "forgot-to-divide", "ignored-units", "kept-the-constant", "kept-the-old-limits",
+    "lost-absolute-value", "lost-the-half", "lost-the-square", "missed-chain-rule", "missed-du", "missed-last-column",
+    "missing-constant", "multiplied-instead-of-divided", "multiplied-one-side", "power-missed-the-number",
+    "power-not-lowered", "power-raised", "product-of-derivatives", "quotient-of-derivatives", "rearranged-wrongly",
+    "repeated-root", "root-left-inside", "separated-wrongly", "subtracted-instead-of-dividing", "subtracted-one-side",
+    "swapped-numbers", "treated-as-a-power", "wrong-constant", "wrong-kind-of-solution", "wrong-log-rule",
+    "wrong-power-rule", "wrong-unit"), "other") | {
     "flipped-sign": "sign", "distributed-once": "expansion", "missing-middle-term": "expansion",
     "squared-each-term": "expansion", "multiplied-one-term": "expansion", "moved-without-flipping": "moved-term",
     "lost-solution": "lost-solution", "inequality-not-flipped": "inequality-direction", "wrong-arithmetic": "arithmetic",
@@ -119,6 +128,9 @@ def make(name, version, templates, correct, slips, seed):
             if verdict == "slip":
                 mistake, second, *changed = rng.choice(wrong)
                 first = changed[0] if changed else before
+                # Two mistakes can end in the same line. Then nobody can say which one was made.
+                if len({REASONS[m] for m, line, *_ in wrong if line == second}) > 1:
+                    continue
             if (first, second, *given) in seen or first == second:
                 continue
             if mistake:
@@ -144,7 +156,7 @@ def make(name, version, templates, correct, slips, seed):
                 record["note"] = given[0]
             record["verdict"] = verdict
             if mistake:
-                record["reason"] = REASONS.get(mistake, "other")
+                record["reason"] = REASONS[mistake]
                 record["mistake"] = mistake
                 if rule in BY_NUMBERS:
                     record["proof"] = proof_of(record["step"], evidence["at"])
