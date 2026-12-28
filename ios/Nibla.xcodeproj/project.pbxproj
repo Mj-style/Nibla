@@ -1,0 +1,282 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+		4E49424C4100000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 4E49424C4100000000000002 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 4E49424C4100000000000003;
+			remoteInfo = Nibla;
+		};
+		4E49424C4100000000000004 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 4E49424C4100000000000003 /* Nibla */;
+			targetProxy = 4E49424C4100000000000001 /* PBXContainerItemProxy */;
+		};
+		4E49424C4100000000000005 /* Nibla.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Nibla.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		4E49424C4100000000000006 /* NiblaUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NiblaUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		4E49424C4100000000000007 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		4E49424C4100000000000008 /* Nibla */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Nibla; sourceTree = "<group>"; };
+		4E49424C4100000000000009 /* NiblaUITests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = NiblaUITests; sourceTree = "<group>"; };
+		4E49424C410000000000000A = {
+			isa = PBXGroup;
+			children = (
+				4E49424C4100000000000007 /* Info.plist */,
+				4E49424C4100000000000008 /* Nibla */,
+				4E49424C4100000000000009 /* NiblaUITests */,
+				4E49424C410000000000000B /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		4E49424C410000000000000B /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				4E49424C4100000000000005 /* Nibla.app */,
+				4E49424C4100000000000006 /* NiblaUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		4E49424C4100000000000003 /* Nibla */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4E49424C410000000000000C /* Build configuration list for PBXNativeTarget "Nibla" */;
+			buildPhases = (
+				4E49424C410000000000000D /* Sources */,
+				4E49424C410000000000000E /* Frameworks */,
+				4E49424C410000000000000F /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				4E49424C4100000000000008 /* Nibla */,
+			);
+			name = Nibla;
+			productName = Nibla;
+			productReference = 4E49424C4100000000000005 /* Nibla.app */;
+			productType = "com.apple.product-type.application";
+		};
+		4E49424C4100000000000010 /* NiblaUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4E49424C4100000000000011 /* Build configuration list for PBXNativeTarget "NiblaUITests" */;
+			buildPhases = (
+				4E49424C4100000000000012 /* Sources */,
+				4E49424C4100000000000013 /* Frameworks */,
+				4E49424C4100000000000014 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				4E49424C4100000000000004 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				4E49424C4100000000000009 /* NiblaUITests */,
+			);
+			name = NiblaUITests;
+			productName = NiblaUITests;
+			productReference = 4E49424C4100000000000006 /* NiblaUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		4E49424C4100000000000002 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2660;
+				LastUpgradeCheck = 2660;
+				TargetAttributes = {
+					4E49424C4100000000000010 = {
+						TestTargetID = 4E49424C4100000000000003;
+					};
+				};
+			};
+			buildConfigurationList = 4E49424C4100000000000015 /* Build configuration list for PBXProject "Nibla" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 4E49424C410000000000000A;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 4E49424C410000000000000B /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				4E49424C4100000000000003 /* Nibla */,
+				4E49424C4100000000000010 /* NiblaUITests */,
+			);
+		};
+		4E49424C410000000000000D /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4E49424C410000000000000E /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4E49424C410000000000000F /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4E49424C4100000000000012 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4E49424C4100000000000013 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4E49424C4100000000000014 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4E49424C4100000000000016 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_TREAT_WARNINGS_AS_ERRORS = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MARKETING_VERSION = 1;
+				NIBLA_COMMIT = local;
+				SDKROOT = iphoneos;
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 2;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		4E49424C4100000000000017 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_TREAT_WARNINGS_AS_ERRORS = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MARKETING_VERSION = 1;
+				NIBLA_COMMIT = local;
+				SDKROOT = iphoneos;
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 2;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		4E49424C4100000000000018 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Nibla;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.mjstyle.nibla;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Debug;
+		};
+		4E49424C4100000000000019 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Nibla;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.mjstyle.nibla;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		4E49424C410000000000001A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.mjstyle.nibla.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_TARGET_NAME = Nibla;
+			};
+			name = Debug;
+		};
+		4E49424C410000000000001B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.mjstyle.nibla.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_TARGET_NAME = Nibla;
+			};
+			name = Release;
+		};
+		4E49424C4100000000000015 /* Build configuration list for PBXProject "Nibla" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4E49424C4100000000000016 /* Debug */,
+				4E49424C4100000000000017 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4E49424C410000000000000C /* Build configuration list for PBXNativeTarget "Nibla" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4E49424C4100000000000018 /* Debug */,
+				4E49424C4100000000000019 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4E49424C4100000000000011 /* Build configuration list for PBXNativeTarget "NiblaUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4E49424C410000000000001A /* Debug */,
+				4E49424C410000000000001B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+	};
+	rootObject = 4E49424C4100000000000002 /* Project object */;
+}
