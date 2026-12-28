@@ -6,6 +6,7 @@
 import * as p from '../polynomial.mjs';
 import * as q from '../rational.mjs';
 import * as v from '../value.mjs';
+import { Problem } from '../problem.mjs';
 import { lettersIn } from '../read.mjs';
 import { lastSide, nodes, sidesOf, withoutBrackets } from './line.mjs';
 import { coefficients, degree, lettersOf, toNumber, valueOf } from './numbers.mjs';
@@ -61,14 +62,33 @@ function keepsFirstTerms(whole, after) {
   const letters = [...new Set([...lettersIn(whole), ...lettersIn(after)])];
   const shared = letters.filter((name) => lettersIn(whole).has(name) && lettersIn(after).has(name));
   const height = (known) => valueOf(whole, known);
+  const inPower = (name) => hasInPower(whole, name);
   for (const letter of shared) {
+    if (!saysEnough(whole, after, letter, letters)) continue;
     if (powersOf(whole, letter)) {
-      if (isLongPower(whole, after, letter) && fitsNearZero(height, after, [letter], letters)) return true;
-    } else if (fitsNearZero(height, after, [letter], letters) || fitsFarOut(whole, after, letter, letters) || fitsElsewhere(height, after, letter, letters)) return true;
+      if (isLongPower(whole, after, letter) && fitsNearZero(height, after, [letter], letters, inPower)) return true;
+    } else if (fitsNearZero(height, after, [letter], letters, inPower) || fitsFarOut(whole, after, letter, letters) || fitsElsewhere(height, after, letter, letters, inPower(letter) ? 8n : 64n)) return true;
   }
   // \frac{1}{1-x-y}, then =1+x+y, with both of them small.
-  return shared.some((a, i) => shared.slice(i + 1).some((b) => !powersOf(whole, a) && !powersOf(whole, b) && fitsNearZero(height, after, [a, b], letters)));
+  return shared.some((a, i) => shared.slice(i + 1).some((b) => !powersOf(whole, a) && !powersOf(whole, b) && fitsNearZero(height, after, [a, b], letters, inPower)));
 }
+
+/**
+ * \frac{3x}{x+1}, then =3x, is right near zero, but it is nearly always wrong cancelling. One term counts only if
+ * others canceled out, as in \sqrt{1+x}-1=\frac{x}{2}, or if one letter can be small beside another.
+ */
+function saysEnough(whole, after, letter, letters) {
+  if (letters.length > 1 || hasInPower(whole, letter)) return true;
+  const powers = powersIn(after, [letter], new Map());
+  return !powers || powers.length > 1 || [...factorsOf(withoutBrackets(whole))].some(isDifference);
+}
+const isDifference = (tree) => {
+  const node = withoutBrackets(tree);
+  if (node.type === 'divide') return isDifference(node.left);
+  return node.type === 'subtract' || (node.type === 'add' && isDifference(node.left));
+};
+/** Whether a letter is in an exponent, as in e^x. */
+const hasInPower = (tree, letter) => [...nodes(tree)].some(({ type, exponent }) => type === 'power' && lettersIn(exponent).has(letter));
 
 /** (1+x)^5, then =1+5x. With only the last term gone, as in (1+x)^2=1+2x, it is a lost term. */
 function isLongPower(whole, after, letter) {
@@ -85,11 +105,17 @@ const halving = 0.4; // How much faster than the last term the gap must shrink. 
 const numbersFor = (letters) => new Map(letters.map((name, i) => [name, v.fromNumber(3 + i)]));
 
 /** Whether they come together as some letters go to zero. */
-function fitsNearZero(height, after, small, letters) {
+function fitsNearZero(height, after, small, letters, inPower = () => false) {
   const at = (n, d) => new Map([...numbersFor(letters), ...small.map((name, i) => [name, v.fromRational(q.rational(n * BigInt(i + 1), d))])]);
   const last = lastPower(after, small, numbersFor(letters.filter((name) => !small.includes(name)))) ?? shrinks((known) => valueOf(after, known), at) + 1;
+  const gap = gapOf(height, after);
+  if (small.some((name) => hasInPower(after, name) || inPower(name))) {
+    // e^{1/64} would need a 64th root, and the engine stops at the 100th. With e^{0.02x}, only x=1 is simple enough.
+    const power = shrinks(gap, at, 8n);
+    return (Number.isNaN(power) ? shrinks(gap, at, 1n) : power) > last + halving;
+  }
   // The second try is for \frac{1}{1-100x}, where x must be really small.
-  return [64n, 4096n].some((d) => shrinks(gapOf(height, after), at, d) > last + halving);
+  return [64n, 4096n].some((d) => shrinks(gap, at, d) > last + halving);
 }
 
 /**
@@ -106,7 +132,7 @@ function fitsFarOut(whole, after, letter, letters) {
 }
 
 /** Whether they come together somewhere else, as in \sqrt{x}=2+\frac{x-4}{4}, near 4. */
-function fitsElsewhere(height, after, letter, letters) {
+function fitsElsewhere(height, after, letter, letters, d) {
   const others = numbersFor(letters);
   const powers = powersOf(after, letter, new Map([...others].filter(([name]) => name !== letter)));
   if (!powers || degree(powers) < 1) return false;
@@ -115,7 +141,7 @@ function fitsElsewhere(height, after, letter, letters) {
   const places = written.filter((value) => value && !v.hasLetters(value) && !v.isZero(value)).flatMap((value) => [value, v.subtract(v.fromNumber(0), value)]);
   return [...[1, 4, 8, 9].map((n) => v.fromNumber(n)), ...places].some((place) => {
     const at = (n, d) => new Map([...others, [letter, v.add(place, v.fromRational(q.rational(n, d)))]]);
-    return shrinks(gapOf(height, after), at) > degree(powers) + halving;
+    return shrinks(gapOf(height, after), at, d) > degree(powers) + halving;
   });
 }
 
@@ -124,13 +150,26 @@ const gapOf = (height, after) => (known) => {
   return values.includes(null) ? null : v.subtract(...values);
 };
 
+/**
+ * How big a value is, or NaN if it has none or is too hard to work out. Here that only means it can't be shown
+ * to be an approximation. If the whole check is out of time, the next bit of work stops it anyway.
+ */
+function sizeAt(work) {
+  try {
+    const value = work();
+    return value ? Math.abs(toNumber(value)) : NaN;
+  } catch (error) {
+    if (error instanceof Problem) return NaN;
+    throw error;
+  }
+}
+
 /** The power of t that something shrinks like, by halving t. Judged on both sides of zero, and NaN if it has no value there. */
 function shrinks(work, at, d = 64n, sides = [1n, -1n]) {
   let least = Infinity;
   for (const side of sides) {
     const [first, second] = [d, 2n * d].map((small) => {
-      const value = work(at(side, small));
-      return value ? Math.abs(toNumber(value)) : NaN;
+      return sizeAt(() => work(at(side, small)));
     });
     const power = Math.log2(first / second);
     if (Number.isNaN(power)) return NaN;

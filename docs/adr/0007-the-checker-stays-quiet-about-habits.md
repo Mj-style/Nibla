@@ -2,7 +2,7 @@
 
 [Decision 2](0002-a-slip-needs-proof.md) says a slip needs numbers that prove it. While building the step checker we found that proof isn't enough. Students write many lines that are false if you take the equals sign at its word, yet nothing is wrong with the work. A mark there would be a false alarm to the writer, however good the proof.
 
-Five fresh reviewers found about 30 such habits that our generated test sets don't have. The checker stays quiet about them in three ways.
+Six fresh reviewers found about 30 such habits that our generated test sets don't have. The checker stays quiet about them in three ways.
 
 **1. The step is right somewhere sensible.** The writer may know more than the page says: that x is above 3, that a speed is positive, or that a is bigger than b. So the checker tries small, large, negative and fractional numbers. If the step is right everywhere in one such region, it isn't marked.
 
@@ -29,6 +29,6 @@ Five fresh reviewers found about 30 such habits that our generated test sets don
 
 ## Consequences
 
-It misses some real slips. Examples are 1/(1+x) = 1-x, which could also be the start of a series, (x²+3x+2)/(x²+1) = 3x+2, which is right to the last term near x = 0, √(16t²) = 4t when t could be negative, x² = y² with one root lost, and an answer within 15% of the right one when the step has decimals and the right one couldn't be written exactly. A miss costs less than a false alarm, and one rule can be loosened when real homework shows that it hides too much.
+It misses some real slips. Examples are √(x²+4x) = x+2, which is right for huge x, 1/(1+x) = 1-x, which could also be the start of a series, (x²+3x+2)/(x²+1) = 3x+2, which is right to the last term near x = 0, √(16t²) = 4t when t could be negative, x² = y² with one root lost, and an answer within 15% of the right one when the step has decimals and the right one couldn't be written exactly. A miss costs less than a false alarm, and one rule can be loosened when real homework shows that it hides too much.
 
 Losing only the last term of a power, as in (1+x)² = 1+2x, is still a slip, because that is the usual bad expansion. With only one letter, a lost solution is still a slip: x² = 25, then x = 5.

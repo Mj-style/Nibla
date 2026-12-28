@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { attempt } from '../src/attempt.mjs';
+import { readLine } from '../src/checker/line.mjs';
+import { isApproximation } from '../src/checker/series.mjs';
 import { check as checkStep, checkLine as checkOnPage } from '../src/checker/check.mjs';
 
 // The shared format's own checks need `npm ci` in ../formats. Without it, only they are skipped.
@@ -111,6 +114,35 @@ const slips = [
   ['a+b=c', 'a=b-c'],
   ['45000-2000', '=44000'],
   ['23\\cdot1000', '=24000'],
+  // Powers with a letter, and letters that aren't constants of integration.
+  ['3e^{x}+4e^{x}', '=8e^{x}'],
+  ['2(e^{x}-3)', '=2e^{x}-3'],
+  ['e^{2x}', '=2e^{x}'],
+  ['e^{x+1}', '=e^{x}+e'],
+  ['(e^{x}+1)^{2}', '=e^{2x}+1'],
+  ['x^{2}e^{x}-2(xe^{x}-e^{x})', '=x^{2}e^{x}-2xe^{x}-2e^{x}'],
+  ['4x^{3}e^{3x}+3x^{4}e^{3x}', '=x^{3}e^{3x}(-3x+4)'],
+  ['e^{x}', '=1-x'],
+  ['2^{n+1}', '=2^{n}+2'],
+  ['3\\cdot2^{n}', '=6^{n}'],
+  ['x^{n+1}', '=x^{n}+x'],
+  ['\\sqrt{x^{4}+9}', '=x^{2}+3'],
+  ['\\sqrt{x^{2}+625}', '=x+25'],
+  ['3(\\sqrt{x^{4}+1}-2)', '=3\\sqrt{x^{4}+1}-2'],
+  ['\\frac{3x}{x+1}', '=3x'],
+  ['\\frac{x^{2}+x}{x^{2}+1}', '=x'],
+  ['\\frac{1}{x}+\\frac{1}{x^{2}}', '=\\frac{1}{x^{2}}'],
+  ['y^{2}=x-10', 'x=y^{2}-10'],
+  ['y^{2}=1-x', 'x=1+y^{2}'],
+  ['x^{2}+4y^{2}=16', '4y^{2}=16+x^{2}'],
+  ['x^{2}+y^{2}=k', 'y^{2}=k+x^{2}'],
+  ['y=2(x+c)', 'y=2x-2c'],
+  ['v+kt=4', 'v=4+kt'],
+  ['y=x(1-kx)', 'y=x+kx^{2}'],
+  ['y=kx+3', 'x=\\frac{3-y}{k}'],
+  ['v=t+c', 't=v+c'],
+  ['v=kt', 't=kv'],
+  ['xy=x^{2}+c', 'y=x+c'],
   // Every way of writing brackets must also pass the shared format's proof.
   ['m\\left(3+x\\right)', '=3m-mx'],
   ['x_{2}(x_{1}+1)', '=x_1x_2-x_2'],
@@ -362,6 +394,11 @@ const quiet = {
   'more kinds of rounding': [
     ['x^{2}-3x-2=0', 'x=3.56', { beside: ['x=-0.56'] }],
     ['1000\\pi', '=3140'],
+    ['2^{64}', '=18446744073709552000'],
+    ['3^{40}', '=12157665459056929000'],
+    ['3\\cdot10^{8}\\cdot2', '=599600000'],
+    ['x=\\frac{3\\cdot10^{8}}{2}', 'x=149900000'],
+    ['9\\cdot10^{9}\\cdot2', '=17980000000'],
     ['\\frac{4}{3}\\pi\\cdot10^{3}', '=4190'],
     ['x=\\frac{2000}{3}', 'x=670'],
     ['100\\pi r^{2}', '=314r^{2}'],
@@ -440,6 +477,8 @@ const quiet = {
   ],
   'a constant that takes in a minus sign': [
     ['-y=x+c', 'y=-x+c'],
+    ['-\\theta=t+c', '\\theta=-t+c'],
+    ['-y=ax+c', 'y=-ax+c'],
     ['-y=x+k', 'y=k-x'],
     ['-v=gt+c', 'v=-gt+c'],
     ['-v=gt+c_1', 'v=-gt+c_1'],
@@ -459,6 +498,14 @@ for (const [why, steps] of Object.entries(quiet)) {
   }
 }
 
+
+// Being quiet could also mean that the check gave up, so these ask the rule itself.
+for (const [from, to] of quiet['the first terms of a series']) {
+  test(`knows an approximation: ${title(from, to)}`, () => {
+    const work = { from: [readLine(from)], to: readLine(to) };
+    assert.equal(attempt(() => isApproximation(work)), true);
+  });
+}
 
 test('an earlier line and a neighbor can be part of the proof', () => {
   const { hint } = verdict(stepOf('x+2=x^{2}', 'x=3', { earlier: ['\\sqrt{x+2}=x'], beside: ['x=-1'] }));

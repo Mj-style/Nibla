@@ -59,7 +59,8 @@ export function pointsFor(work) {
   const { from, earlier, to } = work;
   const given = [...from, ...earlier];
   const letters = orderOf(given);
-  const context = { ...work, letters, decimals: [...given, to].some((line) => sidesOf(line).some(hasDecimal)) };
+  const hasAny = (test) => [...given, to].some((line) => sidesOf(line).some((side) => [...nodes(side)].some(test)));
+  const context = { ...work, letters, rounded: { decimals: hasAny(isDecimal), powers: hasAny(isPowerOfTen) } };
   // I may be the identity matrix, which behaves like 1.
   const identity = letters.includes('I') && letters.filter((name) => /^[A-Z]/.test(name)).length > 1;
   const numbersFor = (order, row) => new Map(order.map((name, i) => [name, identity && name === 'I' ? v.fromNumber(1) : row[i % row.length]]));
@@ -109,7 +110,7 @@ function nearEdges({ from, earlier, to, letters: [letter] }) {
 export const startOf = (line, values) => (line.continued ? valueOf(line.relations[0].sides[1], values) : null);
 
 function tryOut(context, values, chosen = false) {
-  const { from, earlier, beside, assuming, to, letters, decimals } = context;
+  const { from, earlier, beside, assuming, to, letters, rounded } = context;
   if ([...values.values()].some(v.hasLetters) || letters.some((letter) => !values.has(letter))) return null;
   // When letters can be anything, people take for granted that none of them is zero.
   if (chosen && letters.length > 1 && letters.some((letter) => v.isZero(values.get(letter)))) return null;
@@ -120,7 +121,7 @@ function tryOut(context, values, chosen = false) {
   const after = workOut(to, values, borrowed);
   if (!after) return null;
   const others = beside.map((line) => workOut(line, values, borrowed));
-  const fits = (line, worked) => worked.true || isClose(line, worked, values, lastSide(from[0]), decimals);
+  const fits = (line, worked) => worked.true || isClose(line, worked, values, lastSide(from[0]), rounded);
   const point = { values, holds: fits(to, after), letters };
   // Another line may cover these numbers, or may be one we can't work out.
   point.covered = others.some((worked, i) => !worked || fits(beside[i], worked));
@@ -138,27 +139,31 @@ function tryOut(context, values, chosen = false) {
 
 // ---- Rounding ----
 
-const hasDecimal = (tree) => [...nodes(tree)].some((node) => node.type === 'number' && node.text.includes('.'));
+const isDecimal = ({ type, text }) => type === 'number' && text.includes('.');
 
 /** Whether a line only misses because of rounding. */
-function isClose(line, { sides }, values, before, decimals) {
+function isClose(line, { sides }, values, before, rounded) {
   const close = line.relations.map((relation, i) => {
     const trees = relation.sides.map((side) => side ?? before);
     return relation.signs.every((_, j) => {
       const [a, b] = [sides[i][j], sides[i][j + 1]];
       if (v.equal(a, b)) return true;
       const pair = [trees[j], trees[j + 1]];
-      return isRounding(pair, [toNumber(a), toNumber(b)], pair.map((tree) => sizeOf(tree, values)), decimals);
+      return isRounding(pair, [toNumber(a), toNumber(b)], pair.map((tree) => sizeOf(tree, values)), rounded);
     });
   });
   return line.every ? close.every(Boolean) : close.some(Boolean);
 }
 
-function isRounding(trees, numbers, sizes, decimals) {
+function isRounding(trees, numbers, sizes, { decimals, powers }) {
   const gap = Math.abs(numbers[0] - numbers[1]);
   // Can't tell how far apart they are, so don't hold it against the writer.
   if (Number.isNaN(gap)) return true;
+  // 2^{64}, then =18446744073709552000, is all that a calculator shows.
+  if (gap === 0 && trees.some(lastPlace)) return true;
   const size = Math.max(...sizes);
+  // 3\cdot10^8\cdot2, then =599600000: the page has a rounded constant, and the calculator has the full one.
+  if (powers && gap <= 0.02 * size) return true;
   // 6\cdot10^8, or 69000 for 69104: nobody writes so many zeros by chance. But 45000-2000=44000 had room for 43000.
   const isRound = (tree, i) => lastPlace(tree) >= 1000 && !Number.isInteger(numbers[1 - i] / lastPlace(tree));
   if (trees.some((tree, i) => isRound(tree, i) || isPowerOfTen(tree)) && gap <= 0.05 * size) return true;
