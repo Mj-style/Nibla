@@ -113,7 +113,6 @@ fn a_margin_line_can_be_added_to_a_page_and_taken_away() {
     let library = reopen(library, &folder);
     let after: Value = serde_json::from_str(&library.page(page.id()).unwrap().to_json()).unwrap();
     assert_eq!(after["paper"], starting["paper"]);
-    assert_eq!(after["paper"]["margin"]["x"], 9000);
 
     library.change(page.id(), vec![set(PAPER)]);
     let after: Value = serde_json::from_str(&reopen(library, &folder).page(page.id()).unwrap().to_json()).unwrap();

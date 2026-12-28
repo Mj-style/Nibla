@@ -13,7 +13,7 @@ One sheet with its paper, ink, **Lines** and **Hints**. A whiteboard is a page w
 _Avoid_: Canvas, document
 
 **Margin line**:
-The line down the side of ruled paper, from the top of the page to the bottom. A **Mark** is something else.
+The line down the side of plain paper, from the top of the page to the bottom. A **Mark** sits in the margin, but isn't this line.
 _Avoid_: Border
 
 **Folder**:

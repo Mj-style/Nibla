@@ -4,11 +4,11 @@
 
 **Works:** the page, line and hint formats in [formats/](../formats/README.md), with example files, a validator, a tool that redoes the math in a proof, and tests. Four reviewers checked it, and their main findings were ways the proof rules could mark correct work wrong. Those are fixed. The reason for JSON is in [decision 4](../docs/adr/0004-pages-are-readable-json.md).
 
-**Margin line:** plain paper can have one since 2026-12-28. The core needed no new code, because it keeps paper as it came. The iPad's trial page is always blank white and draws no paper. Version 4 must draw the pattern and the margin line, and start new pages from [lined-with-margin.json](../formats/examples/lined-with-margin.json).
+**Margin line:** plain paper can have one since 2026-12-28. The core needed no new code, because it keeps paper as it came. The iPad's trial page is always blank white and draws no paper. Version 4 must draw the pattern and the margin line, and give new pages the `paper` from [lined-with-margin.json](../formats/examples/lined-with-margin.json).
 
 **Broken or unsure:**
 
-- The format doesn't say where the first ruled line sits, or how thick the lines are. Settle both before the iPad draws paper (version 4), so it matches the Chrome site.
+- Where ruled lines sit and how thick they are comes from the Chrome viewer's first guess. If the screen design changes it, change the README, the viewer and the iPad app together.
 - The blue, the red, the spacing and the margin's position in `lined-with-margin.json` are first guesses. MananJ picks the real ones with the screen design.
 - Ink sizes were measured on made-up strokes, not real handwriting.
 - Calculated answers can carry conditions (`assuming`), added on 2026-12-27 for the calculator. A step copies them so the checker sees them.
