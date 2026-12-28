@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nibla.invalid/check.schema.json",
+  "title": "What the checker answers about one step",
+  "type": "object",
+  "required": ["verdict"],
+  "additionalProperties": false,
+  "properties": {
+    "verdict": { "enum": ["holds", "slip", "unsure"] },
+    "hint": { "$ref": "hint.schema.json" }
+  },
+  "if": { "properties": { "verdict": { "const": "slip" } } },
+  "then": { "required": ["hint"] },
+  "else": { "properties": { "hint": false } }
+}

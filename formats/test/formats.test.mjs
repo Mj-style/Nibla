@@ -1,0 +1,108 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { checkProblems, decode, pageProblems, rangeProblem } from '../validate.mjs';
+
+const read = (name) => JSON.parse(readFileSync(new URL(`../examples/${name}.json`, import.meta.url), 'utf8'));
+const otherId = '00000000-0000-4000-8000-000000009999';
+
+for (const name of ['empty-whiteboard', 'typed-slip', 'more-slips', 'handwritten-on-pdf']) {
+  test(`${name} is a good page`, () => assert.deepEqual(pageProblems(read(name)), []));
+}
+
+// Each case breaks a good page in one way and names the complaint it must cause.
+const breaks = [
+  ['typed-slip', 'a newer version number', (p) => (p.version = 2), /version/],
+  ['typed-slip', 'a misspelled field', (p) => (p.lines[0].reeding = 1), /additional/],
+  ['typed-slip', 'one id used twice', (p) => (p.lines[1].id = p.lines[0].id), /used twice/],
+  ['typed-slip', 'text that is not ASCII', (p) => (p.lines[0].reading.latex = 'x≤2'), /pattern/],
+  ['typed-slip', 'a typed line with no reading', (p) => delete p.lines[0].reading, /reading/],
+  ['typed-slip', 'an answer nobody asked for', (p) => delete p.lines[2].asked, /asked/],
+  ['typed-slip', 'conditions on a line that is not an answer', (p) => (p.lines[0].assuming = ['x\\ne1']), /assuming/],
+  ['typed-slip', 'an empty list of conditions', (p) => (p.lines[2].assuming = []), /assuming/],
+  ...['x-1', 'x\\ne', 'x\\ne1\\lor y', '\\begin{cases}\\end{cases}'].map((condition) => [
+    'typed-slip', `${condition} as a condition`, (p) => (p.lines[2].assuming = [condition]), /not a condition/,
+  ]),
+  ['typed-slip', 'a hint that drops a condition', (p) => {
+    p.lines[0] = { ...p.lines[0], source: 'calculated', asked: 'simplify', follows: [{ line: p.lines[3].id }], assuming: ['x\\ne8'] };
+  }, /assuming must list/],
+  ['typed-slip', 'a line that follows a missing line', (p) => (p.lines[3].follows = [{ line: otherId }]), /not on the page/],
+  ['typed-slip', 'lines that follow each other', (p) => (p.lines[0].follows = [{ line: p.lines[1].id }]), /follows itself/],
+  ['typed-slip', 'a hint with no proof', (p) => delete p.hints[0].proof, /proof/],
+  ['typed-slip', 'a hint about a line that changed', (p) => (p.lines[1].reading.latex = '2x-6=10'), /out of date/],
+  ['typed-slip', 'a hint about a step that changed', (p) => (p.lines[1].follows = []), /no longer matches/],
+  ['typed-slip', 'a hint part outside its step', (p) => (p.hints[0].parts[0].line = otherId), /outside the step/],
+  ['typed-slip', 'a hint part past the end', (p) => (p.hints[0].parts[0].at = [3, 40]), /past the end/],
+  ['handwritten-on-pdf', 'a file on an endless page', (p) => (p.size = null), /endless/],
+  ['handwritten-on-pdf', 'a page number of 0', (p) => (p.paper.page = 0), /page/],
+  ['handwritten-on-pdf', 'channels of different lengths', (p) => p.items[0].points.force.pop(), /different number/],
+  ['handwritten-on-pdf', 'time going backwards', (p) => (p.items[0].points.t[2] = -1), /backwards/],
+  ['handwritten-on-pdf', 'force above the maximum', (p) => (p.items[0].points.force[1] = 900), /force goes outside/],
+  ['handwritten-on-pdf', 'a line using an erased stroke', (p) => p.items.shift(), /not on the page/],
+  ['handwritten-on-pdf', 'a stroke in two lines', (p) => p.lines.push({ ...p.lines[0], id: otherId }), /two lines/],
+  ['handwritten-on-pdf', 'a symbol outside the LaTeX', (p) => (p.lines[0].reading.symbols[0].at = [3, 4]), /past the end/],
+  ['handwritten-on-pdf', 'overlapping symbols', (p) => (p.lines[0].reading.symbols[1].at = [0, 1]), /overlap/],
+  ['typed-slip', 'a typed line that is never drawn', (p) => p.items.pop(), /place each/],
+  ['typed-slip', 'two hints on one line', (p) => p.hints.push({ ...p.hints[0], id: otherId }), /already has a hint/],
+  ['typed-slip', 'a hint naming the wrong page', (p) => (p.hints[0].step.from[0].page = otherId), /no longer matches/],
+  ['more-slips', 'a hint that misses another case', (p) => { delete p.hints[0].step.beside; delete p.hints[0].proof.beside; }, /beside/],
+  ['typed-slip', 'a hint that ignores an equation further up', (p) => {
+    p.lines.push({ ...p.lines[0], id: otherId, reading: { latex: '2x-6=10' } });
+    p.items.push({ kind: 'line', line: otherId });
+    p.lines[0].follows = [{ line: otherId }];
+  }, /earlier must list/],
+  ['more-slips', 'a hint that ignores a definition on the page', (p) => {
+    p.lines[5].follows.pop();
+    p.hints[1].step.from.pop();
+    p.hints[1].proof.from.pop();
+  }, /defines a/],
+];
+for (const [name, what, change, complaint] of breaks) {
+  test(`catches ${what}`, () => {
+    const page = read(name);
+    change(page);
+    assert.match(pageProblems(page).join('\n'), complaint);
+  });
+}
+
+test('an answer may carry the conditions it needs', () => {
+  const page = read('more-slips');
+  const answer = page.lines.find((line) => line.source === 'calculated');
+  assert.deepEqual(answer.assuming, ['x-1\\ne0']);
+  assert.deepEqual(pageProblems(page), []);
+});
+
+test('a page from a newer app fails only as something new to write', () => {
+  // Apps must open this page and save it back unchanged. See the README.
+  assert.match(pageProblems(read('from-a-newer-app')).join('\n'), /additional/);
+});
+
+test('checking 20,000 strokes stays quick', () => {
+  const page = read('handwritten-on-pdf');
+  const id = (n) => `00000000-0000-4000-9000-${String(n).padStart(12, '0')}`;
+  for (let n = 0; n < 20000; n += 1) page.items.push({ ...page.items[0], id: id(n) });
+  const began = performance.now();
+  assert.deepEqual(pageProblems(page), []);
+  assert.ok(performance.now() - began < 5000);
+});
+
+test('a slip needs a hint, and nothing else may carry one', () => {
+  const hint = read('typed-slip').hints[0];
+  assert.deepEqual(checkProblems({ verdict: 'slip', hint }), []);
+  assert.deepEqual(checkProblems({ verdict: 'unsure' }), []);
+  assert.notDeepEqual(checkProblems({ verdict: 'slip' }), []);
+  assert.notDeepEqual(checkProblems({ verdict: 'holds', hint }), []);
+});
+
+test('differences add back up to the real values', () => {
+  assert.deepEqual(decode([9000, 210, -10]), [9000, 9210, 9200]);
+});
+
+test('a range covers whole commands and closed braces', () => {
+  const latex = '\\frac{1}{8}+x';
+  assert.equal(rangeProblem([0, 11], latex), null);
+  assert.equal(rangeProblem([6, 7], latex), null);
+  assert.match(rangeProblem([2, 11], latex), /in half/);
+  assert.match(rangeProblem([5, 7], latex), /open/);
+  assert.match(rangeProblem([0, 15], '\\begin{pmatrix}1\\end{pmatrix}'), /open/);
+});

@@ -1,0 +1,36 @@
+{
+  "engine": "@cortex-js/compute-engine 0.238.0",
+  "works": [
+    ["\\frac{1}{8}", "Rational"],
+    ["\\sqrt{2}", "Sqrt"],
+    ["\\sqrt[3]{x}", "Root"],
+    ["2(x+3)", "Multiply"],
+    ["\\left(x+1\\right)^{2}", "Power"],
+    ["2\\cdot x", "Multiply"],
+    ["2x+6=10", "Equal"],
+    ["-2x<4", "Less"],
+    ["x\\ne0", "NotEqual"],
+    ["x=2\\lor x=-2", "Or"],
+    ["\\sin^{2}(x)", "Power"],
+    ["\\ln(x)", "Ln"],
+    ["\\frac{d}{dx}x^{2}", "D"],
+    ["\\frac{\\partial f}{\\partial x}", "D"],
+    ["y'(x)+2y(x)=0", "Equal"],
+    ["\\int x^{2}\\,dx", "Integrate"],
+    ["\\int_{0}^{1}x^{2}\\,dx", "Integrate"],
+    ["\\lim_{x\\to0}\\frac{\\sin(x)}{x}", "Limit"],
+    ["\\sum_{n=1}^{10}n^{2}", "Sum"],
+    ["\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}", "Matrix"],
+    ["\\det\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}", "Determinant"],
+    ["\\begin{cases}x+y=3\\\\x-y=1\\end{cases}", "List"]
+  ],
+  "traps": [
+    ["=2x+6", "Equal", "A line may start with a relation. Put the last side of the earlier line in front before parsing."],
+    ["\\approx0.5", "Tuple", "The same as =2x+6."],
+    ["x=\\pm2", "Equal", "Read as a measurement, 0 give or take 2. Rewrite as x=2\\lor x=-2 before parsing."],
+    ["a(b+c)", "a", "Read as a function called a, not a times (b+c)."],
+    ["\\vec{a}\\times\\vec{b}", "Multiply", "Read the same as the dot product, so the cross product is lost."],
+    ["\\frac{dy}{dx}=2x", "Equal", "Reads y as a constant, so the derivative comes out as 0. Say that y depends on x."],
+    ["\\nabla f", "Tuple", "Not understood."]
+  ]
+}

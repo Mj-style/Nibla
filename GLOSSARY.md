@@ -8,12 +8,16 @@ The words this project uses for writing math, checking it and calculating with i
 Everything one person has stored in Nibla.
 _Avoid_: Vault, workspace
 
+**Page**:
+One sheet with its paper, ink, **Lines** and **Hints**. A whiteboard is a page with no edges.
+_Avoid_: Canvas, document
+
 **Stroke**:
 One mark made between the pen touching the page and lifting off.
 _Avoid_: Path, line
 
 **Line**:
-One row of math on a page, made of **Strokes** or typed.
+One row of math on a page, made of **Strokes** or typed. A system joined by a brace counts as one line.
 _Avoid_: Row, equation
 
 ## Checking
@@ -25,6 +29,10 @@ _Avoid_: OCR result, transcription
 **Step**:
 The move from one **Line** to the next **Line** that follows from it.
 _Avoid_: Transition
+
+**Verdict**:
+What the checker says about a **Step**: holds, slip or unsure.
+_Avoid_: Result, status
 
 **Slip**:
 A **Step** the math engine has proved wrong.
