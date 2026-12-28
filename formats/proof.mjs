@@ -18,11 +18,15 @@ function parse(latex) {
   return parsed;
 }
 
-/** Makes a(b+c) a product, and gives each f(x) in the proof a plain name. */
+/** Makes a(b+c) a product and [x+1] a bracket instead of a list, and gives each f(x) in the proof a plain name. */
 function plain(latex, calls) {
-  let text = latex;
+  let text = latex.replace(/\\(?:left|right)\s*(?=\\?[()[\]{}])/g, '').replace(/\\[,:;! ]/g, ' ').replace(/\\\{/g, '[').replace(/\\\}/g, ']');
   calls.forEach((call, i) => (text = text.replaceAll(call, `Q_{${i}}`)));
-  return text.replace(/(^|[^\\a-zA-Z]|(?<!\\[a-zA-Z]*)[a-zA-Z])([a-zA-Z])\(/g, (all, before, letter) =>
+  // Only a round bracket can hold what a function is given, so y[x+1] is a product.
+  text = text.replace(/(\\sqrt\s*\[[^\]]*\])|(\\[a-zA-Z]+|[a-zA-Z0-9})\]])?\s*\[|\]/g, (all, root, before) => root ?? (all === ']' ? ')' : before ? `${before}\\cdot(` : '('));
+  // The same for x_{2}(x+1) and \beta(3-1).
+  text = text.replace(/(_(?:\w|\{\w+\})|\\(?:alpha|beta|gamma|delta|theta|lambda|mu|omega|rho|sigma|tau|phi|psi|pi))\s*\(/g, '$1\\cdot(');
+  return text.replace(/(^|[^\\a-zA-Z]|(?<!\\[a-zA-Z]*)[a-zA-Z])([a-zA-Z])\s*\(/g, (all, before, letter) =>
     functions.has(letter) ? all : `${before}${letter}\\cdot(`,
   );
 }
@@ -52,6 +56,7 @@ function unsureReasons({ from, to }, unknowns, symbolOf) {
   const used = unknowns(to.latex);
   if (isBare(to.latex)) found.push('the new line is a bare expression');
   if (isBare(before.latex) && isStatement(to.latex)) found.push('a full equation does not continue a bare expression');
+  if (isContinued(before.latex) && isStatement(to.latex)) found.push('a full equation does not continue an expression');
   if (isContinued(to.latex) && isStatement(before.latex) && !definedName(before.latex)) {
     found.push('the new line continues an equation that is not a definition');
   }
