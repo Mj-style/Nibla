@@ -43,7 +43,7 @@ The schemas are stricter than this on purpose. They describe what today's code m
 A page stores its size, paper, ink, lines of math and hints. It doesn't store its notebook, folder, tags or position among other pages, because those belong to the library. Pages scroll one after another, and the app handles that.
 
 - **`size`** is `null` for an endless whiteboard. Positions there can be negative.
-- **`paper`** is either plain (a color and a pattern) or one page of a PDF or image. Plain paper can have a `margin`, one line down the page. The default paper is white with blue lines and a red margin, as in [lined-page.json](examples/lined-page.json). Files are named by their SHA-256 fingerprint, so a 500-page PDF is stored once, not 500 times.
+- **`paper`** is either plain (a color and a pattern) or one page of a PDF or image. Files are named by their SHA-256 fingerprint, so a 500-page PDF is stored once, not 500 times.
 - **More templates** should be stored as file paper, one PDF each, so new ones never need a new version.
 - **PDF pages** are placed as a reader shows them: cropped to the crop box, rotated, then stretched to fill `size`. This is what makes exported ink line up.
 - **`bookmark`** is there only if the page is bookmarked. Its `note` may be empty.
