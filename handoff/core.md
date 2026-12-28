@@ -1,6 +1,6 @@
 # Core handoff
 
-**Written:** 2026-12-27, by the core thread.
+**Written:** 2026-12-27 by the core thread, and 2026-12-28 by the thread that added files.
 
 **Works:** the Rust crate in [core/](../core/src/lib.rs) saves and opens pages, and saves changes by itself. The design is in [decision 5](../docs/adr/0005-a-library-is-one-database.md). Tests kill a program while it writes, fill up the device, damage a page, and make 3,000 random edits. Three reviewers checked it, and what they found is fixed or listed below.
 
@@ -9,6 +9,7 @@
 | `library.rs` | What the app uses. `change` returns at once, and a thread saves it |
 | `shelf.rs` | Folders, notebooks and their pages |
 | `store.rs` | The SQLite database |
+| `files.rs` | PDFs and images |
 | `order.rs` | Keeps strokes and pages in order |
 | `page.rs` | A page in memory, kept as the JSON it came with |
 | `ink.rs` | Turns pen points into the shared stroke format and back |
@@ -23,10 +24,21 @@
 - Undoing a move is up to the app for now, with one call for each place things came from. That can stop halfway, and a deleted page nearby may end up a place off. When the iPad's undo is designed, let the core hand back what an undo needs.
 - Importing a page that is in the library but deleted gives `PageExists`. The app should offer to restore it.
 
+**PDFs and images (version 8)**
+
+- `add_file` copies a PDF, PNG or JPEG in and gives back its fingerprint. `file` says where it is, so the iPad can draw it.
+- To open a PDF, make one page per sheet with `Page::blank(size, fingerprint.paper(number))`, then one notebook with all of them. The writer's own PDF as a template works the same way.
+- The core doesn't look inside a PDF. The app must read its page count and sizes, following "PDF pages" in the [formats](../formats/README.md), and handle a broken or locked one.
+- Other image kinds are refused, because Chrome can't draw them all. The app must turn an iPhone's HEIC photos into JPEG first.
+- A page whose file is missing still opens, and `file` says `NoSuchFile`. The app should show the ink on empty paper and say so.
+- Files are never removed yet, even if no page uses them. Version 24 (trash) must do that. It has to look at deleted pages too, and leave alone a file that was just added and has no page yet.
+- Measured on a cloud Linux machine, not an iPad (2026-12-28): the 500-page, 32 MB test PDF is stored in 73 ms, and its 500 pages are added in 9 ms.
+
 **What the iPad app must do**
 
 - Send each stroke when the pen lifts. If a stroke takes longer than a second, send what there is, then `Replace` it every second. Otherwise a long stroke could be lost.
 - Call `save` when the app goes to the background, inside an iOS background task so that iOS doesn't pause it halfway.
+- Never save the path that `file` gives. iOS can move the app's folder between launches, so ask again each time.
 - Call everything except `change` off the main thread. Only `change` never waits for the disk.
 - Show `trouble` to the writer. It means changes are only in memory, for example because the iPad is full.
 - Check `take_rejected`. Anything in it is a bug in the app, and may hold ink.
@@ -42,8 +54,9 @@
 - Losing power can't be tested here. We rely on SQLite's own promise for that.
 - A library can't be opened, even to read, while the device has almost no room at all (under about 32 KB). Nothing is lost, and it opens once there is room.
 - One damaged entry stops its whole page from opening. The rest of that page is still in the database, but nothing reads it out yet.
-- PDF and image files aren't stored yet.
+- Which tabs were open isn't stored. Version 8 needs that too, so all PDFs come back after closing the app.
+- A stored file is only checked when it is added. If the disk damages one later, the core won't notice, but adding it again repairs it.
 
-**Next:** let Swift call the core, so versions 3 and 5 can be tried on the iPad. After that, storing PDF and image files (version 8), then search (version 24).
+**Next:** let Swift call the core, so versions 3 and 5 can be tried on the iPad. After that, search (version 24).
 
 **Skills to use:** `tdd`, `diagnosing-bugs`

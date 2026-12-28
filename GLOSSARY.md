@@ -20,6 +20,10 @@ _Avoid_: Directory, group
 Holds pages in order. A quick note, a whiteboard or an opened PDF is a notebook too.
 _Avoid_: Document, file
 
+**File**:
+A PDF or image kept in the **Library**. Pages show it as their paper.
+_Avoid_: Attachment, asset
+
 **Stroke**:
 One mark made between the pen touching the page and lifting off.
 _Avoid_: Path, line

@@ -1,5 +1,6 @@
 //! Measures speed and size on made-up ink:
 //! `cargo run --release --example measure -- 100000` for a library of 100,000 pages.
+//! Add the path of a PDF and its number of pages to measure opening that too.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -110,6 +111,26 @@ fn main() {
         started.elapsed()
     });
     println!("a full page of 500 strokes opens in {}", middle_and_worst(times.collect()));
+
+    if let Some(pdf) = std::env::args().nth(2) {
+        let count = std::env::args().nth(3).map_or(1, |n| n.parse().unwrap());
+        let started = Instant::now();
+        let file = library.add_file(std::fs::File::open(&pdf).unwrap()).unwrap();
+        println!(
+            "a PDF of {} KB is stored in {:.1?}",
+            std::fs::metadata(&pdf).unwrap().len() / 1000,
+            started.elapsed()
+        );
+        let started = Instant::now();
+        let sheets: Vec<Page> = (1..=count).map(|n| Page::blank("null", &file.paper(n)).unwrap()).collect();
+        let notebook = library.new_notebook("PDF", None, None, &sheets).unwrap();
+        println!("its {count} pages are added in {:.1?}", started.elapsed());
+        let started = Instant::now();
+        let first = library.pages(notebook).unwrap()[0].id;
+        library.page(first).unwrap();
+        library.file(file).unwrap();
+        println!("after that, its first page is found in {:.2?}", started.elapsed());
+    }
 
     let before = size();
     let full = library.page(page.id()).unwrap();

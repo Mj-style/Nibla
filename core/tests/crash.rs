@@ -2,7 +2,8 @@
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
-use std::process::{Command, Stdio};
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use nibla_core::{Change, Channel, Library, List, Page, Place, Stroke, Uuid};
@@ -48,6 +49,80 @@ fn killing_the_app_loses_at_most_the_last_second() {
     println!("most strokes lost in one kill: {}", lost.unwrap());
 }
 
+/// A PDF that takes a while to write, different for each number.
+fn numbered_pdf(number: u64) -> Vec<u8> {
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    pdf.extend(number.to_le_bytes().iter().cycle().take(5_000_000));
+    pdf
+}
+
+/// Not a test of its own, like `writer`.
+#[test]
+#[ignore = "started by the test below"]
+fn importer() {
+    let Ok(folder) = std::env::var(FOLDER) else { return };
+    let library = Library::open(folder).unwrap();
+    let mut number = library.contents(None).unwrap().len() as u64;
+    loop {
+        let pdf = numbered_pdf(number);
+        println!("\nadding {number}");
+        let pdf = library.add_file(&pdf[..]).unwrap();
+        let page = Page::blank("null", &pdf.paper(1)).unwrap();
+        library.new_notebook(&number.to_string(), None, None, &[page]).unwrap();
+        println!("\nadded {number}");
+        number += 1;
+    }
+}
+
+#[test]
+fn killing_the_app_while_it_adds_a_file_never_leaves_a_broken_one() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut cut_short = 0;
+    for round in 0..6 {
+        let mut child = start("importer", folder.path());
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines().map(Result::unwrap);
+        // Killed at a different moment of the second file each time.
+        let added = lines.find_map(|line| line.strip_prefix("added ")?.parse::<usize>().ok()).unwrap();
+        lines.find(|line| line.starts_with("adding ")).unwrap();
+        std::thread::sleep(Duration::from_millis(round * 6));
+        child.kill().unwrap();
+        child.wait().unwrap();
+
+        let library = Library::open(folder.path()).unwrap();
+        let notebooks = library.contents(None).unwrap();
+        assert!(notebooks.len() > added, "a finished PDF was lost");
+        for notebook in notebooks {
+            let page = library.page(library.pages(notebook.id).unwrap()[0].id).unwrap();
+            let paper: serde_json::Value = serde_json::from_str(page.field("paper").unwrap()).unwrap();
+            let file = library.file(paper["file"].as_str().unwrap().parse().unwrap()).unwrap();
+            assert!(std::fs::read(file).unwrap() == numbered_pdf(notebook.name.parse().unwrap()));
+        }
+        // A file can be whole without a notebook yet, but never the other way round.
+        for file in std::fs::read_dir(folder.path().join("files")).unwrap().map(Result::unwrap) {
+            let name = file.file_name().into_string().unwrap();
+            if name.ends_with(".part") {
+                cut_short += 1;
+                std::fs::remove_file(file.path()).unwrap();
+            } else {
+                let bytes = std::fs::read(file.path()).unwrap();
+                assert_eq!(library.add_file(&bytes[..]).unwrap().to_string(), name);
+            }
+        }
+    }
+    assert!(cut_short > 0, "no kill landed while a file was being copied, so this proved nothing");
+    println!("{cut_short} of 6 kills landed while a file was being copied");
+}
+
+/// Runs one of the writers above in a second program.
+fn start(writer: &str, folder: &Path) -> Child {
+    Command::new(std::env::current_exe().unwrap())
+        .args([writer, "--exact", "--ignored", "--nocapture"])
+        .env(FOLDER, folder)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
 /// Gives back the most strokes that were lost in one kill.
 fn kill_repeatedly(app: u64) -> usize {
     let folder = tempfile::tempdir().unwrap();
@@ -56,12 +131,7 @@ fn kill_repeatedly(app: u64) -> usize {
 
     let mut worst = 0;
     for round in 0..5 {
-        let mut child = Command::new(std::env::current_exe().unwrap())
-            .args(["writer", "--exact", "--ignored", "--nocapture"])
-            .env(FOLDER, folder.path())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
+        let mut child = start("writer", folder.path());
         let mut sent = vec![];
         let mut kill_at = None;
         for line in BufReader::new(child.stdout.take().unwrap()).lines() {
