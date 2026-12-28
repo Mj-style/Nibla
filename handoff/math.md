@@ -30,8 +30,8 @@
 
 **Broken or unsure:**
 
-- Seven fresh reviewers found about 30 kinds of false alarm that the test sets don't have. Nearly all are fixed and in the tests. Still marked: (1+x)² = 1+2x, which could be a rough value for small x but is usually a lost term, estimates to the nearest 5000, such as 12·2000 = 25000, and 2e = 3.2·10^-19 with e as a charge. Real homework will hold more.
-- The seventh reviewer said not to merge until constants were fixed. They are, and all of that reviewer's steps were run again, but nobody has reviewed that last fix. Two kinds still get a mark on purpose: a small c moved without any minus sign (y+c = x², then y = x²+c), and one kept term in one letter (x/(x+1) = x), which is nearly always wrong cancelling. Add each false alarm to `quiet` in `math/test/checker.test.mjs`, then a rule to `quiet.mjs`.
+- Ten fresh reviewers found about 30 kinds of false alarm that the test sets don't have. Nearly all are fixed and in the tests. Still marked: (1+x)² = 1+2x, which could be a rough value for small x but is usually a lost term, estimates to the nearest 5000, such as 12·2000 = 25000, and 2e = 3.2·10^-19 with e as a charge. Real homework will hold more.
+- Two kinds still get a mark on purpose: a small c moved without any minus sign (y+c = x², then y = x²+c), and one kept term in one letter (x/(x+1) = x), which is nearly always wrong cancelling. Add each false alarm to `quiet` in `math/test/checker.test.mjs`, then a rule to `quiet.mjs`.
 - Logarithms and sines are `unsure`, because the reader refuses them. Version 12 changes that.
 - `formats/proof.mjs` turns down a hint when its engine cancels a letter, as in x/x. This is rare.
 - `\times` is always `unsure`. `formats/proof.mjs` turns it down, because it could be a cross product.
@@ -40,6 +40,8 @@
 - When version 12 teaches the reader something new, run the checker's tests again. It uses the same reader.
 - Nobody has run it on an iPad.
 - Gemini's review is still to do. MananJ has to start it.
+
+**Tiny or big:** each hint has a `size`. It is `tiny` when one sign, in either line, or one number in the new line makes the step right. A wrong idea can count as tiny too, such as x²+6x = 18, then (x+3)² = 18, where only the 18 is wrong.
 
 **Next:** Gemini's review, then the margin mark (version 17) once the look and feel questions are answered.
 

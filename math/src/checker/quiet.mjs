@@ -85,7 +85,8 @@ const habits = [
     const constants = letters.filter((name) => /^[CK]$|^[CcKk]_/.test(name));
     if (constants.length > 1) return true;
     if (constants.length) return isRenamed(constants[0], work, { orTurned: true }) !== false;
-    if (mayTurn(work, letters) && ['c', 'k'].some((name) => letters.includes(name) && isRenamed(name, work, { orTurned: true }) !== false)) return true;
+    // If it can't be tested, stay quiet.
+    if (['c', 'k'].some((name) => letters.includes(name) && mayTurn(name, work, letters) && isRenamed(name, work, { orTurned: true }) !== false)) return true;
     const times = (node) => (node.type === 'multiply' && withoutBrackets(node.left).type === 'number' ? node.right : node);
     const isAdded = (name) => (term) => withoutBrackets(times(term.node)).name === name;
     const sums = lines.flatMap((line) => allNodes(line).filter(({ type }) => /^(?:add|subtract)$/.test(type)).map((node) => termsOf(node, line.latex)));
@@ -197,12 +198,27 @@ function isLine(tree) {
 }
 
 /**
- * -y=x+c, then y=-x+c, in a differential equation: the minus goes into the constant. It can hide anywhere, as in
- * \frac{-1}{y}=x+c or 1-y^2=cx^2. Without any minus, as in y=2(x+c), a turned sign is a slip.
+ * Whether c or k could be a constant of integration that takes in a minus sign, as in -y=x+c, then y=-x+c.
+ * Nobody can tell from the page alone, so it only has to look like one: a minus somewhere in the old line,
+ * two other letters, and a constant in a place where integrating puts it. This misses real slips such as
+ * y=2x-c, then 2x=y-c.
  */
-const mayTurn = ({ from, to }, letters) => {
-  const variables = letters.filter((name) => !/^[abcgkm]$/.test(name));
-  return !to.continued && from.some(({ latex }) => latex.includes('-')) && variables.length === 2 && variables.every((name) => /^(?:[xytuvrzswphqNPTQ]|\\theta)$/.test(name));
+function mayTurn(name, { from, to }, letters) {
+  const variables = letters.filter((letter) => !/^[abcgkm]$/.test(letter));
+  if (to.continued || variables.length !== 2 || !from.some(({ latex }) => latex.includes('-'))) return false;
+  // 1-y^2=cx^2 has the c in front of an x. In y-kx=4 and Q-mcT=0, a k or c there belongs to a formula.
+  const others = letters.length - variables.length - 1;
+  return (name === 'c' && !others) || from.some((line) => allNodes(line).some((node) => isAddedOrGrows(node, name)));
+}
+/** x+k, or ke^{-t}. */
+function isAddedOrGrows({ type, left, right }, name) {
+  if (/^(?:add|subtract)$/.test(type)) return [left, right].some((side) => isAlone(side, name));
+  const other = type === 'multiply' && isAlone(left, name) && withoutBrackets(right);
+  return other && other.type === 'power' && lettersIn(other.exponent).size > 0;
+}
+const isAlone = (tree, name) => {
+  const node = withoutBrackets(tree);
+  return node.type === 'negate' ? isAlone(node.inside, name) : node.name === name;
 };
 
 /**

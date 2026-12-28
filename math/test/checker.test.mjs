@@ -143,6 +143,19 @@ const slips = [
   ['v=t+c', 't=v+c'],
   ['v=kt', 't=kv'],
   ['xy=x^{2}+c', 'y=x+c'],
+  ['y-kx=4', 'y=4-kx'],
+  ['v-kt=4', 'v=4-kt'],
+  ['mv=-kx', 'v=\\frac{kx}{m}'],
+  ['v^{2}-2kx=9', 'v^{2}=9-2kx'],
+  ['Q-mcT=0', 'Q=-mcT'],
+  ['y=x(1-kx)', 'y=x+kx^{2}'],
+  ['10^{2}-6^{2}', '=63'],
+  ['c^{2}=10^{2}+24^{2}', 'c^{2}=675'],
+  ['10^{3}+24', '=1034'],
+  ['e^{x}(e^{x}+1)', '=e^{2x}'],
+  ['(e^{x}+1)^{2}', '=e^{2x}'],
+  ['2^{n}+2', '=2^{n}'],
+  ['\\frac{1.5x}{x+1}', '=1.5x'],
   // Every way of writing brackets must also pass the shared format's proof.
   ['m\\left(3+x\\right)', '=3m-mx'],
   ['x_{2}(x_{1}+1)', '=x_1x_2-x_2'],
@@ -162,6 +175,43 @@ for (const [from, to, reason, parts, fix] of slips) {
     if (parts) assert.deepEqual(answer.hint.parts.map(({ at }) => to.slice(...at)), parts);
     if (fix) assert.equal(answer.hint.fix, fix);
   });
+}
+
+// The app draws a triangle for a tiny slip and a circle for a big one.
+for (const [from, to, size] of [
+  ['2(x-3)=10', '2x+6=10', 'tiny'],
+  ['-5x=20', 'x=4', 'tiny'],
+  ['-2x<6', 'x<-3', 'tiny'],
+  ['ax+b=c', 'ax=c+b', 'tiny'],
+  ['3x-15=8', '3x=-7', 'tiny'],
+  ['2x+3x', '=6x', 'tiny'],
+  ['0.2+0.3', '=0.6', 'tiny'],
+  ['2(n+1)', '=2n+1', 'tiny'],
+  ['P=2(l+w)', '=2l+w', 'tiny'],
+  ['x+3=10', 'x=8', 'tiny'],
+  ['2x=8', 'x=5', 'tiny'],
+  ['2x+4=10', '2x=5', 'tiny'],
+  ['8z+4>8', '8z>12', 'tiny'],
+  ['7+5+2', '=12+3', 'tiny'],
+  ['2x+3+4', '=2x+3+5', 'tiny'],
+  ['x^{2}\\cdot x^{3}', '=x^{6}', 'tiny'],
+  ['x^{2}+5x+6', '=(x+2)(x+4)', 'tiny'],
+  ['3+4', '=8=9', 'big'],
+  ['5x+2x+1', '=8x+1=9x', 'big'],
+  ['\\frac{x}{2}+\\frac{x}{3}', '=\\frac{x}{5}', 'big'],
+  ['\\frac{1}{2}+\\frac{1}{3}', '=\\frac{2}{5}', 'big'],
+  ['-3(2x-4)', '=-6x-4', 'big'],
+  ['4(x-7)', '=4x+33', 'big'],
+  ['3-x>5', 'x>2', 'big'],
+  ['-2x<6', 'x<3', 'big'],
+  ['x-(2-3x+5)', '=x-2-3x+5', 'big'],
+  ['(x+3)^{2}', '=x^{2}+9', 'big'],
+  ['x^{2}=25', 'x=5', 'big'],
+  ['2x+3y+4x+5y', '=7x+9y', 'big'],
+  ['F=ma', 'a=Fm', 'big'],
+  ['(x+3)(x-2)=6', 'x+3=6\\lor x-2=6', 'big'],
+]) {
+  test(`${size} slip: ${title(from, to)}`, () => assert.equal(verdict(stepOf(from, to)).hint?.size, size));
 }
 
 const right = [
@@ -503,6 +553,8 @@ const quiet = {
     ['\\frac{P-1}{P}=ke^{-t}', 'P=\\frac{1}{1+ke^{-t}}'],
     ['\\frac{P}{P-1}=ce^{t}', 'P=\\frac{1}{1+ce^{-t}}'],
     ['y-x^{2}+c=0', 'y=x^{2}+c'],
+    ['-\\frac{1}{A}=t+c', 'A=\\frac{1}{c-t}'],
+    ['y=2x-c', '2x=y-c'],
     ['-\\theta=t+c', '\\theta=-t+c'],
     ['-y=ax+c', 'y=-ax+c'],
     ['-y=x+k', 'y=k-x'],

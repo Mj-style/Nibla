@@ -60,7 +60,7 @@ export function pointsFor(work) {
   const given = [...from, ...earlier];
   const letters = orderOf(given);
   const hasAny = (test) => [...given, to].some((line) => sidesOf(line).some((side) => [...nodes(side)].some(test)));
-  const context = { ...work, letters, rounded: { decimals: hasAny(isDecimal), powers: hasAny(({ type, base }) => type === 'power' && base.text === '10') } };
+  const context = { ...work, letters, rounded: { decimals: hasAny(isDecimal), powers: hasAny(isBigPowerOfTen) } };
   // I may be the identity matrix, which behaves like 1.
   const identity = letters.includes('I') && letters.filter((name) => /^[A-Z]/.test(name)).length > 1;
   const numbersFor = (order, row) => new Map(order.map((name, i) => [name, identity && name === 'I' ? v.fromNumber(1) : row[i % row.length]]));
@@ -184,6 +184,8 @@ function isRounding(trees, numbers, sizes, { decimals, powers }) {
 }
 const isTwentyTwoSevenths = (tree) => [...nodes(tree)].some(({ type, left, right }) => type === 'divide' && left.text === '22' && right.text === '7');
 
+/** 10^8 or 10^{-11}, as in a constant of physics. 10^2 is only a square. */
+const isBigPowerOfTen = ({ type, base, exponent }) => type === 'power' && base.text === '10' && Number(exponent.text ?? exponent.inside?.text) > 3;
 const isPowerOfTen = (tree) => tree.type === 'multiply' && lettersIn(tree).size === 0 && tree.left.type === 'number' && tree.right.type === 'power' && tree.right.base.text === '10';
 
 /** What one more in the last digit of a plain number is worth: 10 for 4190, and 0.01 for 3.56. */
