@@ -35,4 +35,10 @@
 
 **Next:** MananJ installs it. Then tag `v1` and do the practice rollback in `docs/install-and-roll-back.md`.
 
+**Then finish [pull request 7](https://github.com/Mj-style/Nibla/pull/7)**, which connects the app to the core. As of 2026-12-28 03:55 UTC:
+
+- Its last code commit, `8d151dc`, passed every check, but `main` has moved on since. Merge `main` into its branch, `claude/project-thread-v5vaor`. Only `.gitignore` and `docs/licenses.md` conflict. Keep the lines from both sides.
+- Run the checks again after that. They haven't run together with what `main` gained on 2026-12-28.
+- Merge pull request 1 and tag `v1` first, so that version 1 stays the empty app.
+
 **Skills to use:** `tdd`, `diagnosing-bugs`
