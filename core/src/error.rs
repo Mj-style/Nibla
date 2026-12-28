@@ -1,6 +1,9 @@
 use std::fmt;
+use std::io::ErrorKind;
 
 use uuid::Uuid;
+
+use crate::Fingerprint;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -23,6 +26,10 @@ pub enum Error {
     NoSuchEntry(Uuid),
     /// A change added something whose id is already on the page.
     EntryExists(Uuid),
+    /// No PDF or image in the library has this fingerprint.
+    NoSuchFile(Fingerprint),
+    /// The file isn't a PDF, PNG or JPEG.
+    UnsupportedFile,
     /// A newer Nibla made this page. It can be shown, but not changed.
     NewerPage,
     /// A newer Nibla made this library.
@@ -51,6 +58,8 @@ impl fmt::Display for Error {
             Error::PageExists(id) => write!(f, "page {id} is already in the library"),
             Error::NoSuchEntry(id) => write!(f, "{id} is not on the page"),
             Error::EntryExists(id) => write!(f, "{id} is already on the page"),
+            Error::NoSuchFile(file) => write!(f, "file {file} is not in the library"),
+            Error::UnsupportedFile => write!(f, "this file isn't a PDF, PNG or JPEG"),
             Error::NewerPage => write!(f, "this page needs a newer Nibla"),
             Error::NewerLibrary => write!(f, "this library needs a newer Nibla"),
             Error::NotALibrary => write!(f, "this file isn't a Nibla library"),
@@ -76,7 +85,10 @@ impl From<rusqlite::Error> for Error {
 
 impl From<std::io::Error> for Error {
     fn from(error: std::io::Error) -> Self {
-        Error::Storage(error.to_string())
+        match error.kind() {
+            ErrorKind::StorageFull | ErrorKind::QuotaExceeded => Error::Full,
+            _ => Error::Storage(error.to_string()),
+        }
     }
 }
 
