@@ -80,12 +80,19 @@ function keepsFirstTerms(whole, after) {
  * a decimal, in the \frac{x^2}{0.1-x} of a weak acid.
  */
 function saysEnough(whole, after, letter, letters) {
-  if (letters.length > 1 || hasInPower(whole, letter) || [...nodes(whole)].some((node) => isBesideDecimal(node, letter))) return true;
+  if (letters.length > 1 || hasInPower(whole, letter) || [...nodes(whole)].some((node) => isBesideDecimal(node, letter)) || isDilution(whole, letter)) return true;
   const powers = powersIn(after, [letter], new Map());
   return !powers || powers.length > 1 || [...nodes(whole)].some((node) => isDifference(node, letter));
 }
+/** 0.1-x or 2\cdot10^{-3}-x. */
 const isBesideDecimal = ({ type, left, right }, letter) =>
-  /^(?:add|subtract)$/.test(type) && [[left, right], [right, left]].some(([a, b]) => a.text?.includes('.') && lettersIn(b).has(letter));
+  /^(?:add|subtract)$/.test(type) &&
+  [[left, right], [right, left]].some(([a, b]) => !lettersIn(a).size && lettersIn(b).has(letter) && [...nodes(a)].some(({ text, base }) => text?.includes('.') || base?.text === '10'));
+/** \frac{0.1a^2}{1-a}: a decimal, and a letter taken from a number. */
+const isDilution = (whole, letter) => {
+  const all = [...nodes(whole)];
+  return all.some(({ text }) => text?.includes('.')) && all.some(({ type, left, right }) => type === 'subtract' && !lettersIn(left).size && lettersIn(right).has(letter));
+};
 /** Whether something like a root is taken away from something else. In \frac{x}{x-1}, only plain powers are. */
 function isDifference({ type, left, right }, letter) {
   if (type !== 'subtract' && !(type === 'add' && left.type === 'negate')) return false;
@@ -135,9 +142,10 @@ function fitsFarOut(whole, after, letter, letters) {
   return shrinks(gapOf((known) => valueOf(whole, known), after), at, 64n, [1n]) > Math.max(...powers.map((power) => -power)) + halving;
 }
 
-/** \frac{1}{e^x-1}, then =e^{-x}: beside a huge e^x, the 1 is nothing. Only for a fraction that becomes one term. Otherwise e^x(e^x+1)=e^{2x} fits too. */
+/** \frac{1}{e^x-1}, then =e^{-x}: beside a huge e^x, the 1 is nothing. Only where something is divided, or e^{-x} is added, and one term is left. Otherwise e^x(e^x+1)=e^{2x} fits too. */
 function fitsBesideHuge(whole, after, letter, letters) {
-  if (withoutBrackets(whole).type !== 'divide' || !hasInPower(whole, letter) || !hasInPower(after, letter)) return false;
+  const getsSmall = ({ type, right, exponent }) => (type === 'divide' && lettersIn(right).has(letter)) || (type === 'power' && exponent.type === 'negate');
+  if (![...nodes(whole)].some(getsSmall) || !hasInPower(whole, letter) || !hasInPower(after, letter)) return false;
   const inExponents = new Set([...nodes(after)].flatMap(({ type, exponent }) => (type === 'power' ? [...nodes(exponent)] : [])));
   if ([...nodes(after)].some((node) => /^(?:add|subtract)$/.test(node.type) && !inExponents.has(node))) return false;
   return [30, -30].some((n) => {

@@ -184,8 +184,12 @@ function isRounding(trees, numbers, sizes, { decimals, powers }) {
 }
 const isTwentyTwoSevenths = (tree) => [...nodes(tree)].some(({ type, left, right }) => type === 'divide' && left.text === '22' && right.text === '7');
 
-/** 10^8 or 10^{-11}, as in a constant of physics. 10^2 is only a square. */
-const isBigPowerOfTen = ({ type, base, exponent }) => type === 'power' && base.text === '10' && Number(exponent.text ?? exponent.inside?.text) > 3;
+/** 10^8, 10^{-3} or 6\cdot10^3, as in a constant of physics. 10^2 is only a square. */
+const isBigPowerOfTen = (node) => sizeOfPower(node) > 3 || (isPowerOfTen(node) && sizeOfPower(node.right) > 2);
+const sizeOfPower = ({ type, base, exponent }) => {
+  if (type !== 'power' || base.text !== '10') return 0;
+  return exponent.type === 'negate' ? Infinity : Number(exponent.text);
+};
 const isPowerOfTen = (tree) => tree.type === 'multiply' && lettersIn(tree).size === 0 && tree.left.type === 'number' && tree.right.type === 'power' && tree.right.base.text === '10';
 
 /** What one more in the last digit of a plain number is worth: 10 for 4190, and 0.01 for 3.56. */

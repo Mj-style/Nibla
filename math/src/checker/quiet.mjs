@@ -206,20 +206,29 @@ function isLine(tree) {
 function mayTurn(name, { from, to }, letters) {
   const variables = letters.filter((letter) => !/^[abcgkm]$/.test(letter));
   if (to.continued || variables.length !== 2 || !from.some(({ latex }) => latex.includes('-'))) return false;
-  // 1-y^2=cx^2 has the c in front of an x. In y-kx=4 and Q-mcT=0, a k or c there belongs to a formula.
-  const others = letters.length - variables.length - 1;
-  return (name === 'c' && !others) || from.some((line) => allNodes(line).some((node) => isAddedOrGrows(node, name)));
+  const others = letters.length > variables.length + 1;
+  return from.some((line) => sidesOf(line).some((side) => termsAnywhere(side).some((term) => isConstantTerm(term, name, { isSide: term === side, others }))));
 }
-/** x+k, or ke^{-t}. */
-function isAddedOrGrows({ type, left, right }, name) {
-  if (/^(?:add|subtract)$/.test(type)) return [left, right].some((side) => isAlone(side, name));
-  const other = type === 'multiply' && isAlone(left, name) && withoutBrackets(right);
-  return other && other.type === 'power' && lettersIn(other.exponent).size > 0;
+/** A side, or the terms of every sum in it. */
+const termsAnywhere = (side) => [side, ...[...nodes(side)].flatMap(({ type, left, right }) => (/^(?:add|subtract)$/.test(type) ? [left, right] : []))];
+/**
+ * x+2c and ke^{-t} have a constant. So does 1-y=kx, where kx is a whole side. In y-kx=4 the k belongs to a
+ * formula, and so it does in mv=-kx, which has other letters like it.
+ */
+function isConstantTerm(term, name, { isSide, others }) {
+  const factors = factorsAbove(term);
+  if (!factors.some((factor) => factor.name === name)) return false;
+  const rest = factors.filter((factor) => factor.name !== name);
+  if (rest.some(({ type, exponent }) => type === 'power' && lettersIn(exponent).size > 0)) return true;
+  return lettersIn(term).size === 1 || (isSide && !others);
 }
-const isAlone = (tree, name) => {
-  const node = withoutBrackets(tree);
-  return node.type === 'negate' ? isAlone(node.inside, name) : node.name === name;
-};
+/** What is multiplied together, leaving out what is below a fraction line. */
+function factorsAbove(tree) {
+  const { type, inside, left, right } = withoutBrackets(tree);
+  if (type === 'negate') return factorsAbove(inside);
+  if (type === 'multiply') return [...factorsAbove(left), ...factorsAbove(right)];
+  return type === 'divide' ? factorsAbove(left) : [withoutBrackets(tree)];
+}
 
 /**
  * Whether a constant only stands for a different number now. Null if that can't be tested.

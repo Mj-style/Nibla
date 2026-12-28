@@ -222,10 +222,9 @@ function oneNumberMends(from, to, newLineWorks) {
     const start = new Map(letters.map((name, i) => [name, v.fromNumber([7, 11, 5, 13][i % 4])]));
     // Where 2x>6 changes sign is where 2x=6.
     const equations = from.filter((line) => !line.isExpression).map((line) => ({ ...line, relations: line.relations.map((relation) => ({ ...relation, signs: relation.signs.map(() => '=') })) }));
-    const [known] = equations.length ? solutions(equations, letters, start).found.map((way) => way.known) : [start];
-    if (!known) return false;
-    const borrowed = valueOf(lastSide(from[0]), known);
-    return numbers.some((number) => shouldBe(number, to, known, borrowed).some((text) => newLineWorks(to.latex.slice(0, number.at[0]) + text + to.latex.slice(number.at[1]))));
+    // In x=1\lor x=3, for x^2-5x+6=0, only the solution x=2 shows what the 1 should be.
+    const ways = equations.length ? solutions(equations, letters, start).found.map(({ known }) => known).slice(0, 4) : [start];
+    return numbers.some((number) => [...new Set(ways.flatMap((known) => shouldBe(number, to, known, valueOf(lastSide(from[0]), known))))].some((text) => newLineWorks(to.latex.slice(0, number.at[0]) + text + to.latex.slice(number.at[1]))));
   }) === true);
 }
 /** The plain numbers that make one relation of a line true in place of the one it has. */
@@ -235,7 +234,7 @@ function shouldBe(number, line, known, borrowed) {
   const other = sides[i === 0 ? 1 : i - 1];
   const values = [valueOf(replaceNode(sides[i], number, { type: 'letter', name: wanted, at: number.at }), known), other ? valueOf(other, known) : borrowed];
   if (values.includes(null)) return [];
-  return rootsOf(v.subtract(...values).top, wanted).roots.map((root) => v.asRational(root)).filter((n) => n && n.n > 0n && (n.d === 1n || line.latex.includes('.'))).map((n) => write(v.fromRational(n)));
+  return rootsOf(v.subtract(...values).top, wanted).roots.map((root) => v.asRational(root)).filter((n) => n && n.n >= 0n && (n.d === 1n || line.latex.includes('.'))).map((n) => write(v.fromRational(n)));
 }
 function replaceNode(tree, old, fresh) {
   if (tree === old) return fresh;
