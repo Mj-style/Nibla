@@ -4,17 +4,19 @@
     python3 tools/get_mathnote.py --samples   # and its handwriting, as Nibla pages
 
 Needs only Python itself. It runs once on a developer's computer; the app never runs
-Python. Everything goes into data/, which git ignores, because the author
-hasn't confirmed the license of the weights yet (docs/licenses.md) and handwriting stays out of git.
+Python. Everything goes into data/, which git ignores, because the weights
+are easy to download again and handwriting stays out of git.
 """
 
 import argparse
 import collections
 import hashlib
+import http.client
 import io
 import json
 import pickle
 import struct
+import time
 import urllib.request
 import uuid
 import zipfile
@@ -43,9 +45,22 @@ UNUSED = ("whole.seq_scorer.", "whole.root_edge_mlp.")
 UNITS_PER_PIXEL = 100
 
 
+def fetch(url):
+    """Tries again after 2, 4, 8 and 16 seconds if the server is busy or the line drops."""
+    for wait in (2, 4, 8, 16, None):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as reply:
+                return reply.read()
+        except (OSError, http.client.HTTPException) as problem:
+            code = getattr(problem, "code", 503)
+            if wait is None or (code < 500 and code != 429):
+                raise
+            print(f"{problem}. Trying again in {wait} seconds.")
+            time.sleep(wait)
+
+
 def download(url, fingerprint):
-    with urllib.request.urlopen(url) as reply:
-        data = reply.read()
+    data = fetch(url)
     if hashlib.sha256(data).hexdigest() != fingerprint:
         raise SystemExit(f"{url} isn't the file we checked")
     return data

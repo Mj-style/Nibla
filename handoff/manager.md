@@ -14,4 +14,4 @@
 
 **Building for iPad:** nobody has a Mac. Build on GitHub's cloud Macs and install with Sideloadly from Windows, using a free Apple ID (each install lasts 7 days).
 
-**Unsure:** whether the install with Sideloadly works, whether the calculator and the reader run inside an iPad app, and what license covers MathNote's weights.
+**Unsure:** whether the install with Sideloadly works and whether the calculator and the reader run inside an iPad app.
