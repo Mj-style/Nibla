@@ -29,8 +29,8 @@ export function check(step, { newId = () => globalThis.crypto.randomUUID(), onEr
       oldLineWorks: (latex) => holds({ ...step, from: [{ ...step.from[0], latex }] }),
     });
     if (looksNew(decision.work, cause)) return { verdict: 'unsure' };
-    const { reason, parts, fix } = cause;
-    return { verdict: 'slip', hint: { id: newId(), step, reason, parts, proof: decision.proof, ...(fix && { fix }), checker } };
+    const { reason, size, parts, fix } = cause;
+    return { verdict: 'slip', hint: { id: newId(), step, reason, size, parts, proof: decision.proof, ...(fix && { fix }), checker } };
   } catch (error) {
     onError(error);
     return { verdict: 'unsure' };
