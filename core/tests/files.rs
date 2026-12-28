@@ -3,7 +3,7 @@
 use std::fs::{File, read, read_dir, write};
 use std::io::{Error as IoError, Read};
 use std::path::Path;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use nibla_core::{Change, Error, Fingerprint, Library, Page};
 use serde_json::Value;
@@ -48,6 +48,28 @@ fn a_file_is_named_by_its_sha_256() {
     // Worked out with `sha256sum`.
     let expected = "cf9683b2d958f5e7d1c9672be9cea6d63e635d72ee4bf8ad5ac876427541e761";
     assert_eq!(library.add_file(PDF).unwrap().to_string(), expected);
+}
+
+#[test]
+fn a_file_is_whole_from_the_moment_it_has_its_name() {
+    let long: Vec<u8> = PDF.iter().copied().cycle().take(5_000_000).collect();
+    let (_elsewhere, other) = library();
+    let name = other.add_file(&long[..]).unwrap().to_string();
+    let (folder, library) = library();
+    let path = folder.path().join("files").join(name);
+    std::thread::scope(|scope| {
+        let first_seen = scope.spawn(|| {
+            let started = Instant::now();
+            loop {
+                if let Ok(file) = std::fs::metadata(&path) {
+                    return file.len();
+                }
+                assert!(started.elapsed() < Duration::from_secs(60), "the file never got its name");
+            }
+        });
+        library.add_file(&long[..]).unwrap();
+        assert_eq!(first_seen.join().unwrap(), long.len() as u64);
+    });
 }
 
 #[test]
@@ -113,7 +135,7 @@ fn ink_is_saved_while_a_slow_file_is_being_added() {
 fn an_opened_pdf_is_a_notebook_whose_pages_share_one_file() {
     let (folder, library) = library();
     let pdf = library.add_file(PDF).unwrap();
-    let pages: Vec<Page> = (1..=500).map(|page| Page::blank(SIZE, &pdf.paper(page)).unwrap()).collect();
+    let pages: Vec<Page> = (1..=500).map(|page| Page::blank(SIZE, &pdf.paper(page).unwrap()).unwrap()).collect();
     let notebook = library.new_notebook("Textbook", None, None, &pages).unwrap();
     drop(library);
 
@@ -131,10 +153,16 @@ fn an_opened_pdf_is_a_notebook_whose_pages_share_one_file() {
 }
 
 #[test]
+fn a_files_pages_count_from_1() {
+    let (_folder, library) = library();
+    assert!(matches!(library.add_file(PDF).unwrap().paper(0), Err(Error::Broken(_))));
+}
+
+#[test]
 fn a_page_whose_file_is_missing_still_opens() {
     let (_folder, library) = library();
     let missing: Fingerprint = "0123456789abcdef".repeat(4).parse().unwrap();
-    let page = Page::blank(SIZE, &missing.paper(1)).unwrap();
+    let page = Page::blank(SIZE, &missing.paper(1).unwrap()).unwrap();
     library.new_notebook("Test", None, None, std::slice::from_ref(&page)).unwrap();
     library.page(page.id()).unwrap();
     assert_eq!(library.file(missing), Err(Error::NoSuchFile(missing)));

@@ -33,8 +33,11 @@ pub struct Fingerprint([u8; 32]);
 impl Fingerprint {
     /// Paper that shows one page of this file, as JSON for [`Page::blank`](crate::Page::blank).
     /// Pages count from 1, and an image has only page 1.
-    pub fn paper(&self, page: u32) -> String {
-        format!(r#"{{"kind":"file","file":"{self}","page":{page}}}"#)
+    pub fn paper(&self, page: u32) -> Result<String> {
+        if page == 0 {
+            return Err(Error::Broken("a file's pages count from 1".into()));
+        }
+        Ok(format!(r#"{{"kind":"file","file":"{self}","page":{page}}}"#))
     }
 }
 

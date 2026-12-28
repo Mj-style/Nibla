@@ -122,7 +122,7 @@ fn main() {
             started.elapsed()
         );
         let started = Instant::now();
-        let sheets: Vec<Page> = (1..=count).map(|n| Page::blank("null", &file.paper(n)).unwrap()).collect();
+        let sheets: Vec<Page> = (1..=count).map(|n| Page::blank("null", &file.paper(n).unwrap()).unwrap()).collect();
         let notebook = library.new_notebook("PDF", None, None, &sheets).unwrap();
         println!("its {count} pages are added in {:.1?}", started.elapsed());
         let started = Instant::now();
