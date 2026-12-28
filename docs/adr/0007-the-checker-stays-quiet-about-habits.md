@@ -2,7 +2,7 @@
 
 [Decision 2](0002-a-slip-needs-proof.md) says a slip needs numbers that prove it. While building the step checker we found that proof isn't enough. Students write many lines that are false if you take the equals sign at its word, yet nothing is wrong with the work. A mark there would be a false alarm to the writer, however good the proof.
 
-Six fresh reviewers found about 30 such habits that our generated test sets don't have. The checker stays quiet about them in three ways.
+Seven fresh reviewers found about 30 such habits that our generated test sets don't have. The checker stays quiet about them in three ways.
 
 **1. The step is right somewhere sensible.** The writer may know more than the page says: that x is above 3, that a speed is positive, or that a is bigger than b. So the checker tries small, large, negative and fractional numbers. If the step is right everywhere in one such region, it isn't marked.
 

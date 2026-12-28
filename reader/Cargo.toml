@@ -1,0 +1,27 @@
+[package]
+name = "nibla-reader"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Turns the strokes of a handwritten line into LaTeX, on an iPad or in a browser"
+publish = false
+
+[lib]
+# cdylib is the browser build (WebAssembly), staticlib is linked into the iPad app.
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[dependencies]
+libm = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+
+[profile.dev]
+opt-level = 2
+
+# Keeps this package on its own until the repository has a shared Cargo workspace.
+[workspace]

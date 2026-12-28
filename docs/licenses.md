@@ -5,13 +5,25 @@ Check and record a license here before adding any code, model or dataset.
 | Item | Use | License | Status |
 | --- | --- | --- | --- |
 | Compute Engine 0.238.0 | Math engine | MIT | Checked on npm, 2026-12-27 |
-| SymPy 1.14.0, with mpmath 1.3.0 | Making the test sets and checking answers in tests only | BSD-3-Clause | Checked in the installed packages, 2026-12-27 |
-| MathNote OCR code | Handwriting reader | Apache-2.0 | Checked in its repository, 2026-12-27 |
-| MathNote OCR weights and training data | Handwriting reader | Unclear | [Open question to the author](https://github.com/YonatanNemtsov/mathnote-ocr/issues/1), reply not read |
+| SymPy 1.14.0, with mpmath 1.3.0 | Making and checking the test sets, and checking the calculator in tests | BSD-3-Clause | Checked in the installed packages, 2026-12-27 |
+| MathNote OCR code, commit `410741e` (0.2.1) | Handwriting reader, rewritten in Rust in `reader/` | Apache-2.0, [notice](licenses/mathnote-ocr.txt) | Checked in its repository, 2026-12-27. The app must show the notice |
+| MathNote OCR weights: `v9_combined`, `mixed_v10` (tree_subset and tree_gnn) | Handwriting reader | Apache-2.0, as part of the package the author publishes. Not confirmed separately | The [PyPI package](https://pypi.org/project/mathnote-ocr/0.2.1/) says Apache-2.0 and holds these exact files, 2026-12-27. The author's reply to [our question](https://github.com/YonatanNemtsov/mathnote-ocr/issues/1) must be read before a version ships them. Downloaded when needed, never committed |
+| MathNote OCR training data | We use its 285 handwritten expressions to test the reader | Apache-2.0, as part of its repository. Not confirmed separately | Same open question. Its scripts name only generated examples and handwriting in its own repository, not CROHME or MathWriting. Never committed |
+| Pillow 13.0.0 | `reader/src/mathnote/draw.rs` follows its drawing steps | MIT-CMU, [notice](licenses/pillow.txt) | Checked in its source package, 2026-12-27. The app must show the notice |
+| libm 0.2.16 | Math functions in the reader | MIT, with parts from others, [notice](licenses/libm.txt) | Checked in the crate, 2026-12-27. The app must show the notice |
+| serde 1.0.230, serde_json 1.0.157 | Reads and writes JSON in the reader | MIT or Apache-2.0 | Checked in the crates, 2026-12-27 |
+| Smaller crates that those bring in | Parts of the reader | MIT, Apache-2.0 or Unlicense, except unicode-ident, which adds Unicode-3.0 and is only used while building | Checked with `cargo tree --format '{p} {l}'`, 2026-12-27. The app must show their notices, and those of serde |
 | Handy | Ideas for lecture recording, no code used yet | MIT | Checked in its repository, 2026-12-27 |
 | MathWriting | Not used | Non-commercial | Ruled out |
 | CROHME | Not used | CC BY-NC-SA 3.0 | Ruled out |
 | ajv 8.21.0 | Checks the shared formats in tests only | MIT, with one BSD-3-Clause part (fast-uri) | Checked in the installed packages, 2026-12-27 |
+| rusqlite 0.44.0, with libsqlite3-sys 0.41.0 | Talks to the database | MIT | Checked in the crates, 2026-12-27 |
+| SQLite (inside libsqlite3-sys) | The database | Public domain | Stated in its source code, 2026-12-27 |
+| flate2 1.1.11 | Compresses strokes | MIT or Apache-2.0 | Checked in the crate, 2026-12-27 |
+| serde 1.0.230, serde_json 1.0.157 | Reads and writes JSON | MIT or Apache-2.0 | Checked in the crates, 2026-12-27 |
+| uuid 1.30.0 | Makes ids | MIT or Apache-2.0 | Checked in the crate, 2026-12-27 |
+| tempfile 3.27.0 | Tests only | MIT or Apache-2.0 | Checked in the crate, 2026-12-27 |
+| Smaller crates that those bring in | Parts of the core | MIT, Apache-2.0 or Zlib, except unicode-ident, which adds Unicode-3.0 and is only used while building | Checked with `cargo tree --format '{p} {l}'`, 2026-12-27 |
 | pytest 9.2.0 | Runs the test set tools' own tests | MIT | Checked in the installed package, 2026-12-27 |
 | ReportLab 5.2.0 | Makes the 500-page test PDF | BSD | Checked in the installed package, 2026-12-27 |
 | Bitstream Vera fonts, from ReportLab | Inside the test PDF | Bitstream Vera, free to embed and share | Checked in the installed package, 2026-12-27 |
@@ -21,10 +33,3 @@ Check and record a license here before adding any code, model or dataset.
 | Pygments, packaging | Installed along with pytest | BSD-2-Clause, and Apache-2.0 or BSD-2-Clause | Checked in the installed packages, 2026-12-27 |
 | Poppler | Draws PDF pages in one check. Not installed by our code or shipped | GPL-2.0 or later | Checked in the Ubuntu package, 2026-12-27 |
 | Test sets in `testsets/` | Tests only | Apache-2.0, ours | Generated for Nibla. No textbook or dataset was copied |
-| rusqlite 0.44.0, with libsqlite3-sys 0.41.0 | Talks to the database | MIT | Checked in the crates, 2026-12-27 |
-| SQLite (inside libsqlite3-sys) | The database | Public domain | Stated in its source code, 2026-12-27 |
-| flate2 1.1.11 | Compresses strokes | MIT or Apache-2.0 | Checked in the crate, 2026-12-27 |
-| serde 1.0.230, serde_json 1.0.157 | Reads and writes JSON | MIT or Apache-2.0 | Checked in the crates, 2026-12-27 |
-| uuid 1.30.0 | Makes ids | MIT or Apache-2.0 | Checked in the crate, 2026-12-27 |
-| tempfile 3.27.0 | Tests only | MIT or Apache-2.0 | Checked in the crate, 2026-12-27 |
-| Smaller crates that those bring in | Parts of the core | MIT, Apache-2.0 or Zlib, except unicode-ident, which adds Unicode-3.0 and is only used while building | Checked with `cargo tree --format '{p} {l}'`, 2026-12-27 |

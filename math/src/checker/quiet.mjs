@@ -85,7 +85,7 @@ const habits = [
     const constants = letters.filter((name) => /^[CK]$|^[CcKk]_/.test(name));
     if (constants.length > 1) return true;
     if (constants.length) return isRenamed(constants[0], work, { orTurned: true }) !== false;
-    if (takesMinus(work, letters) && ['c', 'k'].some((name) => letters.includes(name) && isRenamed(name, work, { orTurned: true }) === true)) return true;
+    if (mayTurn(work, letters) && ['c', 'k'].some((name) => letters.includes(name) && isRenamed(name, work, { orTurned: true }) !== false)) return true;
     const times = (node) => (node.type === 'multiply' && withoutBrackets(node.left).type === 'number' ? node.right : node);
     const isAdded = (name) => (term) => withoutBrackets(times(term.node)).name === name;
     const sums = lines.flatMap((line) => allNodes(line).filter(({ type }) => /^(?:add|subtract)$/.test(type)).map((node) => termsOf(node, line.latex)));
@@ -196,15 +196,14 @@ function isLine(tree) {
   return Boolean(value && p.asRational(value.bottom) && p.terms(value.top).every(({ m }) => m.filter(([atom]) => p.isLetter(atom)).every(([, power]) => q.compare(power, q.one) === 0)));
 }
 
-/** -y=x+c, then y=-x+c, in a differential equation: y had a minus, so the new c may be minus the old one. */
-function takesMinus({ from, to }, letters) {
-  if (from.length > 1 || to.continued) return false;
+/**
+ * -y=x+c, then y=-x+c, in a differential equation: the minus goes into the constant. It can hide anywhere, as in
+ * \frac{-1}{y}=x+c or 1-y^2=cx^2. Without any minus, as in y=2(x+c), a turned sign is a slip.
+ */
+const mayTurn = ({ from, to }, letters) => {
   const variables = letters.filter((name) => !/^[abcgkm]$/.test(name));
-  if (variables.length !== 2 || !variables.every((name) => /^(?:[xytuvrzswphqNPTQ]|\\theta)$/.test(name))) return false;
-  const solved = to.relations[0].sides[0];
-  const name = solved.type === 'power' ? solved.base.name : solved.name;
-  return sidesOf(from[0]).some((side) => termsOf(side, from[0].latex).some(({ node, negative }) => negative && lettersIn(node).has(name)));
-}
+  return !to.continued && from.some(({ latex }) => latex.includes('-')) && variables.length === 2 && variables.every((name) => /^(?:[xytuvrzswphqNPTQ]|\\theta)$/.test(name));
+};
 
 /**
  * Whether a constant only stands for a different number now. Null if that can't be tested.
@@ -215,10 +214,7 @@ function isRenamed(name, { from, to }, { orTurned = false } = {}) {
   const fresh = '\\bigstar';
   const others = orderOf(from).filter((letter) => letter !== name);
   const wanted = [];
-  const rows = [[2, 3, 5, 7], [3, 7, 2, 5], [5, 2, 3, 11], [7, 5, 11, 3]];
-  // A lower-case c needs a clear answer, so also try where -\frac{1}{y^2}=x+c has one.
-  if (!/^[CK]/.test(name)) rows.push(...rows.map((row) => row.map((n) => -3 - n)));
-  for (const row of rows) {
+  for (const row of [[2, 3, 5, 7], [3, 7, 2, 5], [5, 2, 3, 11], [7, 5, 11, 3]]) {
     const numbers = new Map([[name, v.fromNumber(3)], ...others.map((letter, i) => [letter, v.fromNumber(row[i % row.length])])]);
     for (const { known } of solutions(from, [...others, name], numbers).found) {
       if (!v.equal(known.get(name) ?? v.fromNumber(0), v.fromNumber(3))) continue;

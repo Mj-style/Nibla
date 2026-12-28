@@ -60,6 +60,7 @@ function rootNear(line, name, letters, known, near) {
 
 function keepsFirstTerms(whole, after) {
   const letters = [...new Set([...lettersIn(whole), ...lettersIn(after)])];
+  if (letters.some((letter) => fitsBesideHuge(whole, after, letter, letters))) return true;
   const shared = letters.filter((name) => lettersIn(whole).has(name) && lettersIn(after).has(name));
   const height = (known) => valueOf(whole, known);
   const inPower = (name) => hasInPower(whole, name);
@@ -75,18 +76,19 @@ function keepsFirstTerms(whole, after) {
 
 /**
  * \frac{3x}{x+1}, then =3x, is right near zero, but it is nearly always wrong cancelling. One term counts only if
- * others canceled out, as in \sqrt{1+x}-1=\frac{x}{2}, or if one letter can be small beside another.
+ * others canceled out, as in \sqrt{1+x}-1=\frac{x}{2}, or if x is surely small, as beside another letter or in the
+ * \frac{x^2}{0.1-x} of a weak acid.
  */
 function saysEnough(whole, after, letter, letters) {
-  if (letters.length > 1 || hasInPower(whole, letter)) return true;
+  if (letters.length > 1 || hasInPower(whole, letter) || [...nodes(whole)].some(({ text }) => text?.includes('.'))) return true;
   const powers = powersIn(after, [letter], new Map());
-  return !powers || powers.length > 1 || [...factorsOf(withoutBrackets(whole))].some(isDifference);
+  return !powers || powers.length > 1 || [...nodes(whole)].some((node) => isDifference(node, letter));
 }
-const isDifference = (tree) => {
-  const node = withoutBrackets(tree);
-  if (node.type === 'divide') return isDifference(node.left);
-  return node.type === 'subtract' || (node.type === 'add' && isDifference(node.left));
-};
+/** Whether something like a root is taken away from something else. In \frac{x}{x-1}, only plain powers are. */
+function isDifference({ type, left, right }, letter) {
+  if (type !== 'subtract' && !(type === 'add' && left.type === 'negate')) return false;
+  return [left, right].some((side) => lettersIn(side).has(letter) && !powersOf(side, letter));
+}
 /** Whether a letter is in an exponent, as in e^x. */
 const hasInPower = (tree, letter) => [...nodes(tree)].some(({ type, exponent }) => type === 'power' && lettersIn(exponent).has(letter));
 
@@ -129,6 +131,17 @@ function fitsFarOut(whole, after, letter, letters) {
   if (Math.min(...powers) >= 0 && ![...nodes(whole)].some(({ type }) => type === 'root')) return false;
   const at = (n, d) => new Map([...numbersFor(letters), [letter, v.fromRational(q.rational(d, n))]]);
   return shrinks(gapOf((known) => valueOf(whole, known), after), at, 64n, [1n]) > Math.max(...powers.map((power) => -power)) + halving;
+}
+
+/** \frac{1}{e^x-1}, then =e^{-x}: beside a huge e^x, the 1 is nothing. Only for a single term, or 2(e^x-3)=2e^x-3 fits too. */
+function fitsBesideHuge(whole, after, letter, letters) {
+  if (!hasInPower(whole, letter) || !hasInPower(after, letter)) return false;
+  const inExponents = new Set([...nodes(after)].flatMap(({ type, exponent }) => (type === 'power' ? [...nodes(exponent)] : [])));
+  if ([...nodes(after)].some((node) => /^(?:add|subtract)$/.test(node.type) && !inExponents.has(node))) return false;
+  return [30, -30].some((n) => {
+    const known = new Map([...numbersFor(letters), [letter, v.fromNumber(n)]]);
+    return sizeAt(() => gapOf((at) => valueOf(whole, at), after)(known)) < 1e-6 * sizeAt(() => valueOf(after, known));
+  });
 }
 
 /** Whether they come together somewhere else, as in \sqrt{x}=2+\frac{x-4}{4}, near 4. */

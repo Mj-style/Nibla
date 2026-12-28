@@ -1,0 +1,32 @@
+name: Handwriting reader
+on:
+  push:
+    branches: [main]
+    paths: [reader/**, .github/workflows/reader.yml]
+  pull_request:
+    paths: [reader/**, .github/workflows/reader.yml]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: reader
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: rustup toolchain install # The version in rust-toolchain.toml.
+      - run: cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings
+      - run: python3 tools/get_mathnote.py --samples
+      - run: cargo test --locked --release
+      - run: cargo run --locked --release --bin score -- data/samples/mathnote
+      - run: cargo build --locked --release --lib --target wasm32-unknown-unknown
+      - run: node --test web/reader.test.mjs
+      # Only checks that it builds. Linking it into the app needs a Mac.
+      - run: |
+          rustup target add aarch64-apple-ios
+          cargo rustc --locked --release --lib --crate-type staticlib --target aarch64-apple-ios
