@@ -68,7 +68,8 @@ export function decimal(v) {
   return { ...fromFraction(value), exact: false };
 }
 
-function fromFraction({ n, d }) {
+/** A fraction as a decimal, rounded to ten digits. */
+export function fromFraction({ n, d }) {
   const sign = n < 0n ? '-' : '';
   n = q.abs(n);
   if (d === 1n) return { latex: `${sign}${n}`, exact: true };

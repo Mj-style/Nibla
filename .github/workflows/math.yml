@@ -24,6 +24,8 @@ jobs:
       # The step checker's hints are tested with the shared format's own checks.
       - run: npm ci
         working-directory: formats
+      - run: npm ci
       - run: npm test
       - run: pip install -r tools/requirements.txt
       - run: python tools/compare_with_sympy.py 3000
+      - run: python tools/compare_calculus_with_sympy.py 600

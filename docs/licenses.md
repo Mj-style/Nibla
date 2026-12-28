@@ -4,7 +4,8 @@ Check and record a license here before adding any code, model or dataset.
 
 | Item | Use | License | Status |
 | --- | --- | --- | --- |
-| Compute Engine 0.238.0 | Math engine | MIT | Checked on npm, 2026-12-27 |
+| Compute Engine 0.238.0 | Finds derivatives and integrals in `math/`, and checks the shared formats in tests | MIT | Checked on npm, 2026-12-27, and in the installed package, 2026-12-28. The app must show the notice |
+| complex.js 2.4.3, @arnog/colors 0.8.2 | Installed along with Compute Engine | MIT | Checked in the installed packages, 2026-12-28. The app must show the notices. @arnog/colors says MIT in its package file but comes without the license text |
 | SymPy 1.14.0, with mpmath 1.3.0 | Making and checking the test sets, and checking the calculator in tests | BSD-3-Clause | Checked in the installed packages, 2026-12-27 |
 | MathNote OCR code, commit `410741e` (0.2.1) | Handwriting reader, rewritten in Rust in `reader/` | Apache-2.0, [notice](licenses/mathnote-ocr.txt) | Checked in its repository, 2026-12-27. The app must show the notice |
 | MathNote OCR weights: `v9_combined`, `mixed_v10` (tree_subset and tree_gnn) | Handwriting reader | Apache-2.0, [notice](licenses/mathnote-ocr.txt) | [The author confirmed](https://github.com/YonatanNemtsov/mathnote-ocr/issues/1) that these three may be used, redistributed and built into an app under Apache-2.0, and that no outside data trained them. MananJ passed the reply on, 2026-12-28. `reader/tools/get_mathnote.py` downloads exactly these three, checked by fingerprint, and the [PyPI package](https://pypi.org/project/mathnote-ocr/0.2.1/) holds the same files. The app must show the notice |

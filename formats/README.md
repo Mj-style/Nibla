@@ -98,6 +98,7 @@ How the core arranges pages on disk is the core team's choice. It may use a data
 | `simplify` | Write it more simply |
 | `solve` | Find the values that make it true |
 | `determinant`, `inverse`, `row-reduce` | The matrix operations |
+| `differentiate`, `integrate` | The derivative or integral by `variable`. An integral ends in `+C` |
 
 ### The reading
 

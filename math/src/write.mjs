@@ -4,7 +4,7 @@ import * as q from './rational.mjs';
 import { typedFunction } from './read.mjs';
 
 /** Joins pieces so that they can't be read as something else. */
-const join = (pieces) =>
+export const join = (pieces) =>
   pieces.reduce((text, piece) => {
     if (/\\[a-zA-Z]+$/.test(text) && /^[a-zA-Z]/.test(piece)) return `${text} ${piece}`; // \pi x
     if (typedFunction(text + piece)) return `${text}\\cdot ${piece}`; // l times n is not ln

@@ -3,6 +3,14 @@
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
-  "exports": { ".": "./src/calculate.mjs", "./*": "./src/*.mjs" },
-  "scripts": { "test": "node --test" }
+  "exports": {
+    ".": "./src/calculate.mjs",
+    "./*": "./src/*.mjs"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=1"
+  },
+  "dependencies": {
+    "@cortex-js/compute-engine": "0.238.0"
+  }
 }

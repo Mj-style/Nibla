@@ -1,4 +1,5 @@
-// Answers one JSON request per line, so compare_with_sympy.py can ask thousands at once.
+// Answers one JSON request per line, so the comparisons with SymPy can ask thousands at once.
+// With --once it doesn't also read its own answers back, which calculus does anyway.
 import { readFileSync } from 'node:fs';
 import { calculate } from '../src/calculate.mjs';
 
@@ -10,6 +11,6 @@ function readsBack({ latex }) {
 }
 for (const request of requests) {
   const reply = calculate(request);
-  const again = request.asked === 'solve' || !reply.latex || readsBack(reply);
+  const again = process.argv.includes('--once') || request.asked === 'solve' || !reply.latex || readsBack(reply);
   console.log(JSON.stringify({ ...reply, again }));
 }
