@@ -2,7 +2,7 @@ name: Chrome site
 
 on:
   pull_request:
-    paths: [site/**, ios/Nibla.xcodeproj/project.pbxproj, .github/workflows/site.yml]
+    paths: [site/**, formats/examples/**, ios/Nibla.xcodeproj/project.pbxproj, .github/workflows/site.yml]
   push:
     branches: [main]
   workflow_dispatch:
@@ -31,6 +31,8 @@ jobs:
           # Empty except on a rollback, and then GitHub picks the usual commit.
           ref: ${{ inputs.ref || github.event.pull_request.head.sha }}
           persist-credentials: false
+      # A rollback can build an older version from before the site had packages.
+      - run: if [ -f site/package-lock.json ]; then npm ci --prefix site; fi
       - run: node --test site/*.test.mjs
       - run: node site/build.mjs "$(git rev-parse HEAD)" build/site
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1

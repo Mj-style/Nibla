@@ -4,17 +4,36 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light dark">
+    <!-- Nothing may be loaded or sent except this site's own code, so an opened page stays on the computer. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'">
     <title>Nibla</title>
+    <link rel="stylesheet" href="katex.css">
     <style>
       /* Placeholder. The real design waits for the look and feel answers. */
-      body { font-family: system-ui, sans-serif; margin: 0; min-height: 100dvh; display: grid; place-content: center; text-align: center; }
+      body { font-family: system-ui, sans-serif; margin: 1rem; }
+      #page { overflow: auto; }
+      #page svg { display: block; }
+      foreignObject { overflow: visible; }
+      .math { white-space: nowrap; line-height: 0; }
+      /* KaTeX enlarges math by a fifth. The page says how big it should be. */
+      .math .katex { font-size: 1em; }
+      .above { display: inline-block; }
     </style>
+    <script type="module" src="view.mjs"></script>
   </head>
   <body>
+    <h1>Nibla</h1>
+    <p><label>Open a saved page: <input type="file" accept=".json,application/json"></label></p>
+    <p>You can also drop the file anywhere here. It stays on this computer.</p>
     <main>
-      <h1>Nibla</h1>
-      <p>Version {{VERSION}}</p>
-      <p><small>Build <code>{{COMMIT}}</code></small></p>
+      <h2 id="name"></h2>
+      <div id="notices" role="status"></div>
+      <div id="page"></div>
     </main>
+    <footer>
+      <p><small>Version {{VERSION}}</small></p>
+      <p><small>Build <code>{{COMMIT}}</code></small></p>
+      <p><small>Math is drawn with KaTeX (<a href="katex-license.txt">license</a>)</small></p>
+    </footer>
   </body>
 </html>
