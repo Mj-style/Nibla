@@ -1,0 +1,17 @@
+[package]
+name = "nibla-core"
+description = "Saves and opens Nibla's notes"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+flate2 = "1.1"
+rusqlite = { version = "0.44", features = ["bundled", "uuid"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+uuid = { version = "1", features = ["serde", "v4"] }
+
+[dev-dependencies]
+tempfile = "3"
