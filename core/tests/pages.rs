@@ -66,7 +66,7 @@ fn every_example_page_comes_back_with_nothing_lost() {
             pages.push((page.id(), before));
         }
     }
-    assert!(pages.len() >= 4);
+    assert!(pages.len() >= 6);
     let library = reopen(library, &folder);
     for (id, before) in pages {
         let after: Value = serde_json::from_str(&library.page(id).unwrap().to_json()).unwrap();
@@ -98,6 +98,26 @@ fn unknown_fields_survive_editing_too() {
     assert_eq!(after["weather"], "rain");
     assert_eq!(after["bookmark"]["note"], "exam");
     assert_eq!(after["paper"]["texture"], "linen");
+}
+
+#[test]
+fn a_margin_line_can_be_added_to_a_page_and_taken_away() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let starting: Value = serde_json::from_str(&example("lined-with-margin.json")).unwrap();
+    let page = blank();
+    keep(&library, &page).unwrap();
+    let set = |json: &str| Change::Set { field: "paper".into(), json: Some(json.into()) };
+
+    library.change(page.id(), vec![set(&starting["paper"].to_string())]);
+    let library = reopen(library, &folder);
+    let after: Value = serde_json::from_str(&library.page(page.id()).unwrap().to_json()).unwrap();
+    assert_eq!(after["paper"], starting["paper"]);
+    assert_eq!(after["paper"]["margin"]["x"], 9000);
+
+    library.change(page.id(), vec![set(PAPER)]);
+    let after: Value = serde_json::from_str(&reopen(library, &folder).page(page.id()).unwrap().to_json()).unwrap();
+    assert_eq!(after["paper"], serde_json::from_str::<Value>(PAPER).unwrap());
 }
 
 #[test]
