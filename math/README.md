@@ -27,7 +27,7 @@ calculate({ lines: ['\\int x\\cos(2x)\\,dx'], asked: 'simplify' });
 
 The [step checker](src/checker/README.md) is here too, because it uses the same reader and exact values.
 
-To test it: `npm test`. The checker's tests also need `npm ci` in `formats/`. To compare it with SymPy on random problems: `pip install -r tools/requirements.txt`, then `python tools/compare_with_sympy.py 3000` and `python tools/compare_calculus_with_sympy.py 600`.
+To test it: `npm test`. It runs one test file at a time, so that the speed tests aren't slowed down by the others. The checker's tests also need `npm ci` in `formats/`. To compare it with SymPy on random problems: `pip install -r tools/requirements.txt`, then `python tools/compare_with_sympy.py 3000` and `python tools/compare_calculus_with_sympy.py 600`.
 
 ## What you get back
 
