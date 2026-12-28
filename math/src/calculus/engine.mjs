@@ -6,8 +6,9 @@ import { ComputeEngine, CancellationError } from '@cortex-js/compute-engine';
 import { Problem } from '../problem.mjs';
 import { lettersIn } from '../read.mjs';
 import * as t from './tree.mjs';
+import { tick, timeLeft } from './clock.mjs';
 
-const longestWait = 4000; // milliseconds
+const longestWait = 2500; // milliseconds, for one question
 let engine = null;
 
 const names = {
@@ -40,6 +41,8 @@ function toTheirs(tree, nicknamed) {
     case 'divide':
       return [tree.type[0].toUpperCase() + tree.type.slice(1), send(tree.left), send(tree.right)];
     case 'power':
+      // It can't integrate \sqrt{x}^3 unless it is x^{3/2}.
+      if (tree.base.type === 'root' && !tree.base.index && t.asFraction(tree.exponent)) return ['Power', send(tree.base.inside), send(t.divide(tree.exponent, t.number(2n)))];
       return ['Power', send(tree.base), send(tree.exponent)];
     case 'root':
       return tree.index ? ['Root', send(tree.inside), send(tree.index)] : ['Sqrt', send(tree.inside)];
@@ -110,13 +113,14 @@ function toOurs(json, letters) {
 
 /** Answers with trees that should all be right, or with { endless: true } if Compute Engine says there is no finite answer. */
 function ask(question, nicknamed) {
+  tick();
   let found;
   try {
     engine ??= new ComputeEngine();
     // What it learns about a letter in one question must not leak into the next.
     engine.pushScope();
     try {
-      found = engine.withTimeLimit(longestWait, () => {
+      found = engine.withTimeLimit(Math.max(1, Math.min(longestWait, timeLeft())), () => {
         const answer = engine.expr(question).evaluate();
         return [answer.json, answer.simplify().json];
       });

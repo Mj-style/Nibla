@@ -15,18 +15,29 @@ function divide(a, b) {
   return rounded(value, (a.error + Math.abs(value) * b.error) / (Math.abs(b.value) - b.error));
 }
 
+/** Whether a number is known well enough for the simple error formulas, which only hold for small errors. */
+const isRough = ({ value, error }) => error > 1e-6 * Math.max(1, Math.abs(value)) || !Number.isFinite(value);
+
 function toPower(base, exponent, exact) {
   const { value: b, error } = base;
+  if (exact?.d === 1n && exact.n > 0n) {
+    // Always has a value, however close to 0 the base is.
+    const n = Number(exact.n);
+    const value = b ** n;
+    return rounded(value, n * error * (Math.abs(b) + error) ** (n - 1) + Math.abs(value) * n * rounding);
+  }
   if (exact) {
     const n = Number(exact.n);
     const d = Number(exact.d);
-    if (vanishes(base)) return n > 0 && (b >= 0 || d % 2) ? rounded(0, error ** (n / d)) : nothing;
+    if (vanishes(base)) return n > 0 && (b >= 0 || d % 2) ? rounded(0, (2 * error) ** (n / d)) : nothing;
     if (b < 0 && d % 2 === 0) return nothing;
     // Real roots only, as in the rest of the calculator: the cube root of -8 is -2.
     const value = Math.abs(b) ** (n / d) * (b < 0 && n % 2 ? -1 : 1);
-    return rounded(value, Math.abs(value) * (Math.abs(n / d) + 1) * (error / (Math.abs(b) - error) + rounding));
+    // How far off the power can be when the base is off by a part of itself, however big that part is.
+    const spread = Math.expm1(-Math.abs(n / d) * Math.log1p(-error / Math.abs(b)));
+    return rounded(value, Math.abs(value) * (spread + (Math.abs(n / d) + 1) * rounding));
   }
-  if (b <= error) return nothing;
+  if (b <= error || error > 1e-6 * b || isRough(exponent)) return nothing;
   const value = b ** exponent.value;
   return rounded(value, Math.abs(value) * ((Math.abs(exponent.value) * error) / (b - error) + (Math.abs(Math.log(b)) + 1) * exponent.error + rounding));
 }
@@ -102,7 +113,7 @@ export function workOut(tree, letters = {}) {
     case 'function': {
       const x = work(tree.inside);
       if (tree.name === 'log') return divide(functions.ln(x), functions.ln(work(tree.base)));
-      return Number.isFinite(x.value) ? functions[tree.name](x) : nothing;
+      return !isRough(x) ? functions[tree.name](x) : nothing;
     }
   }
   return nothing;

@@ -3,6 +3,8 @@
 // It gives up instead of guessing. For an area that has no end, such as 1/x from 0 to 1,
 // the slices next to the endless part never settle, so it runs out of tries.
 
+import { tick } from './clock.mjs';
+
 // Gauss-Kronrod: 15 points, 7 of which (every second one) give a rougher answer to compare with.
 const points = [0.9914553711208126, 0.9491079123427585, 0.8648644233597691, 0.7415311855993945, 0.5860872354676911, 0.4058451513773972, 0.2077849550078985, 0];
 const fine = [0.0229353220105292, 0.0630920926299786, 0.1047900103222502, 0.1406532597159259, 0.1690047266392679, 0.1903505780647854, 0.2044329400752989, 0.2094821410847278];
@@ -60,7 +62,7 @@ function onUnit(f, from, to) {
  * Null if it doesn't settle. It starts by looking at `pieces` slices, and more of them find narrower spikes.
  */
 export function areaUnder(f, from, to, pieces = 2) {
-  if (from === to) return { area: 0, size: 0 };
+  if (from === to) return Number.isFinite(f(from)) ? { area: 0, size: 0 } : null;
   if (from > to) {
     const turned = areaUnder(f, to, from, pieces);
     return turned && { ...turned, area: -turned.area };
@@ -69,6 +71,7 @@ export function areaUnder(f, from, to, pieces = 2) {
   const edges = [0, ...Array.from({ length: pieces - 1 }, (_, i) => (i + 2 * cut) / pieces), 1];
   const slices = onUnit(f, from, to).flatMap((g) => edges.slice(1).map((edge, i) => ({ g, ...slice(g, edges[i], edge) })));
   while (slices.length < mostSlices) {
+    tick();
     const total = (key) => slices.reduce((sum, part) => sum + part[key], 0);
     const [area, size] = [total('area'), total('size')];
     if (!Number.isFinite(size)) return null;
@@ -81,4 +84,25 @@ export function areaUnder(f, from, to, pieces = 2) {
     slices.push({ g, ...slice(g, start, middle) }, { g, ...slice(g, middle, end) });
   }
   return null;
+}
+
+/**
+ * Whether f grows too fast beside a point to have an area there: 'endless', 'unclear' or 'fine'.
+ * f gives { value, error }. `side` is 1 for just above the point and -1 for just below. It looks at
+ * how f changes, so that a big smooth part, as in x^3+1/(x-337), can't hide a small part that blows up.
+ */
+export function beside(f, point, side) {
+  const change = (step) => {
+    const [a, b] = [f(point + side * step), f(point + 2 * side * step)];
+    return { size: step * Math.abs(a.value - b.value), noise: step * (a.error + b.error) };
+  };
+  const step = 1e-8 * Math.max(1, Math.abs(point));
+  const [far, near] = [change(step), change(step / 10)];
+  if (!Number.isFinite(far.size) || !Number.isFinite(near.size)) return 'unclear';
+  // Nothing to see but rounding, as beside 0 for ln(1+x)/x.
+  if (near.size <= 2 * near.noise) return near.noise < 1e-6 ? 'fine' : 'unclear';
+  // For 1/x this ratio is 1, for 1/sqrt(x) it is 0.3, and for something smooth it is 0.01.
+  const ratio = near.size / far.size;
+  if (ratio < 0.9) return 'fine';
+  return ratio > 0.9995 && near.noise < 1e-4 * near.size ? 'endless' : 'unclear';
 }

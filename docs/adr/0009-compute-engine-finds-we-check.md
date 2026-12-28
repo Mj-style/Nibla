@@ -14,7 +14,7 @@ Compute Engine also never sees what the writer typed, because it misreads some L
 
 ## Consequences
 
-- The app gets about 7 MB bigger (2.3 MB compressed), and the first calculus answer takes about half a second longer on a laptop. We haven't measured it on an iPad.
+- The app gets about 7 MB bigger (2.3 MB compressed), and starting the calculator takes about 0.3 seconds longer on a laptop, even for 2+3. We haven't measured it on an iPad.
 - Some right answers are refused because they can't be checked, mostly functions that only have a value in a tiny gap.
-- Checking with numbers isn't a proof. A wrong answer would have to agree to about nine digits in every place we try.
+- Checking with numbers isn't a proof. A wrong answer would have to agree to about nine digits in every place we try. Before review, that wasn't enough for areas with other letters in them, so those are now refused if a letter could decide whether the area exists.
 - The step checker can later use the same check for versions 33 and 34. A slip still needs proof of its own.

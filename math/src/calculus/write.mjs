@@ -1,5 +1,6 @@
 // Turns a tree into the LaTeX a student would write: \frac{x^{2}\sin(4x)}{4}.
 import { join } from '../write.mjs';
+import * as q from '../rational.mjs';
 import * as t from './tree.mjs';
 
 const isOne = ({ n, d }) => n === 1n && d === 1n;
@@ -17,34 +18,68 @@ function termsOf(tree, sign = 1) {
 const times = (a, b) => t.asFraction(t.multiply(t.fraction(a.n, a.d), t.fraction(b.n, b.d)));
 const flip = ({ n, d }) => (n < 0n ? { n: -d, d: -n } : { n: d, d: n });
 
-/** A product as a number in front, and what is above and below the line, each as [base, exponent] pairs. */
+const isMinus = ({ n }) => n < 0n;
+const isEven = ({ n, d }) => d === 1n && n % 2n === 0n;
+
+/** A product as a number in front, and what is above and below the line, each as [base, exponent, exact exponent]. */
 function factorsOf(tree) {
-  const product = { size: { n: 1n, d: 1n }, above: [], below: [] };
-  const include = (part, upsideDown) => {
+  let front = { n: 1n, d: 1n };
+  // What was multiplied so far, by how each part is written, so that x times x becomes x^{2}.
+  const found = new Map();
+  const include = (part, exponent) => {
     part = strip(part);
     const plain = t.asFraction(part);
-    if (plain && plain.n) product.size = times(product.size, upsideDown ? flip(plain) : plain);
-    else if (part.type === 'negate') {
-      product.size.n = -product.size.n;
-      include(part.inside, upsideDown);
-    } else if (part.type === 'multiply') [part.left, part.right].forEach((side) => include(side, upsideDown));
-    else if (part.type === 'divide') {
-      include(part.left, upsideDown);
-      include(part.right, !upsideDown);
-    } else {
-      let [base, exponent] = part.type === 'power' ? [strip(part.base), strip(part.exponent)] : [part, t.one];
-      let size = t.asFraction(exponent);
+    const whole = exponent.d === 1n;
+    if (plain?.n && whole && q.abs(exponent.n) < 20n) {
+      const { n } = exponent;
+      const size = q.abs(n);
+      const raised = { n: plain.n ** size, d: plain.d ** size };
+      front = times(front, n < 0n ? flip(raised) : raised);
+    } else if (part.type === 'negate' && whole) {
+      if (!isEven(exponent)) front = times(front, { n: -1n, d: 1n });
+      include(part.inside, exponent);
+    } else if (part.type === 'multiply' && whole) [part.left, part.right].forEach((side) => include(side, exponent));
+    else if (part.type === 'divide' && whole) {
+      include(part.left, exponent);
+      include(part.right, q.negate(exponent));
+    } else if (part.type === 'root' && (!part.index || t.asFraction(part.index))) {
       // The square root of something cubed is that thing to the 3/2.
-      if (base.type === 'root' && size) {
-        const index = base.index ? t.asFraction(base.index) : { n: 2n, d: 1n };
-        if (index) [size, base] = [times(size, flip(index)), strip(base.inside)];
-      }
-      // e^{-x} reads better than 1/e^{x}.
-      if (size && size.n < 0n && !(base.name === 'e' && upsideDown)) [size, upsideDown] = [{ n: -size.n, d: size.d }, !upsideDown];
-      product[upsideDown ? 'below' : 'above'].push([base, size ? t.fraction(size.n, size.d) : exponent, size]);
-    }
+      const inside = { n: 1n, d: part.index ? t.asFraction(part.index).n : 2n };
+      keep(strip(part.inside), times(exponent, inside));
+    } else if (part.type === 'power' && whole && t.asFraction(part.exponent) && part.base.name !== 'e') {
+      include(part.base, times(exponent, t.asFraction(part.exponent)));
+    } else if (part.type === 'power' && isOne(q.multiply(exponent, exponent))) {
+      const [base, above] = [strip(part.base), strip(part.exponent)];
+      const size = t.asFraction(above);
+      if (size) keep(base, times(exponent, size));
+      else found.set(`${found.size} ${t.spelled(part)}`, { base, above: exponent.n < 0n && base.name === 'e' ? t.negate(above) : above, exact: null, below: exponent.n < 0n && base.name !== 'e' });
+    } else if (isSum(part) && whole && termsOf(part).every(({ sign, tree: term }) => sign < 0 !== isMinus(factorsOf(term).size))) {
+      // -x-3 is -(x+3).
+      if (!isEven(exponent)) front = times(front, { n: -1n, d: 1n });
+      const [first, ...rest] = termsOf(part).map(({ sign, tree: term }) => (sign < 0 ? term : t.negate(term)));
+      keep(rest.reduce(t.add, first), exponent);
+    } else if (part.type === 'absolute' && isEven(exponent)) include(part.inside, exponent);
+    else keep(part, exponent);
   };
-  include(tree, false);
+  const keep = (base, exponent) => {
+    const key = t.spelled(base);
+    const before = found.get(key)?.exact;
+    const exact = before ? q.add(before, exponent) : exponent;
+    // Two roots of a negative number can't be put together, so leave those as they are.
+    if (before && (before.d !== 1n || exponent.d !== 1n)) found.set(`${key} ${found.size}`, { base, exact: exponent });
+    else if (exact.n === 0n) found.delete(key);
+    else found.set(key, { base, exact });
+  };
+  include(tree, { n: 1n, d: 1n });
+  const product = { size: front, above: [], below: [] };
+  for (const { base, above, exact, below } of found.values()) {
+    if (!exact) product[below ? 'below' : 'above'].push([base, above, null]);
+    else {
+      const upsideDown = exact.n < 0n;
+      const size = upsideDown ? q.negate(exact) : exact;
+      product[upsideDown ? 'below' : 'above'].push([base, t.fraction(size.n, size.d), size]);
+    }
+  }
   return product;
 }
 

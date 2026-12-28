@@ -28,17 +28,19 @@ const deepest = 60;
 const longest = 5000;
 
 class Reader {
-  constructor(latex, { calculus = false } = {}) {
+  constructor(latex, { calculus = false, forIntegral = false } = {}) {
     if (latex.length > longest) throw new Problem('too-big', 'too long');
     this.latex = latex;
     const typed = typedFunction(latex);
     if (typed) throw new Problem('ambiguous', `${typed[0]} could be a function or letters`, [typed.index, typed.index + typed[0].length]);
     const power = latex.match(/\d[eE][+-]?\d/);
     if (power) throw new Problem('ambiguous', 'a power of ten, or the number e', [power.index, power.index + power[0].length]);
+    // Space before a dx means nothing. Anywhere else, it may stand between two problems.
+    const spacedOut = calculus && latex.includes('\\int');
     this.tokens = [...latex.matchAll(token)]
       // \\[4pt] is a new row with some space, and \left | is \left|.
       .map((m) => ({ text: m[0].startsWith('\\\\') ? '\\\\' : m[0].replace(/\s+(?=\|)/, ''), at: [m.index, m.index + m[0].length] }))
-      .filter(({ text }) => !skipped.test(text));
+      .filter(({ text }) => !skipped.test(text) && !(spacedOut && /^\\q?quad$/.test(text)));
     this.next = 0;
     this.depth = 0;
     this.bars = [];
@@ -46,13 +48,23 @@ class Reader {
     this.derivatives = 0;
     // The integral each open bracket is directly inside of, or null. `variable` is set once its dx has been read.
     this.integrals = [null];
-    if (calculus) this.joinUprightD();
+    if (calculus) this.renameSpecial();
+    // Next to an integral, dx outside of it is a mistake or a misreading, not d times x.
+    this.watchesD = calculus && (forIntegral || latex.includes('\\int'));
   }
 
-  /** Makes \mathrm{d} one symbol, which can only be the d of dx. */
-  joinUprightD() {
-    for (let i = this.tokens.length - 4; i >= 0; i--) {
-      const [first, , , last] = this.tokens.slice(i, i + 4);
+  /** Makes \mathrm{d} one symbol, which can only be the d of dx, and reads MathLive's names for d and e. */
+  renameSpecial() {
+    for (const one of this.tokens) {
+      if (one.text === '\\differentialD') one.text = '\\mathrm{d}';
+      if (one.text === '\\exponentialE') one.text = 'e';
+    }
+    for (let i = this.tokens.length - 2; i >= 0; i--) {
+      const [first, second, , last = second] = this.tokens.slice(i, i + 4);
+      if (first.text === '\\mathrm' && second.text === 'd') {
+        this.tokens.splice(i, 2, { text: '\\mathrm{d}', at: [first.at[0], second.at[1]] });
+        continue;
+      }
       if (this.tokens.slice(i, i + 4).map(({ text }) => text).join('') !== '\\mathrm{d}') continue;
       this.tokens.splice(i, 4, { text: '\\mathrm{d}', at: [first.at[0], last.at[1]] });
     }
@@ -194,14 +206,19 @@ class Reader {
     if (this.peek() === '_') this.fail('unreadable', 'only a letter can have a small number below it');
     if (this.peek() !== '^') return base;
     this.take();
-    // e^2x looks like e^{2x} while typing, but LaTeX shows it as e^2 times x.
-    if (this.calculus && base.name === 'e' && /^\d/.test(this.peek() ?? '') && /^(?:[a-zA-Z]|\\[a-zA-Z]+)$/.test(this.tokens[this.next + 1]?.text ?? '') && !this.differentialAt(this.next + 1)) {
-      this.fail('ambiguous', 'use braces to say what is in the power', [start, this.tokens[this.next + 1].at[1]]);
-    }
+    if (this.calculus) this.checkBarePower(base, start);
     const transposed = this.transposed();
     const exponent = transposed ? null : this.argument();
     if (this.peek() === '^' || this.peek() === '!') this.fail('ambiguous', 'use brackets to say what comes first');
     return transposed ? this.node('transpose', start, { inside: base }) : this.node('power', start, { base, exponent });
+  }
+
+  /** Refuses e^2x, e^kt and x^1/2, where the power looks longer while typing than LaTeX makes it. */
+  checkBarePower(base, start) {
+    const [text, after] = [this.peek() ?? '', this.tokens[this.next + 1]];
+    const isLetter = (one) => /^[a-zA-Z]$/.test(one ?? '') || one === '\\pi' || greek.test(one ?? '');
+    const longer = base.name === 'e' && (/^\d/.test(text) || isLetter(text)) && isLetter(after?.text) && !this.differentialAt(this.next + 1);
+    if (longer || (text === '1' && after?.text === '/')) this.fail('ambiguous', 'use braces to say what is in the power', [start, after.at[1]]);
   }
 
   /** Takes the T of a transposed matrix, if that is what comes next. */
@@ -249,6 +266,9 @@ class Reader {
 
   letter() {
     const { text, at } = this.take();
+    if (this.watchesD && text === 'd' && (/^[a-zA-Z]$/.test(this.peek() ?? '') || greek.test(this.peek() ?? ''))) {
+      this.fail('ambiguous', 'd times a letter, or the end of an integral', [at[0], this.here()[1]]);
+    }
     if (text === '\\pi') return { type: 'constant', at, name: text };
     if (this.peek() === '_') {
       this.take();
@@ -335,9 +355,13 @@ class Reader {
       if (inside.type === 'add' || inside.type === 'subtract') this.fail('ambiguous', 'use brackets after the function', [start, inside.at[1]]);
     } else inside = this.shortProduct(first);
     // \sin x \cos x is clear, but \sin x(x+1) and \sin x/2 aren't.
-    const times = ['*', '\\cdot', '\\times'].includes(this.peek());
+    const times = ['*', '\\cdot', '\\times', '/'].includes(this.peek());
     const following = this.tokens[this.next + (times ? 1 : 0)]?.text;
-    const unclear = times || this.peek() === '/' || this.peek() === '\\div' || this.startsFactor(this.peek());
+    const unclear = times || this.peek() === '\\div' || this.startsFactor(this.peek());
+    // In physics, \cos \omega t+\phi often means \cos(\omega t+\phi).
+    if (/^[+-]$/.test(this.peek() ?? '') && /^\\(?:(?:var)?(?:phi|theta)|delta|alpha)$/.test(this.tokens[this.next + 1]?.text ?? '')) {
+      this.fail('ambiguous', 'use brackets after the function', [start, this.tokens[this.next + 1].at[1]]);
+    }
     if (unclear && !named.test(following ?? '')) this.fail('ambiguous', 'use brackets after the function', [start, this.here()[1]]);
     return inside;
   }
@@ -351,8 +375,9 @@ class Reader {
       const isLetter = /^[a-zA-Z]$/.test(text) || text === '\\pi' || greek.test(text);
       if (this.atDifferential() || !(isLetter || (isNumber && !product))) break;
       const part = isNumber ? this.number() : this.letter();
-      if (part.name === 'e') this.fail('ambiguous', 'use brackets after the function', part.at);
-      const last = this.peek() === '^' || varies.test(part.name ?? '');
+      // \ln e^{x} is clear, but \sin 2e isn't.
+      if (part.name === 'e' && product) this.fail('ambiguous', 'use brackets after the function', part.at);
+      const last = part.name === 'e' || this.peek() === '^' || varies.test(part.name ?? '');
       let factor = part;
       if (this.peek() === '^') {
         this.take();
@@ -454,10 +479,14 @@ class Reader {
       inside = this.factor();
       // \frac{d}{dx}(x+1)^{2} is how people write the derivative of a power, but [ ] are there to end it.
       const unclear = (open !== '(' && inside.type !== 'group') || ['*', '\\cdot', '\\times', '/', '\\div'].includes(this.peek()) || this.startsFactor(this.peek());
-      if (unclear) this.fail('ambiguous', 'use one pair of brackets around everything to differentiate', [first, this.here()[1]]);
+      // Many people mean all of (x-2)^{2}+3.
+      const runsOn = inside.type === 'power' && /^[+-]$/.test(this.peek() ?? '');
+      if (unclear || runsOn) this.fail('ambiguous', 'use one pair of brackets around everything to differentiate', [first, this.here()[1]]);
     } else {
       inside = this.signed(() => this.product());
-      if (this.peek() === '+' || this.peek() === '-') this.fail('ambiguous', 'use brackets around everything to differentiate', [start, this.here()[1]]);
+      const { left, right } = inside.type === 'multiply' ? inside : {};
+      const another = left && [left, right].some((side) => side.type === 'derivative');
+      if (another || this.peek() === '+' || this.peek() === '-') this.fail('ambiguous', 'use brackets around everything to differentiate', [start, this.here()[1]]);
     }
     return this.node('derivative', start, { inside, variable, order });
   }

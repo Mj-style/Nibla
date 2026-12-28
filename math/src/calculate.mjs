@@ -23,12 +23,12 @@ export function calculate({ lines, asked, variable }) {
   const result = attempt(() => {
     const parsed = lines.map((latex, i) => {
       line = i;
-      return read(asked === 'differentiate' ? withoutName(latex) : latex, { calculus: true });
+      return asked in byVariable ? readFunction(latex, asked === 'integrate') : read(latex, { calculus: true });
     });
     line = 0;
     if (asked === 'simplify') return simplify(parsed);
     if (asked === 'solve') return solve(parsed, variable, (i) => (line = i));
-    if (asked in byVariable) return byVariable[asked](parsed, variable);
+    if (asked in byVariable) return byVariable[asked](parsed, variable ? nameOf(variable) : named.get(parsed[0]));
     if (asked in onMatrix) return askMatrix(parsed, onMatrix[asked]);
     throw new Problem('unsupported', `${asked} isn't supported yet`);
   });
@@ -128,16 +128,37 @@ function presentLine(tree, sign) {
 const byVariable = {
   differentiate(parsed, variable) {
     const inside = expressionTree(parsed);
-    return presentLine({ type: 'derivative', at: inside.at, inside, variable: variable ? nameOf(variable) : pickVariable(inside), order: 1 }, '');
+    return presentLine({ type: 'derivative', at: inside.at, inside, variable: variable ?? pickVariable(inside), order: 1 }, '');
   },
   integrate(parsed, variable) {
     const inside = expressionTree(parsed);
-    return presentLine({ type: 'integral', at: inside.at, inside, variable: variable ? nameOf(variable) : pickVariable(inside), from: null, to: null }, '');
+    // The writer already typed the dx.
+    if (inside.type === 'integral' && (!variable || variable === inside.variable)) return presentLine(inside, '');
+    return presentLine({ type: 'integral', at: inside.at, inside, variable: variable ?? pickVariable(inside), from: null, to: null }, '');
   },
 };
 
-/** Blanks out the y= or f(x)= in front of what to differentiate, so that places in the LaTeX stay right. */
-const withoutName = (latex) => latex.replace(/^\s*(?:y|[fgh]\s*(?:\\left)?\(\s*[a-zA-Z]\s*(?:\\right)?\))\s*=(?=.*\S)/, (name) => ' '.repeat(name.length));
+// The letter in f(t)=..., for lines that have one.
+const named = new WeakMap();
+
+/** Reads what to differentiate or integrate. It may have y= or f(t)= in front, and a dx at the end to integrate. */
+function readFunction(latex, forIntegral) {
+  const [name, letter] = latex.match(/^\s*(?:y|[a-zA-Z]\s*(?:\\left)?\(\s*([a-zA-Z])\s*(?:\\right)?\))\s*=(?=.*\S)/) ?? [''];
+  // Blanks keep places in the LaTeX right.
+  const rest = ' '.repeat(name.length) + latex.slice(name.length);
+  let parsed;
+  if (forIntegral && !rest.includes('\\int') && /(?:d|\\differentialD|\\mathrm\s*\{?d\}?)\s*(?:[a-zA-Z]|\\[a-zA-Z]+)/.test(rest)) {
+    const sign = '\\int ';
+    try {
+      parsed = read(sign + rest, { calculus: true });
+    } catch (error) {
+      if (error instanceof Problem && error.at) error.at = error.at.map((place) => Math.max(0, place - sign.length));
+      throw error;
+    }
+  } else parsed = read(rest, { calculus: true, forIntegral });
+  if (letter) named.set(parsed, letter);
+  return parsed;
+}
 
 const onMatrix = { determinant: m.determinant, inverse: m.inverse, 'row-reduce': m.reduced };
 

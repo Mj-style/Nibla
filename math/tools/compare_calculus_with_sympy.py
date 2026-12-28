@@ -23,7 +23,13 @@ CALLS = {
     "arcsin": sp.asin, "arccos": sp.acos, "arctan": sp.atan, "sinh": sp.sinh, "cosh": sp.cosh, "tanh": sp.tanh, "ln": sp.log,
 }  # fmt: skip
 PLACES = [sp.Rational(n, 97) for n in (-803, -411, -152, -71, -33, 19, 44, 83, 131, 208, 377, 905)]
-OTHERS = [{a: sp.Rational(13, 9), k: sp.Rational(17, 7)}, {a: -sp.Rational(5, 7), k: -sp.Rational(8, 5)}]
+# Ordinary, below 0, and far apart, because an answer can be right for ordinary letters only.
+OTHERS = [
+    {a: sp.Rational(13, 9), k: sp.Rational(17, 7)},
+    {a: -sp.Rational(5, 7), k: -sp.Rational(8, 5)},
+    {a: sp.Rational(-41, 3), k: sp.Rational(2, 11)},
+]
+MOST_REFUSED = 0.25
 
 
 def read_answer(text):
@@ -173,16 +179,33 @@ def close(one, other):
     return abs(one - other) <= mpmath.mpf("1e-15") * max(1, abs(one), abs(other))
 
 
+HOLDS = {
+    r"\ne0": lambda n: n != 0,
+    r"\ge0": lambda n: n >= 0,
+    r"\le0": lambda n: n <= 0,
+    ">0": lambda n: n > 0,
+    "<0": lambda n: n < 0,
+}
+
+
+def met(conditions, at):
+    """Whether what Nibla says it takes for granted is true at some numbers."""
+    for condition in conditions:
+        sign = next(sign for sign in HOLDS if condition.endswith(sign))
+        value = number(sp.sympify(read_answer(condition.removesuffix(sign))), at)
+        if value is None or not HOLDS[sign](value):
+            return False
+    return True
+
+
 def same(expected, found, conditions):
     """Compares two expressions wherever the first has a value and the conditions hold."""
     tried = 0
     for others in OTHERS:
-        if any(f"{letter}>0" in conditions and value < 0 for letter, value in others.items()):
-            continue
         for place in PLACES:
             at = {x: place, **others}
             one, other = number(expected, at), number(found, at)
-            if one is None:
+            if one is None or not met(conditions, at):
                 continue
             if other is None or not close(one, other):
                 return "wrong"
@@ -190,25 +213,39 @@ def same(expected, found, conditions):
     return "ok" if tried else "couldn't compare"
 
 
-def check(kind, value, limits, reply):
+def same_area(value, limits, latex, conditions):
+    approximate = latex.startswith(r"\approx")
+    found = mpmath.mpf(latex.removeprefix(r"\approx")) if approximate else read_answer(latex)
+    tried = 0
+    for others in OTHERS if value.has(a, k) else OTHERS[:1]:
+        if not met(conditions, others):
+            continue
+        height = sp.lambdify(x, value.subs(others), "mpmath")
+        with mpmath.workdps(20):
+            start, end = [mpmath.mpf(limit) for limit in limits]
+            cuts = [0, 0.1, 0.5, 1, 2, 4, 8, 16, 32, 64, end] if end == mpmath.inf else mpmath.linspace(start, end, 9)
+            area = mpmath.quad(height, cuts)
+            here = found if approximate else number(sp.sympify(found), others)
+            slack = mpmath.mpf("1e-7" if approximate else "1e-8") * max(abs(area), 1)
+            if here is None or abs(area - here) > slack:
+                return f"wrong, should be {area} at {others}"
+        tried += 1
+    return "ok" if tried else "couldn't compare"
+
+
+def check(kind, value, limits, reply, order):
+    if kind == "break":
+        return "ok" if "problem" in reply else "wrong, this area has no end"
     if "problem" in reply:
         return f"refused ({kind}, {reply['problem']})"
     latex = reply["latex"].removeprefix("=")
     if kind == "derivative":
-        return same(sp.diff(value, x), read_answer(latex), reply["assuming"])
+        return same(sp.diff(value, x, order), read_answer(latex), reply["assuming"])
     if kind == "integral":
         if not latex.endswith("C"):
             return "forgot the + C"
         return same(value, sp.diff(read_answer(latex.removesuffix("C").removesuffix("+")), x), reply["assuming"])
-    others = {letter: number for letter, number in OTHERS[0].items()}
-    height = sp.lambdify(x, value.subs(others), "mpmath")
-    with mpmath.workdps(20):
-        cuts = mpmath.linspace(*[mpmath.mpf(limit) for limit in limits], 9)
-        area = mpmath.quad(height, cuts)
-        approximate = latex.startswith(r"\approx")
-        found = mpmath.mpf(latex.removeprefix(r"\approx")) if approximate else number(read_answer(latex), others)
-        slack = mpmath.mpf("1e-7" if approximate else "1e-8") * max(abs(area), 1)
-        return "ok" if found is not None and abs(area - found) <= slack else f"wrong, should be {area}"
+    return same_area(value, limits, latex, reply["assuming"])
 
 
 def main():
@@ -216,29 +253,40 @@ def main():
     random.seed(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
     problems = []
     for i in range(count):
-        kind = ("derivative", "integral", "area")[i % 3]
+        # A few of the kinds that went wrong before: areas out to infinity, and with a break in the middle.
+        kind = "break" if i % 20 == 19 else ("derivative", "integral", "area")[i % 3]
         latex, value = function(kind != "derivative")
         limits = sorted(random.sample(range(0, 5), 2))
+        order = random.choice([1, 1, 1, 2, 3]) if kind == "derivative" else 1
+        if kind == "area" and random.random() < 0.25:
+            m = small()
+            latex, value, limits = rf"({latex})\cdot e^{{-{m}x}}", value * sp.exp(-m * x), [0, mpmath.inf]
+        if kind == "break":
+            n, at = random.randint(1, 3), limits[0] + sp.Rational(random.randint(0, 100), 100) * (limits[1] - limits[0])
+            latex, value = rf"{latex}+\frac{{1}}{{(x-\frac{{{at.p}}}{{{at.q}}})^{{{n}}}}}", value + 1 / (x - at) ** n
+        top = r"\infty" if limits[1] == mpmath.inf else limits[1]
         line = {
-            "derivative": rf"\frac{{d}}{{dx}}\left[{latex}\right]",
+            "derivative": rf"\frac{{d^{{{order}}}}}{{dx^{{{order}}}}}\left[{latex}\right]" if order > 1 else rf"\frac{{d}}{{dx}}\left[{latex}\right]",
             "integral": rf"\int ({latex})\,dx",
-            "area": rf"\int_{{{limits[0]}}}^{{{limits[1]}}} ({latex})\,dx",
-        }[kind]
-        problems.append((line, kind, value, limits))
+        }.get(kind, rf"\int_{{{limits[0]}}}^{{{top}}} ({latex})\,dx")
+        problems.append((line, kind, value, limits, order))
     sent = "\n".join(json.dumps({"asked": "simplify", "lines": [line]}) for line, *_ in problems)
     script = Path(__file__).with_name("answer-lines.mjs")
     replies = subprocess.run(["node", script, "--once"], input=sent, capture_output=True, text=True, check=True).stdout.splitlines()
     assert len(replies) == len(problems)
 
     counts = {}
-    for (line, kind, value, limits), text in zip(problems, replies):
+    for (line, kind, value, limits, order), text in zip(problems, replies):
         reply = json.loads(text)
-        verdict = check(kind, value, limits, reply)
+        verdict = check(kind, value, limits, reply, order)
         name = verdict.split(",")[0] if verdict.startswith("wrong") else verdict
         counts[name] = counts.get(name, 0) + 1
         if not verdict.startswith(("ok", "refused")) or "--refused" in sys.argv and verdict.startswith("refused"):
             print(f"{verdict}: {line}\n    Nibla: {reply}")
     print(counts)
+    refused = sum(number for name, number in counts.items() if name.startswith("refused"))
+    if refused > MOST_REFUSED * count:
+        sys.exit(f"Nibla refused {refused} of {count}, which is more than it should.")
     sys.exit(1 if any(not name.startswith(("ok", "refused", "couldn't")) for name in counts) else 0)
 
 

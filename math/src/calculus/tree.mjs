@@ -29,6 +29,12 @@ export const mapParts = (tree, change) => {
   for (const part of parts) if (tree[part]) mapped[part] = change(tree[part]);
   return mapped;
 };
+/** The same text for two trees that are written the same way, whatever brackets or places they have. */
+export const spelled = (tree) => {
+  if (tree.type === 'group') return spelled(tree.inside);
+  return `${tree.type}:${tree.name ?? tree.text ?? ''}(${parts.map((part) => (tree[part] ? spelled(tree[part]) : '')).join()})`;
+};
+
 /** Every node in a tree, itself first. */
 export function* nodes(tree) {
   yield tree;

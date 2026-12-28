@@ -7,10 +7,11 @@ import * as p from '../polynomial.mjs';
 import * as v from '../value.mjs';
 import * as q from '../rational.mjs';
 import { Problem } from '../problem.mjs';
-import { read } from '../read.mjs';
+import { read, lettersIn } from '../read.mjs';
 import { evaluate } from '../evaluate.mjs';
 import { write } from '../write.mjs';
 import * as t from './tree.mjs';
+import { workOut } from './numbers.mjs';
 
 const mostTerms = 200;
 const nothing = v.fromNumber(0);
@@ -108,14 +109,13 @@ function integrate(term) {
 
 const asTree = (value) => read(write(value))[0].sides[0];
 
-/** An antiderivative as a tree, or a refusal if the function isn't made of these. */
-export function integral({ inside, variable }) {
+/** Terms that all belong together, as a tree. */
+function written(terms, variable) {
   const x = t.letter(variable);
   const straight = ({ slope, start }) => {
     const moving = t.multiply(asTree(slope), x);
     return v.isZero(slope) ? asTree(start) : v.isZero(start) ? moving : t.add(moving, asTree(start));
   };
-  const terms = tidied(termsOf(inside, variable).flatMap(integrate));
   if (!terms.length) return t.zero;
   return terms
     .map(({ c, n, u, name, v: wave }) => {
@@ -126,4 +126,24 @@ export function integral({ inside, variable }) {
       return factors.reduce(t.multiply);
     })
     .reduce(t.add);
+}
+
+const antiderivative = ({ inside, variable }) => tidied(termsOf(inside, variable).flatMap(integrate));
+
+/** An antiderivative as a tree, or a refusal if the function isn't made of these. */
+export const integral = (node) => written(antiderivative(node), node.variable);
+
+/**
+ * The area out to infinity, on one side, when every term fades away: { answer, wanted }, where `wanted`
+ * says what must be above 0 for that. It is how Laplace transforms such as e^{-st}sin(3t) come out.
+ */
+export function toInfinity({ inside, variable, from, to }) {
+  const isRight = to.type === 'infinity' && !to.negative;
+  const edge = isRight ? from : to;
+  if (edge.type === 'infinity' || (!isRight && !(from.type === 'infinity' && from.negative))) refuse('no single edge');
+  const terms = antiderivative({ inside, variable });
+  const wanted = tidied(termsOf(inside, variable)).map(({ u }) => ({ left: asTree(isRight ? v.negate(u.slope) : u.slope), sign: '>' }));
+  for (const { left } of wanted) if (!lettersIn(left).size && !(workOut(left).value > 0)) refuse('it does not fade');
+  const height = t.rewrite(written(terms, variable), (node) => (node.type === 'letter' && node.name === variable ? edge : node));
+  return { answer: isRight ? t.negate(height) : height, wanted: wanted.filter(({ left }) => lettersIn(left).size) };
 }

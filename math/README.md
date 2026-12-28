@@ -79,15 +79,17 @@ It lives in `src/calculus/`. Compute Engine finds most answers, but nothing it s
 
 | Answer | How it is checked |
 | --- | --- |
-| Derivative | Against our own derivative (`differentiate.mjs`), at up to 32 numbers of very different sizes |
+| Derivative | Against our own derivative (`differentiate.mjs`), at 32 numbers of very different sizes, and 1,200 more if fewer than five of those settle it. Other letters get every mix of plus and minus |
 | Integral | Our own derivative of the answer must give back the function, at the same numbers |
-| Definite integral | Against the area added up in small slices (`quadrature.mjs`) |
+| Definite integral | First, every place where the function could break is found and looked at closely. Then the answer is checked against the area added up in small slices (`quadrature.mjs`) |
 
-If the numbers can't settle it, the answer is `unsupported`. Checking with numbers isn't a proof, but a wrong answer would have to agree to about nine digits in every place that was tried.
+If another letter could decide whether an area exists, as a does in 1/(x-a) from 3 to 4, the answer is refused, because trying a few values of a can't show where it goes wrong. The exception is e^{-st} and its relatives out to infinity, where the rule is known: they need s>0.
 
-Things people write in two ways are `ambiguous`: `\sin x/2`, `\sin(x)^2`, `\sin^{-1}(x)`, `\log x` without a base, `\frac{d}{dx}x^2+3x`, and d/dx of something with a y in it, because y could depend on x. The step checker reads without calculus, so it still answers `unsure` for all of this.
+If the numbers can't settle it, the answer is `unsupported`. One line gets 5 seconds at most, then it is `too-big`. Checking with numbers isn't a proof, but a wrong answer would have to agree to about nine digits in every place that was tried.
 
-Not there yet: integrals inside integrals, ∂, limits, and letters as the limits of something that can break in between, such as 1/x from a to b.
+Things people write in two ways are `ambiguous`: `\sin x/2`, `\sin(x)^2`, `\sin^{-1}(x)`, `\log x` without a base, `\frac{d}{dx}x^2+3x`, and d/dx of something with a y in it, because y could depend on x. The same goes for ∫v dt. A dx that is left over is refused too. Angles are in radians, as calculus needs. The step checker reads without calculus, so it still answers `unsure` for all of this.
+
+Not there yet: integrals inside integrals, ∂, limits, letters as the limits of something that can break in between, such as 1/x from a to b, and integrals that Compute Engine doesn't find, such as √(a²-x²), 1/√(x²-1), e^{√x} and x sec²(x).
 
 [Decision 9](../docs/adr/0009-compute-engine-finds-we-check.md) explains why it works this way.
 

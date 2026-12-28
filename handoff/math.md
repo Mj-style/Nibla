@@ -13,22 +13,24 @@
 - Most reviewer findings were LaTeX that was misread without a warning. Treat any new LaTeX the reader accepts as a risk, and add a test for each reading.
 - The formats team added an optional `assuming` to calculated lines and to steps on 2026-12-27, in pull request 2. The checker must copy in the conditions of the answers above a step.
 - `y=` lines are treated as equations, so solving y=2x+3 on its own gives x in terms of y.
-- MathLive's own commands, such as `\exponentialE` and `\mleft`, are refused. Teach the reader about them if the typed math box uses MathLive.
+- MathLive's own commands, such as `\exponentialE` outside calculus and `\mleft`, are refused. Teach the reader about them if the typed math box uses MathLive.
 - The problem banks are on the test-set team's branch. Until that merges, `npm test` skips the two bank tests.
 
 ## Calculus (version 12, engine only)
 
 **Written:** 2026-12-28, by the calculus thread. Read the Calculus part of [the README](../math/README.md) first, then [decision 9](../docs/adr/0009-compute-engine-finds-we-check.md).
 
-**Works:** derivatives, integrals and definite integrals of typed math, and functions such as `\sin` and `\ln`. All 200 problems in the bank match SymPy. On about 1,000 random ones, no answer was wrong. About one in seven was refused, nearly all because no ordinary formula exists.
+**Works:** derivatives, integrals and definite integrals of typed math, and functions such as `\sin` and `\ln`. All 200 problems in the bank match SymPy. On about 1,000 random ones, no answer was wrong. About one in eight was refused, nearly all because no ordinary formula exists.
 
 **Broken or unsure:**
 
-- No screen yet, and it hasn't run on an iPad. The check on how long Compute Engine may take is 4 seconds of real time, so a slow iPad could refuse something a laptop answers.
+- No screen yet, and it hasn't run on an iPad. A line gets 5 seconds of real time, and one question to Compute Engine 2.5, so a slow iPad could refuse something a laptop answers.
 - The new readings are only on with `read(latex, { calculus: true })`. The step checker doesn't use them, on purpose. Versions 33 and 34 will.
+- Compute Engine is loaded even for 2+3, which takes about 0.3 seconds once. If that shows on the iPad, load it only when a line has calculus in it.
+- Two reviewers tried to break the first version and did. The worst were definite integrals with a letter that decides whether there is an area, a break hidden in a long range, and a second `dx` read as d times x. All of it is in the tests now.
 - `needs()` in `check.mjs` lists what an answer takes for granted. Conditions are found by trying numbers, so an unusual one could be missed.
-- An area without an exact answer is given as `\approx` with eight digits. A very narrow spike in a wide area could be missed there. Exact answers don't have this problem.
-- Some answers aren't in the tidiest form, mainly second derivatives of fractions and roots.
+- An area without an exact answer is given as `\approx` with eight digits. A very narrow spike in a wide area could be missed there. An exact answer is checked the same way, but it would have to miss the spike too.
+- Some answers aren't in the tidiest form, mainly higher derivatives of fractions and roots. The fourth derivative of sin(x)/(x²+1) is right but absurdly long.
 
 **Next:** showing it in the app, which waits for the screen design. On the engine side, version 27 (limits, series) can reuse `engine.mjs` and `check.mjs`.
 

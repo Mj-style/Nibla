@@ -98,12 +98,97 @@ answers('refuses', [
   ['\\frac{dy}{dx}', 'unsupported'],
 ]);
 
+// ---- Found by reviewers trying to break it ----
+
+answers('a break in the middle of an area', [
+  ['\\int_0^{1000}(x^3+\\frac{1}{(x-337)^2})dx', 'undefined'],
+  ['\\int_0^1\\frac{1}{1-x}dx', 'undefined'],
+  ['\\int_0^{100}\\frac{1}{x-\\pi}dx', 'undefined'],
+  ['\\int_0^1x^{-0.99}dx', 'unsupported'],
+  ['\\int_0^1\\frac{\\ln(1+x)}{x}dx', '=\\frac{\\pi^{2}}{12}'],
+  ['\\int_0^1\\frac{1}{\\sqrt{1-x^2}}dx', '=\\frac{\\pi}{2}'],
+  ['\\int_{-1}^{2}\\frac{|x|}{x}dx', '=1'],
+]);
+answers('letters that decide whether there is an area', [
+  ['\\int_3^4\\frac{1}{x-a}dx', 'unsupported'],
+  ['\\int_0^1\\frac{1}{4-kx}dx', 'unsupported'],
+  ['\\int_0^1 x^n dx', 'unsupported'],
+  ['\\int_1^\\infty x^{a-5}dx', 'unsupported'],
+  ['\\int_a^b|x|dx', 'unsupported'],
+  ['\\int_0^1\\frac{1}{x^2+a^2}dx', '=\\frac{\\arctan(\\frac{1}{\\left|a\\right|})}{\\left|a\\right|}', ['a\\ne0']],
+  ['\\int_0^1\\frac{a^2x}{a}dx', '=\\frac{a}{2}', ['a\\ne0']],
+  ['\\int_0^L\\sin(\\frac{n\\pi x}{L})dx', '=\\frac{L-L\\cos(\\pi n)}{\\pi n}', ['L\\ne0', 'n\\ne0']],
+]);
+answers('waves that fade away', [
+  ['\\int_0^\\infty e^{-2t}\\sin(3t)dt', '=\\frac{3}{13}'],
+  ['\\int_0^\\infty e^{-st}\\sin(3t)dt', '=\\frac{3}{s^{2}+9}', ['s>0']],
+  ['\\int_0^\\infty e^{-st}e^{-4t}dt', '=\\frac{1}{s+4}', ['s+4>0']],
+  ['\\int_0^\\infty e^{-st}e^{at}dt', '=-\\frac{1}{a-s}', ['s-a>0']],
+  ['\\int_{-\\infty}^0 e^{ax}dx', '=\\frac{1}{a}', ['a>0']],
+]);
+answers('what answers need, said once and simply', [
+  ['\\int\\sin(ax)\\cos(bx)dx', '=-\\frac{\\cos(x(a+b))}{2a+2b}-\\frac{\\cos(x(a-b))}{2a-2b}+C', ['a+b\\ne0', 'a-b\\ne0']],
+  ['\\int e^{ax}\\sin(bx)dx', '=\\frac{ae^{ax}\\sin(bx)}{a^{2}+b^{2}}-\\frac{be^{ax}\\cos(bx)}{a^{2}+b^{2}}+C', ['a^{2}+b^{2}\\ne0']],
+  ['\\int\\frac{dx}{(x-a)(x-b)}', '=\\frac{\\ln\\left|x-a\\right|}{a-b}+\\frac{\\ln\\left|x-b\\right|}{b-a}+C', ['a-b\\ne0']],
+  ['\\int\\frac{dx}{\\sqrt{a^2-x^2}}', '=\\arcsin(x\\sqrt{\\frac{1}{a^{2}}})+C', ['a\\ne0']],
+  ['\\frac{d}{dx}\\frac{x^2-2500}{x-50}', '=1', ['x-50\\ne0']],
+  ['\\frac{d}{dx}\\ln\\sqrt{x}', '=\\frac{1}{2x}', ['x>0']],
+  ['\\frac{d^5}{dx^5}\\frac{1}{x^2+1}', '=\\frac{240(-3x^{5}+10x^{3}-3x)}{x^{12}+6x^{10}+15x^{8}+20x^{6}+15x^{4}+6x^{2}+1}'],
+]);
+answers('something without a value', [
+  ['\\frac{d}{dx}[\\frac10]', 'undefined'],
+  ['\\frac{d}{dx}[x+\\ln(0)]', 'undefined'],
+  ['\\frac{d}{dx}[\\ln(-x^2-1)]', 'unsupported'],
+  ['\\int\\ln(-1)dx', 'not-real'],
+]);
+answers('letters that could change too', [
+  ['\\frac{d}{dt}(q)', 'ambiguous'],
+  ['\\frac{d}{dt}(\\frac12LI^2)', 'ambiguous'],
+  ['\\frac{d}{dt}(v_1t)', 'ambiguous'],
+  ['\\int v dt', 'ambiguous'],
+  ['\\int P dV', 'ambiguous'],
+  ['\\int y dx', 'ambiguous'],
+  ['\\int k dx', '=kx+C'],
+  ['\\int xy dx', '=\\frac{x^{2}y}{2}+C'],
+]);
+answers('the constant of integration', [
+  ['\\int(C_1x+C)dx', '=\\frac{C_{1}x^{2}}{2}+Cx+C_{2}'],
+  ['\\int x dx+C', '=\\frac{x^{2}}{2}+C'],
+  ['\\int x dx-\\int x dx', '=C'],
+]);
+answers('the derivative of an area', [
+  ['\\frac{d}{dx}\\int_0^x\\sin(t^2)dt', '=\\sin(x^{2})'],
+  ['\\frac{d}{dx}\\int_x^{x^2}t^3dt', '=2x^{7}-x^{3}'],
+  ['\\frac{d}{dx}\\int_1^x\\frac1tdt', 'unsupported'],
+]);
+answers('reads with care', [
+  ['\\int x\\,\\mathrm dx', '=\\frac{x^{2}}{2}+C'],
+  ['\\int x\\,\\differentialD x', '=\\frac{x^{2}}{2}+C'],
+  ['\\int x \\quad dx', '=\\frac{x^{2}}{2}+C'],
+  ['\\int 2x dx+3x dx', 'ambiguous'],
+  ['\\frac{d}{dx}(x-2)^2+3', 'ambiguous'],
+  ['\\frac{d}{dx}x^2\\frac{d}{dx}x', 'ambiguous'],
+  ['\\cos\\omega t+\\phi', 'ambiguous'],
+  ['e^kt', 'ambiguous'],
+  ['x^1/2', 'ambiguous'],
+  ['\\ln 2/\\ln 3', '=\\frac{\\ln(2)}{\\ln(3)}'],
+  ['\\ln e^x', '=x'],
+  ['\\int\\sqrt{x}^3dx', '=\\frac{2x^{\\frac{5}{2}}}{5}+C'],
+]);
+answers('many derivatives', [
+  ['\\frac{d^{10}}{dx^{10}}[e^{x}\\sin(x)]', '=32e^{x}\\cos(x)'],
+  ['\\frac{d^{10}}{dx^{10}}x^{10}', '=3628800'],
+]);
+
 test('differentiates and integrates an expression when asked', () => {
   assert.equal(ask('y=x^{2}+1', 'differentiate').latex, '2x');
   assert.equal(ask('f(x)=x\\sin(x)', 'differentiate').latex, 'x\\cos(x)+\\sin(x)');
   assert.equal(ask('kx^2', 'integrate').latex, '\\frac{kx^{3}}{3}+C');
   assert.equal(ask('x^{2}y', 'integrate', 'y').latex, '\\frac{x^{2}y^{2}}{2}+C');
   assert.equal(ask('ab', 'integrate').problem, 'ambiguous');
+  assert.equal(ask('f(t)=x+t^2', 'differentiate').problem, 'ambiguous');
+  assert.equal(ask('x^2dx', 'integrate').latex, '\\frac{x^{3}}{3}+C');
+  assert.equal(ask('\\int x dx', 'integrate').latex, '\\frac{x^{2}}{2}+C');
   assert.deepEqual(ask('y=2+', 'differentiate').at, [4, 4]);
 });
 
