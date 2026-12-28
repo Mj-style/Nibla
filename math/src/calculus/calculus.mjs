@@ -218,7 +218,7 @@ function derivativeOfArea({ inside: bracketed, variable, order }, conditions) {
   mustExist(t.add(from, to), variable, node.at);
   const checked = settle([...answersFrom(() => engine.simplified(expected)), expected], (tree) => check.checkEqual(expected, tree, variable, wanted));
 
-  conditions.collect(t.add(from, to), checked.tree, checked, variable, false);
+  conditions.collect(t.add(from, to), checked.tree, checked, variable);
   letterNeeds(inside, checked.tree, node.variable).forEach(({ left, sign }) => conditions.add(left, sign));
   wanted.forEach(({ left, sign }) => conditions.add(left, sign));
   return order === 1 ? checked.tree : derivative({ inside: checked.tree, variable, order: order - 1 }, conditions);
@@ -423,7 +423,7 @@ function definite(node, conditions) {
   const checked = settle(answers, (tree) => {
     const wanted = [...given, ...(faded?.wanted ?? []), ...letterNeeds(tree, t.zero, null)];
     const { samples } = check.checkArea(easier, tree, wanted, Boolean(faded));
-    const notZero = check.wrongAtZero(node, tree, wanted).map((name) => ({ left: t.letter(name), sign: '!=' }));
+    const notZero = check.wrongAtZero(easier, tree, wanted, Boolean(faded)).map((name) => ({ left: t.letter(name), sign: '!=' }));
     return { samples, wanted: [...wanted, ...notZero] };
   });
   checked.wanted.forEach(({ left, sign }) => conditions.add(left, sign));
@@ -434,6 +434,8 @@ function definite(node, conditions) {
 class Resolver {
   conditions = new Conditions();
   addsConstant = false;
+  // The letters of the derivatives we are inside of.
+  around = [];
 
   /** `free` is whether a + C here would still be a + C at the end. */
   resolve(node, free = true) {
@@ -443,7 +445,9 @@ class Resolver {
         const short = derivativeOfIntegral(node, this.conditions) ?? derivativeOfArea(node, this.conditions);
         if (short) return short;
         const before = this.addsConstant;
+        this.around.push(node.variable);
         const inside = this.resolve(node.inside);
+        this.around.pop();
         this.addsConstant = before; // the derivative of C is 0
         return derivative({ ...node, inside }, this.conditions);
       }
@@ -470,7 +474,11 @@ class Resolver {
     }
     const still = { group: () => true, negate: () => true, add: () => true, subtract: () => true };
     // k(x^2/2+C) is kx^2/2 plus another constant.
-    still.multiply = (part) => [...lettersIn(part === node.left ? node.right : node.left)].every(isFixed);
+    // But a(a^2/2+C) isn't a^3/2+C.
+    still.multiply = (part) => {
+      const changing = new Set([...this.around, ...[...t.nodes(part)].filter(isCalculus).map(({ variable }) => variable)]);
+      return [...lettersIn(part === node.left ? node.right : node.left)].every((name) => isFixed(name) && !changing.has(name));
+    };
     still.divide = (part) => part === node.left && !lettersIn(node.right).size;
     return t.mapParts(node, (part) => this.resolve(part, free && Boolean(still[node.type]?.(part))));
   }

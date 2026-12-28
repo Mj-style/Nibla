@@ -27,9 +27,10 @@
 - No screen yet, and it hasn't run on an iPad. A line gets 5 seconds of real time, and one question to Compute Engine 2.5, so a slow iPad could refuse something a laptop answers.
 - The new readings are only on with `read(latex, { calculus: true })`. The step checker doesn't use them, on purpose. Versions 33 and 34 will.
 - Compute Engine is loaded even for 2+3, which takes about 0.3 seconds once. If that shows on the iPad, load it only when a line has calculus in it.
-- Three reviewers tried to break it and did. The worst were definite integrals with a letter that decides whether there is an area, a break hidden in a long range, an area wrongly called endless, and a second `dx` read as d times x. All of it is in the tests now.
+- Four reviewers tried to break it and did. The worst were definite integrals with a letter that decides whether there is an area, a break hidden in a long range, an area wrongly called endless, and a second `dx` read as d times x. All of it is in the tests now.
 - `needs()` in `check.mjs` lists what an answer takes for granted. Conditions are found by trying numbers, so an unusual one could be missed.
 - An area without an exact answer is given as `\approx` with eight digits. A very narrow spike in a wide area could be missed there. An exact answer is checked the same way, but it would have to miss the spike too.
+- An area that only just has an end is wrongly called `undefined`, such as x^{-0.999999} from 0 to 1, or one that turns closer than 10⁻⁹ to its break. Nobody writes these for homework, but `endless` in `quadrature.mjs` is an estimate, not a proof.
 - Some answers aren't in the tidiest form, mainly higher derivatives of fractions and roots. The fourth derivative of sin(x)/(x²+1) is right but absurdly long.
 
 **Next:** showing it in the app, which waits for the screen design. On the engine side, version 27 (limits, series) can reuse `engine.mjs` and `check.mjs`.

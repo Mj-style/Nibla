@@ -222,6 +222,33 @@ answers('more homework', [
   ['k\\int xdx', '=\\frac{kx^{2}}{2}+C'],
   ['\\int\\sin(2x)\\cos(3x)dx', '=\\frac{\\cos(x)}{2}-\\frac{\\cos(5x)}{10}+C'],
 ]);
+answers("conditions that Laplace homework doesn't need", [
+  ['\\int_0^\\infty e^{-st}e^{at}\\cos(bt)dt', '=\\frac{s-a}{a^{2}+b^{2}+s^{2}-2as}', ['s-a>0', 'a^{2}-2as+b^{2}+s^{2}\\ne0']],
+  ['\\int_0^\\infty e^{-st}e^{2t}\\sin(bt)dt', '=\\frac{b}{b^{2}+s^{2}-4s+4}', ['s-2>0', 'b^{2}+s^{2}-4s+4\\ne0']],
+  ['\\int_0^\\infty Ae^{-st}e^{2t}dt', '=\\frac{A}{s-2}', ['s-2>0']],
+  ['\\int_0^\\infty e^{-st}(ae^t+b)dt', '=\\frac{a}{s-1}+\\frac{b}{s}', ['s-1>0', 's>0']],
+  ['\\int_1^2\\frac{a+1}{(x-1)^{2/3}}dx', '=3a+3'],
+]);
+answers("an area over a part that doesn't exist", [
+  ['\\int_0^{1000}\\frac{d}{dx}(\\sqrt{x-1}^2)dx', 'unsupported'],
+  ['\\int_0^{1000}\\frac{d}{dx}(e^{\\ln(x-1)})dx', 'unsupported'],
+  ['\\int_0^2\\frac{d}{dx}(x\\sqrt{x-0.004}^2)dx', 'unsupported'],
+  ['\\int_1^2\\frac{d}{dx}(\\sqrt{x-1}^2)dx', '=1'],
+  ['\\int_0^1\\frac{d}{dx}(x\\ln x)dx', '=0'],
+]);
+answers('gaps in the limits of an area', [
+  ['\\frac{d}{dx}\\int_0^{\\frac{x^2-4}{x-2}}2t\\,dt', '=2x+4', ['x-2\\ne0']],
+  ['\\frac{d}{dx}\\int_0^{x^2/x}t\\,dt', '=x', ['x\\ne0']],
+  ['\\frac{d}{dx}\\int_0^{\\tan x}\\frac{1}{1+t^2}dt', '=1', ['\\cos(x)\\ne0']],
+]);
+answers('a constant times something that changes', [
+  ['a\\int a\\,da', 'unsupported'],
+  ['k\\int k\\,dk', 'unsupported'],
+  ['c\\int\\frac1c dc', 'unsupported'],
+  ['b(\\int b\\,db+1)', 'unsupported'],
+  ['\\frac{d}{da}(a\\int b\\,db)', 'unsupported'],
+  ['a\\int x\\,dx', '=\\frac{ax^{2}}{2}+C'],
+]);
 
 test('differentiates and integrates an expression when asked', () => {
   assert.equal(ask('y=x^{2}+1', 'differentiate').latex, '2x');

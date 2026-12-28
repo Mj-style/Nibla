@@ -273,6 +273,18 @@ export function area(node, letters = {}, { height = null, pieces = 2 } = {}) {
   return first > last ? { ...total, area: -total.area } : total;
 }
 
+/** The area under something that is known to fade. e^{-st}e^{2t} is fine far out, but e^{2t} alone is too big for a decimal there. */
+function fadingArea(node, letters) {
+  let overflowed = false;
+  const height = (at) => {
+    const { value } = workOut(node.inside, { ...letters, [node.variable]: at });
+    if (Number.isFinite(value)) return value;
+    overflowed = true;
+    return 0;
+  };
+  return { under: area(node, letters, { height }), overflowed };
+}
+
 /**
  * Fails unless a definite integral agrees with the area added up, wherever the conditions hold.
  * `hasEnd` is for when we already know that the area has an end, so an area too hard to add up can be skipped.
@@ -287,15 +299,7 @@ export function checkArea(node, answer, conditions = [], hasEnd = false) {
       const letters = fill(others, round, signs);
       samples.push(letters);
       if (!allMet(conditions, letters)) continue;
-      let overflowed = false;
-      const height = (at) => {
-        const { value } = workOut(node.inside, { ...letters, [node.variable]: at });
-        if (Number.isFinite(value)) return value;
-        overflowed = true;
-        return 0;
-      };
-      // e^{-st}e^{2t} is fine far out, but e^{2t} alone is too big for a decimal there.
-      const under = area(node, letters, hasEnd ? { height } : {});
+      const { under, overflowed } = hasEnd ? fadingArea(node, letters) : { under: area(node, letters) };
       if (hasEnd && under === null) continue;
       const found = workOut(answer, letters);
       // Something this big or small can't be told by adding up decimals.
@@ -332,23 +336,31 @@ export function dependsOnLetters({ inside, variable, from, to }) {
  * The letters that an answer is wrong for when they are 0, though nothing in it shows that. The area under
  * 2a^2x/(a^2+x^2)^2 from 0 to 1 is 1/(a^2+1), but for a=0 it is 0.
  */
-export function wrongAtZero(node, answer, conditions) {
+export function wrongAtZero(node, answer, conditions, hasEnd = false) {
   const others = othersIn([node.inside, node.from, node.to, answer], node.variable);
-  return others.filter((name) => {
-    const letters = { ...fill(others, 0, others.map(() => 1)), [name]: 0 };
-    const found = workOut(answer, letters);
-    if (!exists(found) || conditions.some((need) => isMet(need, letters) === false)) return false;
-    const under = area(node, letters);
-    return !under || under.endless || compare({ value: under.area, error: under.size * under.precision * 10 }, found, under.size) === 'different';
-  });
+  return others.filter((name) =>
+    [0, 1, 2, 3].some((round) => {
+      const letters = { ...fill(others, round, others.map(() => 1)), [name]: 0 };
+      const found = workOut(answer, letters);
+      if (!exists(found) || !allMet(conditions, letters)) return false;
+      const { under, overflowed } = hasEnd ? fadingArea(node, letters) : { under: area(node, letters) };
+      if (!under || overflowed) return false; // Nothing learned, so nothing to warn about.
+      return under.endless || compare({ value: under.area, error: under.size * under.precision * 10 }, found, under.size) === 'different';
+    }),
+  );
 }
 
-/** Whether something holds everywhere between two plain limits, as far as 200 places can show. */
-export function holdsBetween(need, node) {
+/** Whether something that must be above 0 is so everywhere between two plain limits. It may be 0 at the limits themselves. */
+export function holdsBetween({ left, sign }, node) {
   const [start, end] = limitsOf(node);
   if (Number.isNaN(start) || Number.isNaN(end)) return false;
   const { place, range } = walk(Math.min(start, end), Math.max(start, end));
-  return Array.from({ length: 200 }, (_, i) => range[0] + ((range[1] - range[0]) * (i + 0.5)) / 200).every((s) => isMet(need, { [node.variable]: place(s) }));
+  const at = (s) => workOut(left, { [node.variable]: place(s) });
+  const [low, high] = range;
+  if (![low, high].every((s) => at(s).value >= -at(s).error)) return false;
+  if (!isMet({ left, sign }, { [node.variable]: place((low + high) / 2) })) return false;
+  const edge = 1e-9 * (high - low);
+  return zerosBetween(at, low, high).zeros.every((zero) => zero - low < edge || high - zero < edge);
 }
 
 /**
