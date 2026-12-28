@@ -20,6 +20,14 @@ _Avoid_: Path, line
 One row of math on a page, made of **Strokes** or typed. A system joined by a brace counts as one line.
 _Avoid_: Row, equation
 
+**Item**:
+Anything drawn on a page, such as a **Stroke** or a typed **Line**. Items lie back to front.
+_Avoid_: Object, element
+
+**Entry**:
+One item, line or hint, as the library stores it.
+_Avoid_: Record, part
+
 ## Checking
 
 **Reading**:
