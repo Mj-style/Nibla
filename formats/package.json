@@ -1,0 +1,11 @@
+{
+  "name": "nibla-formats",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "scripts": { "test": "node --test" },
+  "devDependencies": {
+    "@cortex-js/compute-engine": "0.238.0",
+    "ajv": "8.21.0"
+  }
+}

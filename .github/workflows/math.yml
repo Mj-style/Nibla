@@ -1,0 +1,29 @@
+name: Math
+on:
+  push:
+    branches: [main]
+    paths: [math/**, formats/**, testsets/problems/**, testsets/steps/**, .github/workflows/math.yml]
+  pull_request:
+    paths: [math/**, formats/**, testsets/problems/**, testsets/steps/**, .github/workflows/math.yml]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: math
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      # The step checker's hints are tested with the shared format's own checks.
+      - run: npm ci
+        working-directory: formats
+      - run: npm test
+      - run: pip install -r tools/requirements.txt
+      - run: python tools/compare_with_sympy.py 3000

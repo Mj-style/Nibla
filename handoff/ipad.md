@@ -1,8 +1,8 @@
 # iPad and Chrome site handoff
 
-**Written:** 2026-12-27 17:15 UTC, by the version 1 thread.
+**Written:** 2026-12-28 03:55 UTC, by the version 1 thread, which may now be closed.
 
-**Works:** see [pull request 1](https://github.com/Mj-style/Nibla/pull/1) for the state of the build. The iPad app and the Chrome site show only their name, version and build code. `docs/install-and-roll-back.md` has the steps for people.
+**Works:** [pull request 1](https://github.com/Mj-style/Nibla/pull/1) builds, and its app opened correctly on a simulated iPad Air. The installer for MananJ is [Nibla-09d5ef2.ipa](https://github.com/Mj-style/Nibla/actions/runs/52146112808/artifacts/17991291220) (needs a GitHub sign-in, kept for 90 days). Nobody has looked at the screenshot from that test, because cloud agents can't download files from a run. The iPad app and the Chrome site show only their name, version and build code. `docs/install-and-roll-back.md` has the steps for people.
 
 **How it fits together**
 
@@ -20,6 +20,6 @@
 - There is only a slow test that opens the app. The ink team needs a unit test target before it starts.
 - Checks run on a branch as it is, not as it would be after merging. Update a branch from `main` before merging it.
 
-**Next:** MananJ installs it. Then tag `v1` and do the practice rollback in `docs/install-and-roll-back.md`.
+**Next:** MananJ installs it, following `docs/install-and-roll-back.md`. It should show "Version 1" and "Build 09d5ef2". Pull request 1 stays open until MananJ says it works on the iPad. Then merge it, tag `v1` before merging pull request 7, and do the practice rollback in `docs/install-and-roll-back.md`.
 
 **Skills to use:** `tdd`, `diagnosing-bugs`

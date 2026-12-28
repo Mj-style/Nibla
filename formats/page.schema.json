@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nibla.invalid/page.schema.json",
+  "title": "A saved page",
+  "type": "object",
+  "required": ["format", "version", "id", "created", "changed", "size", "paper", "items", "lines", "hints"],
+  "additionalProperties": false,
+  "properties": {
+    "format": { "const": "nibla.page" },
+    "version": { "const": 1 },
+    "id": { "$ref": "#/$defs/id" },
+    "created": { "$ref": "#/$defs/time" },
+    "changed": { "$ref": "#/$defs/time" },
+    "size": {
+      "description": "null means an endless whiteboard.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "required": ["width", "height"],
+          "additionalProperties": false,
+          "properties": {
+            "width": { "$ref": "#/$defs/positiveLength" },
+            "height": { "$ref": "#/$defs/positiveLength" }
+          }
+        }
+      ]
+    },
+    "paper": { "oneOf": [{ "$ref": "#/$defs/plainPaper" }, { "$ref": "#/$defs/filePaper" }] },
+    "bookmark": {
+      "type": "object",
+      "required": ["note"],
+      "additionalProperties": false,
+      "properties": { "note": { "type": "string" } }
+    },
+    "items": {
+      "description": "What is drawn, back to front.",
+      "type": "array",
+      "items": { "oneOf": [{ "$ref": "#/$defs/stroke" }, { "$ref": "#/$defs/drawnLine" }] }
+    },
+    "lines": { "type": "array", "items": { "$ref": "line.schema.json" } },
+    "hints": { "type": "array", "items": { "$ref": "hint.schema.json" } }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "time": { "description": "Milliseconds since 1970, UTC.", "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "length": { "description": "Hundredths of a point.", "type": "integer", "minimum": -1000000000, "maximum": 1000000000 },
+    "positiveLength": { "type": "integer", "minimum": 1, "maximum": 1000000000 },
+    "color": { "description": "Red, green, blue, opacity.", "type": "string", "pattern": "^#[0-9a-f]{8}$" },
+    "plainPaper": {
+      "type": "object",
+      "required": ["kind", "color", "pattern"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "plain" },
+        "color": { "$ref": "#/$defs/color" },
+        "pattern": { "enum": ["blank", "lined", "grid", "dotted"] },
+        "patternColor": { "$ref": "#/$defs/color" },
+        "spacing": { "$ref": "#/$defs/positiveLength" },
+        "margin": { "$ref": "#/$defs/margin" }
+      },
+      "if": { "properties": { "pattern": { "const": "blank" } } },
+      "then": { "properties": { "patternColor": false, "spacing": false } },
+      "else": { "required": ["patternColor", "spacing"] }
+    },
+    "margin": {
+      "description": "One line from the top of the page to the bottom. x is its distance from the left edge.",
+      "type": "object",
+      "required": ["x", "color"],
+      "additionalProperties": false,
+      "properties": { "x": { "$ref": "#/$defs/positiveLength" }, "color": { "$ref": "#/$defs/color" } }
+    },
+    "filePaper": {
+      "type": "object",
+      "required": ["kind", "file", "page"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "file" },
+        "file": { "description": "SHA-256 of the PDF or image.", "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "page": { "description": "Counted from 1. An image has only page 1.", "type": "integer", "minimum": 1 }
+      }
+    },
+    "drawnLine": {
+      "description": "Where a typed or calculated line sits among the other items.",
+      "type": "object",
+      "required": ["kind", "line"],
+      "additionalProperties": false,
+      "properties": { "kind": { "const": "line" }, "line": { "$ref": "#/$defs/id" } }
+    },
+    "stroke": {
+      "type": "object",
+      "required": ["kind", "id", "tool", "color", "width", "dash", "start", "points"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "stroke" },
+        "id": { "$ref": "#/$defs/id" },
+        "tool": { "enum": ["pen", "highlighter"] },
+        "color": { "$ref": "#/$defs/color" },
+        "width": { "$ref": "#/$defs/positiveLength" },
+        "dash": { "enum": ["solid", "dashed", "dotted", "dashdot"] },
+        "start": { "$ref": "#/$defs/time" },
+        "points": {
+          "description": "One list per channel. Each list holds its first value, then differences.",
+          "type": "object",
+          "required": ["x", "y", "t"],
+          "additionalProperties": false,
+          "properties": {
+            "x": { "$ref": "#/$defs/channel" },
+            "y": { "$ref": "#/$defs/channel" },
+            "t": { "$ref": "#/$defs/channel" },
+            "force": { "$ref": "#/$defs/channel" },
+            "altitude": { "$ref": "#/$defs/channel" },
+            "azimuth": { "$ref": "#/$defs/channel" },
+            "roll": { "$ref": "#/$defs/channel" },
+            "width": { "$ref": "#/$defs/channel" }
+          }
+        }
+      }
+    },
+    "channel": { "type": "array", "minItems": 1, "items": { "type": "integer" } }
+  }
+}
