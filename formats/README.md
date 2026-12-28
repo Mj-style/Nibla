@@ -40,10 +40,10 @@ The schemas are stricter than this on purpose. They describe what today's code m
 
 ## A page
 
-A page stores its size, paper, ink, lines of math and hints. It doesn't store its notebook, folder, tags or position among other pages, because those belong to the library. Whether pages scroll separately or together is still open, and nothing here depends on it.
+A page stores its size, paper, ink, lines of math and hints. It doesn't store its notebook, folder, tags or position among other pages, because those belong to the library. Pages scroll one after another, and the app handles that.
 
 - **`size`** is `null` for an endless whiteboard. Positions there can be negative.
-- **`paper`** is either plain (a color and a pattern) or one page of a PDF or image. Files are named by their SHA-256 fingerprint, so a 500-page PDF is stored once, not 500 times.
+- **`paper`** is either plain (a color and a pattern) or one page of a PDF or image. Plain paper can have a `margin`, one line down the page. The default paper is white with blue lines and a red margin, as in [lined-page.json](examples/lined-page.json). Files are named by their SHA-256 fingerprint, so a 500-page PDF is stored once, not 500 times.
 - **PDF pages** are placed as a reader shows them: cropped to the crop box, rotated, then stretched to fill `size`. This is what makes exported ink line up.
 - **`bookmark`** is there only if the page is bookmarked. Its `note` may be empty.
 - **`items`** are what's drawn, back to front. Version 1 has strokes, and entries that say where each typed or calculated line sits. Images and text boxes will be new kinds of item.
@@ -178,6 +178,7 @@ These rules miss some real slips on purpose. They can be loosened later without 
 
 ### What the writer reads
 
+- **The mark:** `size` is `tiny` when one small fix, such as a sign or a number, makes the step right, and `big` otherwise. The app draws a triangle or a circle. If `size` is missing, treat the slip as `big`.
 - **First tap:** `parts`, the pieces that broke, in either line. It's empty if the checker can't tell.
 - **Second tap:** `reason`, a short code. The app turns it into words, so wording can change without touching the checker.
 - **Only if asked:** `fix`, a corrected line.

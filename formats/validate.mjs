@@ -96,6 +96,10 @@ export function pageProblems(page) {
   if (shape.length) return shape;
   const found = [];
 
+  const { margin } = page.paper;
+  if (margin && !page.size) found.push('an endless page has no edge to measure a margin from');
+  if (margin && page.size && margin.x >= page.size.width) found.push('the margin is off the page');
+
   const strokeItems = page.items.filter((item) => item.kind === 'stroke');
   const seen = new Set();
   for (const { id } of [page, ...strokeItems, ...page.lines, ...page.hints]) {

@@ -6,13 +6,16 @@ import { checkProblems, decode, pageProblems, rangeProblem } from '../validate.m
 const read = (name) => JSON.parse(readFileSync(new URL(`../examples/${name}.json`, import.meta.url), 'utf8'));
 const otherId = '00000000-0000-4000-8000-000000009999';
 
-for (const name of ['empty-whiteboard', 'typed-slip', 'more-slips', 'handwritten-on-pdf']) {
+for (const name of ['empty-whiteboard', 'lined-page', 'typed-slip', 'more-slips', 'handwritten-on-pdf']) {
   test(`${name} is a good page`, () => assert.deepEqual(pageProblems(read(name)), []));
 }
 
 // Each case breaks a good page in one way and names the complaint it must cause.
 const breaks = [
   ['typed-slip', 'a newer version number', (p) => (p.version = 2), /version/],
+  ['lined-page', 'a margin off the page', (p) => (p.paper.margin.x = 70000), /off the page/],
+  ['lined-page', 'a margin on an endless page', (p) => (p.size = null), /no edge/],
+  ['typed-slip', 'a slip size nobody knows', (p) => (p.hints[0].size = 'medium'), /size/],
   ['typed-slip', 'a misspelled field', (p) => (p.lines[0].reeding = 1), /additional/],
   ['typed-slip', 'one id used twice', (p) => (p.lines[1].id = p.lines[0].id), /used twice/],
   ['typed-slip', 'text that is not ASCII', (p) => (p.lines[0].reading.latex = 'x≤2'), /pattern/],
