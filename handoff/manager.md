@@ -1,17 +1,17 @@
 # Manager handoff
 
-**Written:** 2026-12-27, by the planning thread.
+**Written:** 2026-12-27, 22:40 Winnipeg time, by the planning thread.
 
-**Works:** plan of 49 versions, glossary, first three decisions, consent form.
+**Works:** the formats, notes core, calculator engine, first handwriting reader and test sets are on `main`. Each has its own handoff file here, which says what it can and can't do. Nothing has run on a real iPad yet.
 
-**Plan approved by MananJ:** yes, 2026-12-27. Look and feel questions L4 to L11 are now answered too, and their answers are in `docs/plan.md`.
+**Plan approved by MananJ:** yes, 2026-12-27, including the answers to look and feel questions L1 to L11 in `docs/plan.md`. **But MananJ has paused new work: finish what is running, and start nothing new until they say so.**
 
-**Waiting on MananJ:** screenshots of designs they like and photos of their notes (L12). MananJ wants screen design to wait for these. Also merging the open pull requests and trying the app on an iPad.
+**Waiting on MananJ:** the first install on an iPad (pull requests 1 and 7), a yes or no on pull requests 10, 12 and 13, and pictures for the design (L12). Screen design waits for the pictures.
 
-**In progress:** the core, calculator, step checker, handwriting reader, test sets and iPad app are in open pull requests. The Chrome viewer is being built.
+**In progress:** the step checker, pull request 9.
 
-**Next:** merge the open pull requests in order, starting with the ones that target `main`.
+**Next:** check the open pull requests on GitHub. Pull request 7 targets a branch that is already merged, so point it at `main` first. Tag `v1` before merging it, and change its decision record from number 6 to 9.
 
 **Building for iPad:** nobody has a Mac. Build on GitHub's cloud Macs and install with Sideloadly from Windows, using a free Apple ID (each install lasts 7 days).
 
-**Unsure:** whether that build route works, whether Compute Engine runs inside an iPad app, whether MathNote OCR can run without Python, and what license covers its weights.
+**Unsure:** whether the install with Sideloadly works, whether the calculator and the reader run inside an iPad app, and what license covers MathNote's weights.
