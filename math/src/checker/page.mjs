@@ -1,0 +1,103 @@
+// Finds the step that ends at one line of a page, and checks it.
+import { definedName, isStatement, tokens } from '../../../formats/latex.mjs';
+import { attempt } from '../attempt.mjs';
+import { check } from './check.mjs';
+import { readLine } from './line.mjs';
+
+const unsure = { verdict: 'unsure' };
+
+/** Checks one line of a page in the shared format against the lines it follows. */
+export function checkLine(page, id, options) {
+  const step = stepTo(page, id);
+  if (!step) return unsure;
+  const answer = check(step, options);
+  if (answer.verdict !== 'slip') return answer;
+  // Something else on the page may show what the writer had in mind. If the step isn't a slip
+  // once that is counted, stay quiet.
+  return otherReadings(page, step).some(({ step: other, excuses }) => excuses.includes(check(other, options).verdict)) ? unsure : answer;
+}
+
+/** The step that ends at a line, or null if the page doesn't hold everything needed to judge it. */
+function stepTo(page, id) {
+  const lines = new Map(page.lines.map((line) => [line.id, line]));
+  const line = lines.get(id);
+  if (!line?.follows.length || line.source === 'calculated') return null;
+  const latexOf = (name) => lines.get(name)?.reading?.latex;
+  const quote = (name) => ({ line: name, latex: latexOf(name) });
+
+  // Everything further up the same work, nearest first.
+  const above = [];
+  const queue = [...line.follows];
+  for (let next = queue.shift(); next; next = queue.shift()) {
+    if (next.page || next.line === id) return null; // on another page, or in a circle
+    if (above.includes(next.line)) continue;
+    above.push(next.line);
+    queue.push(...(lines.get(next.line)?.follows ?? []));
+  }
+  const first = line.follows.map((ref) => ref.line);
+  const sameWork = (other) => other.follows.length === first.length && other.follows.every((ref, i) => !ref.page && ref.line === first[i]);
+  const beside = page.lines.filter((other) => other.id !== id && other.source !== 'calculated' && sameWork(other)).map((other) => other.id);
+
+  const all = [...above, ...beside, id];
+  // Versions 17 and 19 will check handwriting, where a slip may only be a misread symbol.
+  if (all.some((name) => !latexOf(name) || lines.get(name).source === 'handwritten')) return null;
+  // If a line of its own says a=5 and this step uses a, the writer may have put the 5 in.
+  const used = new Set([...first, id].flatMap((name) => tokens(latexOf(name))));
+  if (page.lines.some((other) => !other.follows.length && !all.includes(other.id) && defines(other, used))) return null;
+
+  const earlier = above.filter((name) => !first.includes(name) && isStatement(latexOf(name)));
+  const assuming = [...new Set(above.flatMap((name) => lines.get(name).assuming ?? []))];
+  return {
+    from: first.map(quote),
+    ...(earlier.length && { earlier: earlier.map(quote) }),
+    ...(beside.length && { beside: beside.map(quote) }),
+    ...(assuming.length && { assuming }),
+    to: quote(id),
+  };
+}
+
+/** Whether a line says what one of these letters is. For f(x)= or y_{1}=, that is the f or the y. */
+function defines(line, letters) {
+  const name = line.reading && definedName(line.reading.latex);
+  return Boolean(name) && letters.has(tokens(name)[0]);
+}
+
+/** The step again, each time with something else from the page counted in, and the verdicts that would excuse it. */
+function otherReadings(page, step) {
+  const quotes = [...step.from, ...(step.earlier ?? []), ...(step.beside ?? []), step.to];
+  const used = new Set([...step.from, step.to].flatMap(({ latex }) => tokens(latex)));
+  const others = page.lines.filter((line) => line.reading && isStatement(line.reading.latex) && !quotes.some((quote) => quote.line === line.id));
+  const quote = (line) => ({ line: line.id, latex: line.reading.latex });
+  const readings = [];
+
+  for (const line of others) {
+    const { latex } = line.reading;
+    if (!used.has(tokens(latex)[0])) continue;
+    // x>0 or x\ne0 rules numbers out, wherever it is written.
+    if (/^(?:[a-zA-Z]|\\[a-z]+)\s*(?:<|>|\\[lgn]eq?(?![a-zA-Z]))/.test(latex)) {
+      readings.push({ step: { ...step, earlier: [...(step.earlier ?? []), quote(line)] }, excuses: ['holds', 'unsure'] });
+    } else if (definedName(latex) && !isBelow(page, line, step.to.line)) {
+      // a=5, worked out somewhere else, may have been put in.
+      readings.push({ step: { ...step, from: [...step.from, quote(line)] }, excuses: ['holds'] });
+    }
+  }
+
+  // x=1 and x=-1 under x=0 are the other answers.
+  const letters = lettersOf(step.to.latex);
+  const below = others.filter((line) => isBelow(page, line, step.to.line)).map(quote).filter(({ latex }) => {
+    const found = lettersOf(latex);
+    return found?.size && [...found].every((letter) => letters?.has(letter));
+  });
+  if (below.length) readings.push({ step: { ...step, beside: [...(step.beside ?? []), ...below] }, excuses: ['holds', 'unsure'] });
+  return readings;
+}
+
+/** The letters in a line, or null if it can't be read. */
+const lettersOf = (latex) => attempt(() => readLine(latex)).letters ?? null;
+
+/** Whether a line comes from this one, directly or through others. */
+function isBelow(page, line, id, seen = new Set()) {
+  if (seen.has(line?.id)) return false;
+  seen.add(line?.id);
+  return Boolean(line?.follows.some((ref) => ref.line === id || isBelow(page, page.lines.find((other) => other.id === ref.line), id, seen)));
+}

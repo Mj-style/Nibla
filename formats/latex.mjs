@@ -23,7 +23,8 @@ function split(latex, isSplit) {
  * The relations in a line, and whether every one must be true or just one.
  * x=\pm2 becomes x=+2 or x=-2, because the engine misreads \pm.
  */
-export function readLine(latex) {
+export function readLine(written) {
+  const latex = written.trim();
   const system = latex.match(/^\\begin\{cases\}(.*)\\end\{cases\}$/);
   const parts = system
     ? split(system[1], (t) => t === '\\\\').pieces.filter(Boolean)

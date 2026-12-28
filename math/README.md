@@ -21,7 +21,9 @@ calculate({ lines: ['\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}'], asked: 'inverse
 | `solve` | Solves linear equations: one per line, in a `cases` block, or as one matrix equation |
 | `determinant`, `inverse`, `row-reduce` | Works on a matrix, or on an expression that comes to one. `row-reduce` goes all the way, until each pivot is 1 and alone in its column |
 
-To test it: `npm test`. To compare it with SymPy on random problems: `pip install -r tools/requirements.txt`, then `python tools/compare_with_sympy.py 3000`.
+The [step checker](src/checker/README.md) is here too, because it uses the same reader and exact values.
+
+To test it: `npm test`. The checker's tests also need `npm ci` in `formats/`. To compare it with SymPy on random problems: `pip install -r tools/requirements.txt`, then `python tools/compare_with_sympy.py 3000`.
 
 ## What you get back
 

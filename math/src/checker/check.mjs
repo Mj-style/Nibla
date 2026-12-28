@@ -1,0 +1,89 @@
+// Decides whether one line of work follows from the lines before it.
+//
+// A step is a slip only when exact numbers prove it: numbers that make every line before it
+// true and the new line false. Anything short of that is `unsure`, and the writer sees nothing.
+import { attempt } from '../attempt.mjs';
+import * as v from '../value.mjs';
+import { explain } from './explain.mjs';
+import { isEquation, lastSide, readLine } from './line.mjs';
+import { valueOf, workOut } from './numbers.mjs';
+import { orderOf, pointsFor, solutions, startOf } from './points.mjs';
+import { cannotJudge, looksDeliberate, looksNew, rightSomewhere } from './quiet.mjs';
+
+export { checkLine } from './page.mjs';
+export const checker = { name: 'nibla-steps', version: '1' };
+
+/**
+ * Checks a step in the shared format. Gives { verdict } or, for a slip, { verdict, hint }.
+ *
+ * `newId` makes the hint's id. Pass one where there is no crypto.randomUUID, as in an iPad's JavaScript.
+ * A bug in here must never stop the writer, so an unexpected error gives `unsure` and goes to `onError`.
+ */
+export function check(step, { newId = () => globalThis.crypto.randomUUID(), onError = () => {} } = {}) {
+  try {
+    const decision = attempt(() => decide(step));
+    if (decision.verdict !== 'slip') return { verdict: decision.verdict ?? 'unsure' };
+    const holds = (other) => attempt(() => decide(other, true), 40000).verdict === 'holds';
+    const cause = explain(decision, step, {
+      newLineWorks: (latex) => holds({ ...step, to: { ...step.to, latex } }),
+      oldLineWorks: (latex) => holds({ ...step, from: [{ ...step.from[0], latex }] }),
+    });
+    if (looksNew(decision.work, cause)) return { verdict: 'unsure' };
+    const { reason, parts, fix } = cause;
+    return { verdict: 'slip', hint: { id: newId(), step, reason, parts, proof: decision.proof, ...(fix && { fix }), checker } };
+  } catch (error) {
+    onError(error);
+    return { verdict: 'unsure' };
+  }
+}
+
+function decide(step, onlyProveRight = false) {
+  const readAll = (quotes = []) => quotes.map(({ latex }) => readLine(latex));
+  const work = {
+    from: readAll(step.from),
+    earlier: readAll(step.earlier),
+    beside: readAll(step.beside),
+    assuming: (step.assuming ?? []).map(readLine),
+    to: readLine(step.to.latex),
+  };
+  if (cannotJudge(work)) return { verdict: 'unsure' };
+  const general = solutions(work.from, orderOf(work.from));
+  if (follows(work, general)) return { verdict: 'holds' };
+  if (onlyProveRight || looksDeliberate(work)) return { verdict: 'unsure' };
+  const tried = pointsFor(work);
+  const proof = tried.points.find((point) => point.proof)?.proof;
+  if (!proof || rightSomewhere(work, tried)) return { verdict: 'unsure' };
+  return { verdict: 'slip', proof, work, general };
+}
+
+/** Whether every solution of the old lines fits the new one, whatever its letters are. */
+function follows({ from, to }, { found, complete }) {
+  if (from.every((line) => line.isExpression || isEquation(line)) && complete) {
+    // Solving can suggest a number that isn't a solution, such as when both sides were squared.
+    const real = found.filter(({ known, free }) => free.length || from.every((line) => workOut(line, known, startOf(line, known))?.true));
+    if (real.length && real.every(({ known }) => isAlwaysTrue(to, known, valueOf(lastSide(from[0]), known)))) return true;
+  }
+  return from.length === 1 && isSameRelation(from[0], to);
+}
+
+function isAlwaysTrue(line, known, borrowed) {
+  const truths = line.relations.map(({ sides, signs }) => {
+    const values = sides.map((side) => (side ? valueOf(side, known) : borrowed));
+    return !values.includes(null) && signs.every((sign, i) => sign === '=' && v.equal(values[i], values[i + 1]));
+  });
+  return line.every ? truths.every(Boolean) : truths.some(Boolean);
+}
+
+const turned = { '=': '=', '<': '>', '>': '<', '<=': '>=', '>=': '<=' };
+/** -2x<6 and x>-3 are the same, because one is the other times a number. */
+function isSameRelation(a, b) {
+  const [first, second] = [a, b].map(({ relations }) => (relations.length === 1 && relations[0].signs.length === 1 ? relations[0] : null));
+  if (!first || !second) return false;
+  const [gapA, gapB] = [first, second].map(({ sides }) => {
+    const [x, y] = sides.map((side) => side && valueOf(side));
+    return x && y ? v.subtract(x, y) : null;
+  });
+  if (!gapA || !gapB || v.isZero(gapA) || v.isZero(gapB)) return false;
+  const times = v.asRational(v.divide(gapB, gapA, () => {}));
+  return times !== null && second.signs[0] === (times.n > 0n ? first.signs[0] : turned[first.signs[0]]);
+}

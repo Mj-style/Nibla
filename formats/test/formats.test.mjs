@@ -6,7 +6,7 @@ import { checkProblems, decode, pageProblems, rangeProblem } from '../validate.m
 const read = (name) => JSON.parse(readFileSync(new URL(`../examples/${name}.json`, import.meta.url), 'utf8'));
 const otherId = '00000000-0000-4000-8000-000000009999';
 
-for (const name of ['empty-whiteboard', 'typed-slip', 'more-slips', 'handwritten-on-pdf']) {
+for (const name of ['empty-whiteboard', 'lined-with-margin', 'typed-slip', 'more-slips', 'handwritten-on-pdf']) {
   test(`${name} is a good page`, () => assert.deepEqual(pageProblems(read(name)), []));
 }
 
@@ -35,6 +35,13 @@ const breaks = [
   ['typed-slip', 'a hint part outside its step', (p) => (p.hints[0].parts[0].line = otherId), /outside the step/],
   ['typed-slip', 'a hint part past the end', (p) => (p.hints[0].parts[0].at = [3, 40]), /past the end/],
   ['handwritten-on-pdf', 'a file on an endless page', (p) => (p.size = null), /endless/],
+  ['handwritten-on-pdf', 'a margin on a PDF page', (p) => (p.paper.margin = { x: 9000, color: '#e58a8aff' }), /additional/],
+  ['lined-with-margin', 'a margin with no color', (p) => delete p.paper.margin.color, /margin.*color/],
+  ['lined-with-margin', 'a margin with no position', (p) => delete p.paper.margin.x, /margin.*'x'/],
+  ['lined-with-margin', 'a misspelled margin field', (p) => (p.paper.margin.colour = '#e58a8aff'), /margin.*additional/],
+  ['lined-with-margin', 'a margin at the very edge', (p) => (p.paper.margin.x = 0), /margin/],
+  ['lined-with-margin', 'a margin on the far edge', (p) => (p.paper.margin.x = p.size.width), /margin.*inside/],
+  ['lined-with-margin', 'a margin on an endless page', (p) => (p.size = null), /endless.*margin/],
   ['handwritten-on-pdf', 'a page number of 0', (p) => (p.paper.page = 0), /page/],
   ['handwritten-on-pdf', 'channels of different lengths', (p) => p.items[0].points.force.pop(), /different number/],
   ['handwritten-on-pdf', 'time going backwards', (p) => (p.items[0].points.t[2] = -1), /backwards/],
@@ -70,6 +77,17 @@ test('an answer may carry the conditions it needs', () => {
   const page = read('more-slips');
   const answer = page.lines.find((line) => line.source === 'calculated');
   assert.deepEqual(answer.assuming, ['x-1\\ne0']);
+  assert.deepEqual(pageProblems(page), []);
+});
+
+test('any plain pattern may have a margin', () => {
+  const page = read('lined-with-margin');
+  for (const pattern of ['lined', 'grid', 'dotted']) {
+    page.paper.pattern = pattern;
+    assert.deepEqual(pageProblems(page), []);
+  }
+  const { kind, color, margin } = page.paper;
+  page.paper = { kind, color, margin, pattern: 'blank' };
   assert.deepEqual(pageProblems(page), []);
 });
 

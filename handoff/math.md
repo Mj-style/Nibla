@@ -16,14 +16,31 @@
 - MathLive's own commands, such as `\exponentialE` and `\mleft`, are refused. Teach the reader about them if the typed math box uses MathLive.
 - The problem banks are on the test-set team's branch. Until that merges, `npm test` skips the two bank tests.
 
-**For the step checker (version 16):**
+## Step checker (version 16)
 
-- `read()` in `read.mjs` gives a tree where every node knows its place in the LaTeX. Use that for `parts` in a hint.
-- `value.mjs` can tell for certain whether two expressions are equal: `isZero(subtract(a, b))`. That can prove a step right. It isn't proof of a slip, so find numbers for that, as `formats/README.md` asks.
-- `evaluate(tree, assume, letters)` works a line out with numbers put in for its letters, which is how to try x = 8.
-- Put all of this inside `attempt()`, or the engine has no time to spend and refuses everything.
-- When the reader refuses a line, the checker should answer `unsure`.
+**Written:** 2026-12-27, by the step checker thread. Read [its README](../math/src/checker/README.md) first.
 
-**Next:** the typed step checker, version 16, in a fresh thread. Read `formats/README.md` first, mainly "When to answer unsure".
+**Works:** typed algebra, given a step or a page and a line. It also covers most of version 25 (moved terms, lost solutions, inequalities, systems).
+
+| Test set | False alarms | Slips caught |
+| --- | --- | --- |
+| `algebra-signs` | 0 of 500 | 300 of 300 |
+| `algebra-equations` | 0 of 500 | 270 of 300 |
+| `stay-quiet`, version 16 only | 0 of 150 | |
+
+**Broken or unsure:**
+
+- Seven fresh reviewers found about 30 kinds of false alarm that the test sets don't have. Nearly all are fixed and in the tests. Still marked: (1+x)² = 1+2x, which could be a rough value for small x but is usually a lost term, estimates to the nearest 5000, such as 12·2000 = 25000, and 2e = 3.2·10^-19 with e as a charge. Real homework will hold more.
+- The seventh reviewer said not to merge until constants were fixed. They are, and all of that reviewer's steps were run again, but nobody has reviewed that last fix. Two kinds still get a mark on purpose: a small c moved without any minus sign (y+c = x², then y = x²+c), and one kept term in one letter (x/(x+1) = x), which is nearly always wrong cancelling. Add each false alarm to `quiet` in `math/test/checker.test.mjs`, then a rule to `quiet.mjs`.
+- Logarithms and sines are `unsure`, because the reader refuses them. Version 12 changes that.
+- `formats/proof.mjs` turns down a hint when its engine cancels a letter, as in x/x. This is rare.
+- `\times` is always `unsure`. `formats/proof.mjs` turns it down, because it could be a cross product.
+- [Decision 7](../docs/adr/0007-the-checker-stays-quiet-about-habits.md) lists what it misses on purpose.
+- It trusts `follows`. If the app links two separate problems, it can mark correct work.
+- When version 12 teaches the reader something new, run the checker's tests again. It uses the same reader.
+- Nobody has run it on an iPad.
+- Gemini's review is still to do. MananJ has to start it.
+
+**Next:** Gemini's review, then the margin mark (version 17) once the look and feel questions are answered.
 
 **Skills to use:** `tdd`.

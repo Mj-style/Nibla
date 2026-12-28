@@ -59,11 +59,19 @@
         "color": { "$ref": "#/$defs/color" },
         "pattern": { "enum": ["blank", "lined", "grid", "dotted"] },
         "patternColor": { "$ref": "#/$defs/color" },
-        "spacing": { "$ref": "#/$defs/positiveLength" }
+        "spacing": { "$ref": "#/$defs/positiveLength" },
+        "margin": { "$ref": "#/$defs/margin" }
       },
       "if": { "properties": { "pattern": { "const": "blank" } } },
       "then": { "properties": { "patternColor": false, "spacing": false } },
       "else": { "required": ["patternColor", "spacing"] }
+    },
+    "margin": {
+      "description": "One line from the top of the page to the bottom. x is its distance from the left edge.",
+      "type": "object",
+      "required": ["x", "color"],
+      "additionalProperties": false,
+      "properties": { "x": { "$ref": "#/$defs/positiveLength" }, "color": { "$ref": "#/$defs/color" } }
     },
     "filePaper": {
       "type": "object",

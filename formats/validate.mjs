@@ -106,6 +106,10 @@ export function pageProblems(page) {
   if (page.changed < page.created) found.push('changed is before created');
   if (page.size === null && page.paper.kind === 'file') found.push('an endless page cannot have a file as its paper');
 
+  const { margin } = page.paper;
+  if (margin && page.size === null) found.push('an endless page cannot have a margin line');
+  if (margin && page.size && margin.x >= page.size.width) found.push('the margin line must be inside the page');
+
   const strokes = new Set(strokeItems.map((s) => s.id));
   const lines = new Map(page.lines.map((l) => [l.id, l]));
   for (const stroke of strokeItems) found.push(...strokeProblems(stroke));
