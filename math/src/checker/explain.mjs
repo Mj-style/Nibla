@@ -3,6 +3,7 @@
 // It mends the new line in the ways people usually slip, such as turning one sign around. When
 // a mended line follows, that was the slip.
 import * as p from '../polynomial.mjs';
+import * as q from '../rational.mjs';
 import * as v from '../value.mjs';
 import { attempt } from '../attempt.mjs';
 import { lettersIn } from '../read.mjs';
@@ -219,7 +220,7 @@ function oneNumberMends(from, to, newLineWorks) {
     const numbers = allNodes(to).filter(({ type }) => type === 'number');
     if (numbers.length > mostNumbers) return false;
     // In x=1\lor x=3, for x^2-5x+6=0, only the solution x=2 shows what the 1 should be.
-    const ways = [[7, 11, 5, 13], [2, 3, 7, 5]].map((row) => waysToBeTrue(from, row));
+    const ways = [[7, 11, 5, 13], [2, 3, 7, 5], [3, 5, 2, 11]].map((row) => waysToBeTrue(from, row));
     const powers = new Set(allNodes(to).flatMap(({ type, exponent }) => (type === 'power' ? [...nodes(exponent)] : [])));
     const works = (latex) => isTrueAt(ways.flat(), from, latex) && (newLineWorks(latex) || !from.some(isInequality));
     return numbers.some((number) => {
@@ -234,7 +235,10 @@ function waysToBeTrue(from, row) {
   const start = new Map(letters.map((name, i) => [name, v.fromNumber(row[i % row.length])]));
   // Where 2x>6 changes sign is where 2x=6.
   const equations = from.filter((line) => !line.isExpression).map((line) => ({ ...line, relations: line.relations.map((relation) => ({ ...relation, signs: relation.signs.map(() => '=') })) }));
-  return equations.length ? solutions(equations, letters, start).found.map(({ known }) => known).slice(0, 4) : [start];
+  if (!equations.length) return [start];
+  // With a solution missing, a line that loses it would look right.
+  const { found, complete } = solutions(equations, letters, start);
+  return complete ? found.map(({ known }) => known).slice(0, 4) : [];
 }
 /** A quick test before the real one. It is also all there is for 3e^x+4e^x=7e^x, which the solver can't prove. */
 function isTrueAt(ways, from, latex) {
@@ -249,9 +253,13 @@ function shouldBe(number, line, known, borrowed) {
   const { sides } = line.relations.find((relation) => relation.sides.some((side) => side && [...nodes(side)].includes(number)));
   const i = sides.findIndex((side) => side && [...nodes(side)].includes(number));
   const other = sides[i === 0 ? 1 : i - 1];
-  const values = [valueOf(replaceNode(sides[i], number, { type: 'letter', name: wanted, at: number.at }), known), other ? valueOf(other, known) : borrowed];
+  // For \sqrt{26}, work out the whole root and square it.
+  const root = [...nodes(sides[i])].find(({ type, inside, index }) => type === 'root' && inside === number && (!index || /^\d+$/.test(index.text)));
+  const unknown = root ?? number;
+  const values = [valueOf(replaceNode(sides[i], unknown, { type: 'letter', name: wanted, at: unknown.at }), known), other ? valueOf(other, known) : borrowed];
   if (values.includes(null)) return [];
-  return rootsOf(v.subtract(...values).top, wanted).roots.map((root) => v.asRational(root)).filter((n) => n && n.n >= 0n && (n.d === 1n || line.latex.includes('.'))).map((n) => write(v.fromRational(n)));
+  const index = q.rational(BigInt(root ? (root.index?.text ?? 2) : 1));
+  return rootsOf(v.subtract(...values).top, wanted).roots.map((value) => v.asRational(v.power(value, index, () => {}))).filter((n) => n && n.n >= 0n && (n.d === 1n || line.latex.includes('.'))).map((n) => write(v.fromRational(n)));
 }
 function replaceNode(tree, old, fresh) {
   if (tree === old) return fresh;
