@@ -3,6 +3,9 @@
 // Every node has `at`, its place in the LaTeX, so a problem can point at the
 // symbol that caused it. Math with two common meanings, such as 6/2(1+2), is
 // refused as `ambiguous` instead of guessed.
+//
+// Functions such as \sin, derivatives and integrals are only read when `calculus`
+// is asked for. The step checker doesn't ask, so it stays quiet about them.
 import { Problem } from './problem.mjs';
 
 const token = /\\\\\s*\[[\d.]+\s*[a-z]{2}\]|\\(?:left|right)\s*\||\\(?:begin|end)\{[a-zA-Z]+\*?\}|\\[a-zA-Z]+|\\.|\d+\.\d+|\.\d+|\d+|\s+|[\s\S]/g;
@@ -17,11 +20,15 @@ export const typedFunction = (latex) =>
   latex.replace(/\\\\|\\(?:begin|end)\{\w+\*?\}|\\[a-zA-Z]+|_\{\w*\}/g, (skip) => '_'.repeat(skip.length).replace(/^_|_$/g, ' ')).match(word);
 const functions = /^(?:[fghFGH]|\\(?:var)?phi|\\psi|\\Gamma)(?:_|$)/;
 const closers = { '(': ')', '[': ']', '\\{': '\\}', '|': '|', '\\left|': '\\right|', '\\lvert': '\\rvert' };
+const named = /^\\(?:sin|cos|tan|sec|csc|cot|arcsin|arccos|arctan|sinh|cosh|tanh|ln|log|exp)$/;
+// Letters that usually vary. In \sin kx the k is a constant, but \sin xy could be read in two ways.
+const varies = /^(?:[r-z]|\\(?:var)?(?:theta|phi))(?:_|$)/;
+const mostDerivatives = 10;
 const deepest = 60;
 const longest = 5000;
 
 class Reader {
-  constructor(latex) {
+  constructor(latex, { calculus = false } = {}) {
     if (latex.length > longest) throw new Problem('too-big', 'too long');
     this.latex = latex;
     const typed = typedFunction(latex);
@@ -35,6 +42,20 @@ class Reader {
     this.next = 0;
     this.depth = 0;
     this.bars = [];
+    this.calculus = calculus;
+    this.derivatives = 0;
+    // The integral each open bracket is directly inside of, or null. `variable` is set once its dx has been read.
+    this.integrals = [null];
+    if (calculus) this.joinUprightD();
+  }
+
+  /** Makes \mathrm{d} one symbol, which can only be the d of dx. */
+  joinUprightD() {
+    for (let i = this.tokens.length - 4; i >= 0; i--) {
+      const [first, , , last] = this.tokens.slice(i, i + 4);
+      if (this.tokens.slice(i, i + 4).map(({ text }) => text).join('') !== '\\mathrm{d}') continue;
+      this.tokens.splice(i, 4, { text: '\\mathrm{d}', at: [first.at[0], last.at[1]] });
+    }
   }
 
   peek = () => this.tokens[this.next]?.text;
@@ -83,7 +104,7 @@ class Reader {
     if (++this.depth > deepest) this.fail('too-big', 'too many brackets inside each other');
     const start = this.here()[0];
     let left = this.signed(() => this.product());
-    while (this.peek() === '+' || this.peek() === '-') {
+    while ((this.peek() === '+' || this.peek() === '-') && !this.integrals.at(-1)?.variable) {
       const type = this.take().text === '+' ? 'add' : 'subtract';
       const right = this.signed(() => this.product());
       left = this.node(type, start, { left, right });
@@ -108,6 +129,7 @@ class Reader {
     let afterDivide = false;
     for (;;) {
       const text = this.peek();
+      if (this.integrals.at(-1)?.variable) return left; // its dx was in a fraction, as in \frac{dx}{x}
       if (['*', '\\cdot', '\\times', '/', '\\div'].includes(text)) {
         this.take();
         afterDivide = text === '/' || text === '\\div';
@@ -127,6 +149,8 @@ class Reader {
   }
 
   startsFactor(text) {
+    if (this.atDifferential()) return false;
+    if (this.calculus && (named.test(text) || text === '\\int')) return true;
     if (text === undefined || text === '|') return text === '|' && !this.bars.at(-1);
     return text === '\\left|' || /^(?:\d|\.\d|[a-zA-Z(]|\[|\\\{|\\(?:lvert|[dt]?frac|sqrt|pi|det|begin.*)$)/.test(text) || greek.test(text);
   }
@@ -159,6 +183,7 @@ class Reader {
     if (/^\\(?:Delta|delta)$/.test(this.peek() ?? '') && /^(?:[a-zA-Z]|\\[a-zA-Z]+)$/.test(this.tokens[this.next + 1]?.text ?? '')) {
       this.fail('unsupported', 'a change in something');
     }
+    if (this.atDifferential()) return this.impliedOne();
     let base = this.atom();
     if (this.peek() === '!') {
       this.take();
@@ -169,6 +194,10 @@ class Reader {
     if (this.peek() === '_') this.fail('unreadable', 'only a letter can have a small number below it');
     if (this.peek() !== '^') return base;
     this.take();
+    // e^2x looks like e^{2x} while typing, but LaTeX shows it as e^2 times x.
+    if (this.calculus && base.name === 'e' && /^\d/.test(this.peek() ?? '') && /^(?:[a-zA-Z]|\\[a-zA-Z]+)$/.test(this.tokens[this.next + 1]?.text ?? '') && !this.differentialAt(this.next + 1)) {
+      this.fail('ambiguous', 'use braces to say what is in the power', [start, this.tokens[this.next + 1].at[1]]);
+    }
     const transposed = this.transposed();
     const exponent = transposed ? null : this.argument();
     if (this.peek() === '^' || this.peek() === '!') this.fail('ambiguous', 'use brackets to say what comes first');
@@ -185,9 +214,9 @@ class Reader {
   }
 
   /** What follows ^, _ or \frac: something in braces, or a single symbol. */
-  argument() {
+  argument(sameIntegral = false) {
     const text = this.peek();
-    if (text === '{') return this.inside('{', '}');
+    if (text === '{') return this.inside('{', '}', sameIntegral);
     if (text === undefined) this.fail('unreadable', 'something is missing');
     // LaTeX shows x^10 as x to the 1, then 0, which is hardly ever what the writer means.
     if (/^[\d.]{2}/.test(text)) this.fail('ambiguous', 'put braces around the number');
@@ -196,10 +225,17 @@ class Reader {
     return this.fail('unreadable', 'put braces around this');
   }
 
-  inside(open, close) {
+  inside(open, close, sameIntegral = false) {
     this.expect(open);
     this.bars.push(open === '|');
+    // A dx inside brackets doesn't end the integral around them, unless it is on top of a fraction.
+    this.integrals.push(sameIntegral ? this.integrals.at(-1) : null);
     const sum = this.sum();
+    if (sameIntegral && this.atDifferential()) {
+      if (sum.type === 'add' || sum.type === 'subtract') this.fail('ambiguous', 'use brackets to say what is multiplied by dx', [sum.at[0], this.here()[1]]);
+      this.differential();
+    }
+    this.integrals.pop();
     this.bars.pop();
     if (this.peek() !== close) this.stray();
     this.take();
@@ -257,7 +293,173 @@ class Reader {
     }
     if (/^\\[dt]?frac$/.test(text)) return this.fraction(start);
     if (text === '\\sqrt') return this.root(start);
+    if (this.calculus && named.test(text)) return this.function(start);
+    if (this.calculus && text === '\\int') return this.integral(start);
     return this.stray();
+  }
+
+  // ---- Functions, derivatives and integrals, only read when `calculus` is asked for ----
+
+  /** \sin(x), \sin^{2}(x), \sin 2x, \ln|x| or \log_{2}(x). */
+  function(start) {
+    const name = this.take().text.slice(1);
+    let base = null;
+    let power = null;
+    if (name === 'log') {
+      // In calculus \log is often the natural logarithm, and on a calculator it's base 10.
+      if (this.peek() !== '_') this.fail('ambiguous', 'write \\ln or \\log_{10}', [start, this.here()[0]]);
+      this.take();
+      base = this.argument();
+    }
+    if (this.peek() === '^') {
+      this.take();
+      power = this.argument();
+      const inverse = power.type === 'negate' && power.inside.text === '1';
+      if (inverse) this.fail('ambiguous', 'the inverse function, or 1 over it', [start, power.at[1]]);
+      if (power.type !== 'number' || !/^\d+$/.test(power.text) || name === 'exp') this.fail('unsupported', 'this power of a function', power.at);
+    }
+    const inside = this.functionArgument(start);
+    if (this.peek() === '^' || this.peek() === '!') this.fail('ambiguous', 'a power of the function, or of what is inside it', [start, this.here()[1]]);
+    if (name === 'exp') return this.node('power', start, { base: { type: 'constant', at: [start, start + 4], name: 'e' }, exponent: inside });
+    const node = this.node('function', start, { name, inside, ...(base && { base }) });
+    return power ? this.node('power', start, { base: node, exponent: power }) : node;
+  }
+
+  functionArgument(start) {
+    const text = this.peek();
+    if (['(', '[', '\\{', '|', '\\left|', '\\lvert'].includes(text)) return this.atom();
+    const first = this.here()[0];
+    let inside;
+    if (text === '{' || text === '\\sqrt' || /^\\[dt]?frac$/.test(text ?? '')) {
+      inside = this.atom();
+      if (inside.type === 'add' || inside.type === 'subtract') this.fail('ambiguous', 'use brackets after the function', [start, inside.at[1]]);
+    } else inside = this.shortProduct(first);
+    // \sin x \cos x is clear, but \sin x(x+1) and \sin x/2 aren't.
+    const times = ['*', '\\cdot', '\\times'].includes(this.peek());
+    const following = this.tokens[this.next + (times ? 1 : 0)]?.text;
+    const unclear = times || this.peek() === '/' || this.peek() === '\\div' || this.startsFactor(this.peek());
+    if (unclear && !named.test(following ?? '')) this.fail('ambiguous', 'use brackets after the function', [start, this.here()[1]]);
+    return inside;
+  }
+
+  /** What a function without brackets takes: a number, constants and at most one letter that varies, as in \sin 2\pi kx^{2}. */
+  shortProduct(start) {
+    let product = null;
+    for (;;) {
+      const text = this.peek() ?? '';
+      const isNumber = /^\.?\d/.test(text);
+      const isLetter = /^[a-zA-Z]$/.test(text) || text === '\\pi' || greek.test(text);
+      if (this.atDifferential() || !(isLetter || (isNumber && !product))) break;
+      const part = isNumber ? this.number() : this.letter();
+      if (part.name === 'e') this.fail('ambiguous', 'use brackets after the function', part.at);
+      const last = this.peek() === '^' || varies.test(part.name ?? '');
+      let factor = part;
+      if (this.peek() === '^') {
+        this.take();
+        factor = this.node('power', part.at[0], { base: part, exponent: this.argument() });
+      }
+      product = product ? this.node('multiply', start, { left: product, right: factor }) : factor;
+      if (last) break;
+    }
+    return product ?? this.fail(this.peek() === undefined || this.atDifferential() ? 'unreadable' : 'ambiguous', 'use brackets after the function');
+  }
+
+  /** Whether the token at `index` is the d of a dx that could end the integral being read. */
+  differentialAt(index) {
+    const integral = this.integrals.at(-1);
+    const [d, letter] = [this.tokens[index]?.text, this.tokens[index + 1]?.text ?? ''];
+    return Boolean(integral) && !integral.variable && (d === 'd' || d === '\\mathrm{d}') && (/^[a-zA-Z]$/.test(letter) || greek.test(letter));
+  }
+  atDifferential = () => this.differentialAt(this.next);
+
+  differential() {
+    this.take();
+    const letter = this.letter();
+    if (letter.type !== 'letter') this.fail('unreadable', 'not something to integrate over', letter.at);
+    this.integrals.at(-1).variable = letter.name;
+  }
+
+  /** The 1 that isn't written in \int dx and \frac{dx}{x}. */
+  impliedOne() {
+    const [before, sign] = [this.tokens[this.next - 1], this.tokens[this.next - 2]];
+    const { first } = this.integrals.at(-1);
+    const starts = (index, token) => index === first || token?.text === '{';
+    if (!starts(this.next, before) && !(before.text === '-' && starts(this.next - 1, sign))) this.fail('unreadable', 'something is missing');
+    const [at] = this.here();
+    return { type: 'number', at: [at, at], text: '1' };
+  }
+
+  integral(start) {
+    if (this.integrals.some(Boolean)) this.fail('unsupported', 'an integral inside another');
+    this.take();
+    if (this.peek() === '\\limits') this.take();
+    const bounds = {};
+    while (this.peek() === '_' || this.peek() === '^') {
+      const which = this.take().text === '_' ? 'from' : 'to';
+      if (bounds[which]) this.fail('unreadable', 'two limits in the same place');
+      bounds[which] = this.bound();
+    }
+    if (Boolean(bounds.from) !== Boolean(bounds.to)) this.fail('unreadable', 'a limit is missing');
+    this.integrals.push({ variable: null, first: this.next });
+    const inside = this.sum();
+    const inFraction = Boolean(this.integrals.at(-1).variable);
+    if (inFraction && (inside.type === 'add' || inside.type === 'subtract')) this.fail('ambiguous', 'use brackets to say what is multiplied by dx', inside.at);
+    if (!inFraction) {
+      if (!this.atDifferential()) this.fail('unreadable', 'dx is missing');
+      this.differential();
+    }
+    const { variable } = this.integrals.pop();
+    // Nothing may be multiplied on after the dx, because it could belong inside.
+    if (['*', '\\cdot', '\\times', '/', '\\div', '^', '!'].includes(this.peek()) || this.startsFactor(this.peek())) {
+      this.fail('ambiguous', 'inside the integral, or multiplied by it', [start, this.here()[1]]);
+    }
+    return this.node('integral', start, { inside, variable, from: bounds.from ?? null, to: bounds.to ?? null });
+  }
+
+  /** A limit of an integral, which may be infinite. */
+  bound() {
+    const start = this.here()[0];
+    const braces = this.peek() === '{' ? 1 : 0;
+    const signed = /^[+-]$/.test(this.tokens[this.next + braces]?.text ?? '') ? 1 : 0;
+    if (this.tokens[this.next + braces + signed]?.text !== '\\infty') return this.argument();
+    const negative = signed && this.tokens[this.next + braces].text === '-';
+    this.next += braces + signed + 1;
+    if (braces) this.expect('}');
+    return this.node('infinity', start, { negative: Boolean(negative) });
+  }
+
+  /** The variable and order of \frac{d}{dx} or \frac{d^{2}}{dx^{2}}, if that is what comes next. */
+  derivativeSign() {
+    const ahead = this.tokens.slice(this.next, this.next + 20);
+    const power = '(?: \\^ (?:(\\d)|\\{ (\\d+) \\}))?';
+    const d = '(?:d|\\\\mathrm\\{d\\})';
+    const sign = new RegExp(`^\\{ ${d}${power} \\} \\{ ${d} (\\\\?[a-zA-Z]+)( _ (?:\\w|\\{ \\w+ \\}))?${power} \\}`);
+    const found = ahead.map(({ text }) => text).join(' ').match(sign);
+    if (!found) return null;
+    const [text, top, topBraces, letter, below, bottom, bottomBraces] = found;
+    const order = Number(top ?? topBraces ?? 1);
+    if (order !== Number(bottom ?? bottomBraces ?? 1) || order < 1) return null;
+    if (!(/^[a-zA-Z]$/.test(letter) || greek.test(letter)) || letter === 'e' || letter === 'i') return null;
+    this.next += text.split(' ').length;
+    return { order, variable: below ? `${letter}_{${below.replace(/[_{} ]/g, '')}}` : letter };
+  }
+
+  derivative(start, { order, variable }) {
+    this.derivatives += order;
+    if (this.derivatives > mostDerivatives) this.fail('too-big', 'too many derivatives');
+    const open = this.peek();
+    let inside;
+    if (open === '(' || open === '[' || open === '\\{') {
+      const first = this.here()[0];
+      inside = this.factor();
+      // \frac{d}{dx}(x+1)^{2} is how people write the derivative of a power, but [ ] are there to end it.
+      const unclear = (open !== '(' && inside.type !== 'group') || ['*', '\\cdot', '\\times', '/', '\\div'].includes(this.peek()) || this.startsFactor(this.peek());
+      if (unclear) this.fail('ambiguous', 'use one pair of brackets around everything to differentiate', [first, this.here()[1]]);
+    } else {
+      inside = this.signed(() => this.product());
+      if (this.peek() === '+' || this.peek() === '-') this.fail('ambiguous', 'use brackets around everything to differentiate', [start, this.here()[1]]);
+    }
+    return this.node('derivative', start, { inside, variable, order });
   }
 
   matrix(start) {
@@ -305,14 +507,18 @@ class Reader {
 
   fraction(start) {
     this.take();
+    const sign = this.calculus && this.derivativeSign();
+    if (sign) return this.derivative(start, sign);
     // \frac12 is one half in LaTeX.
     const both = this.tokens[this.next];
     if (/^\d\d$/.test(both?.text ?? '')) {
       const [from] = both.at;
       this.tokens.splice(this.next, 1, { text: both.text[0], at: [from, from + 1] }, { text: both.text[1], at: [from + 1, from + 2] });
     }
-    const left = this.argument();
+    const pending = this.integrals.at(-1) && !this.integrals.at(-1).variable;
+    const left = this.argument(true);
     const right = this.argument();
+    if (pending && this.integrals.at(-1).variable && lettersIn(right).has('d')) this.fail('unsupported', 'derivatives', [start, right.at[1]]);
     return this.division(start, left, right);
   }
 
@@ -341,9 +547,12 @@ class Reader {
   }
 }
 
-/** One line of math as a list of lines, because a system holds several. */
-export function read(latex) {
-  const reader = new Reader(latex);
+/**
+ * One line of math as a list of lines, because a system holds several.
+ * With { calculus: true } it also reads functions, derivatives and integrals.
+ */
+export function read(latex, options) {
+  const reader = new Reader(latex, options);
   return /^\\begin\{(?:cases|aligned|align\*?)\}$/.test(reader.peek() ?? '') ? reader.system() : [reader.line()];
 }
 

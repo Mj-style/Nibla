@@ -1,6 +1,6 @@
 # Nibla's calculator
 
-Takes lines of typed math and what the writer asked for, and gives an exact answer or says why it can't. It is plain JavaScript with nothing to install, so it should run both in Chrome and in the JavaScript engine that every iPad has. We haven't tried it on an iPad yet.
+Takes lines of typed math and what the writer asked for, and gives an exact answer or says why it can't. It is plain JavaScript, so it should run both in Chrome and in the JavaScript engine that every iPad has. Only calculus needs a library, [Compute Engine](https://cortexjs.io/compute-engine/), so run `npm ci` first. We haven't tried it on an iPad yet.
 
 ```js
 import { calculate } from './src/calculate.mjs';
@@ -13,25 +13,29 @@ calculate({ lines: ['x+y=3', 'x-y=1'], asked: 'solve' });
 
 calculate({ lines: ['\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}'], asked: 'inverse' });
 // { latex: '\\begin{pmatrix}-2&1\\\\\\frac{3}{2}&-\\frac{1}{2}\\end{pmatrix}', decimal: '…', assuming: [] }
+
+calculate({ lines: ['\\int x\\cos(2x)\\,dx'], asked: 'simplify' });
+// { latex: '=\\frac{x\\sin(2x)}{2}+\\frac{\\cos(2x)}{4}+C', decimal: null, assuming: [] }
 ```
 
 | `asked` | What it does |
 | --- | --- |
-| `simplify` | Works out an expression, including sums, products, powers, `^{-1}`, `^{T}` and `\det` of matrices |
+| `simplify` | Works out an expression, including sums, products, powers, `^{-1}`, `^{T}` and `\det` of matrices. Also derivatives and integrals that are written out, and functions such as `\sin` |
 | `solve` | Solves linear equations: one per line, in a `cases` block, or as one matrix equation |
 | `determinant`, `inverse`, `row-reduce` | Works on a matrix, or on an expression that comes to one. `row-reduce` goes all the way, until each pivot is 1 and alone in its column |
+| `differentiate`, `integrate` | Works on an expression. `differentiate` also takes `y=…` and `f(x)=…`. `variable` says which letter to use. Without it, that is x, then t, then the only letter there is |
 
 The [step checker](src/checker/README.md) is here too, because it uses the same reader and exact values.
 
-To test it: `npm test`. The checker's tests also need `npm ci` in `formats/`. To compare it with SymPy on random problems: `pip install -r tools/requirements.txt`, then `python tools/compare_with_sympy.py 3000`.
+To test it: `npm test`. The checker's tests also need `npm ci` in `formats/`. To compare it with SymPy on random problems: `pip install -r tools/requirements.txt`, then `python tools/compare_with_sympy.py 3000` and `python tools/compare_calculus_with_sympy.py 600`.
 
 ## What you get back
 
 | Field | Meaning |
 | --- | --- |
-| `latex` | The exact answer, ready to save as the `reading` of a calculated line. It starts with `=` only for `simplify`, because a matrix doesn't equal its determinant. `null` when there is nothing to write, such as no solution |
+| `latex` | The exact answer, ready to save as the `reading` of a calculated line. It starts with `=` only for `simplify`, because a matrix doesn't equal its determinant, and x² doesn't equal its derivative. It starts with `\approx` for an area that has a value but no exact form. `null` when there is nothing to write, such as no solution |
 | `decimal` | What to show when the writer taps. Starts with `\approx` if rounded to ten digits. `null` if the answer is whole, has letters, or is too extreme to work out |
-| `assuming` | What must be true for the answer to hold, such as `x-1\ne0` after canceling x-1. Leave it off the saved line when it's empty, because the line format rejects an empty list |
+| `assuming` | What must be true for the answer to hold, such as `x-1\ne0` after canceling x-1, or `x>0` for the derivative of ln(x). Leave it off the saved line when it's empty, because the line format rejects an empty list |
 | `outcome` | For `solve`: `one`, `none` or `infinite` |
 | `unknowns`, `free` | For `solve`: the letters solved for, and those that can be anything |
 
@@ -43,8 +47,8 @@ When there is no answer, you get `problem`, the `line` it is on, and usually `at
 | --- | --- | --- |
 | `ambiguous` | People read this in two ways | `6/2(1+2)`, `2\frac{1}{2}`, `x^10`, `f(x)`, `2.5e-3`. Also `AB-BA` and solving `Ax=b`, which are different for matrices |
 | `unreadable` | Unfinished or misplaced symbols | `2+` |
-| `unsupported` | Real math that Nibla can't do yet | `\sin(x)`, `\sqrt{x}`, `i` |
-| `undefined` | It has no value | `\frac{1}{0}`, `0^{0}` |
+| `unsupported` | Real math that Nibla can't do yet | `\sqrt{x}`, `i`, or an integral it can't find or can't check |
+| `undefined` | It has no value | `\frac{1}{0}`, `0^{0}`, 1/x from -1 to 1 |
 | `not-real` | Only complex numbers would answer it | `\sqrt{-4}` |
 | `too-big` | Too large to write out or work through | `9^{9^{9}}` |
 | `not-an-expression`, `not-an-equation` | The wrong kind of line for what was asked | `simplify` on `x=2` |
@@ -63,6 +67,29 @@ When there is no answer, you get `problem`, the `line` it is on, and usually `at
 4. `write.mjs` turns the result back into LaTeX, and `decimal.mjs` makes the decimal.
 
 An exact value is one sum divided by another, where each sum is made of letters, π, e and roots such as √2. `polynomial.mjs` keeps every root in its simplest form. In that form a number is zero only if nothing is left of it, so the engine knows for certain whether a pivot is zero. The one thing it takes on trust is that π and e are unrelated, which nobody has proved.
+
+## Calculus
+
+It lives in `src/calculus/`. Compute Engine finds most answers, but nothing it says is trusted:
+
+1. `read.mjs` reads the line, because Compute Engine misreads some LaTeX without a warning.
+2. `engine.mjs` passes the tree on, and turns the answer back into a tree. `waves.mjs` does products such as e²ˣsin(3x), which Compute Engine gives up on.
+3. `write.mjs` writes the answer, and our own reader reads it back.
+4. `check.mjs` decides whether what was read back is right. It shares no code with Compute Engine.
+
+| Answer | How it is checked |
+| --- | --- |
+| Derivative | Against our own derivative (`differentiate.mjs`), at up to 32 numbers of very different sizes |
+| Integral | Our own derivative of the answer must give back the function, at the same numbers |
+| Definite integral | Against the area added up in small slices (`quadrature.mjs`) |
+
+If the numbers can't settle it, the answer is `unsupported`. Checking with numbers isn't a proof, but a wrong answer would have to agree to about nine digits in every place that was tried.
+
+Things people write in two ways are `ambiguous`: `\sin x/2`, `\sin(x)^2`, `\sin^{-1}(x)`, `\log x` without a base, `\frac{d}{dx}x^2+3x`, and d/dx of something with a y in it, because y could depend on x. The step checker reads without calculus, so it still answers `unsure` for all of this.
+
+Not there yet: integrals inside integrals, ∂, limits, and letters as the limits of something that can break in between, such as 1/x from a to b.
+
+[Decision 9](../docs/adr/0009-compute-engine-finds-we-check.md) explains why it works this way.
 
 To use the reader or the exact values directly, as the step checker will, put the work inside `attempt()` from `attempt.mjs`. It limits how long the math may take and turns failures into a `problem`.
 

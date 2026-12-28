@@ -10,11 +10,12 @@ import { write, writeMatrix } from './write.mjs';
 import { decimal } from './decimal.mjs';
 import { rowReduce } from './linear.mjs';
 import * as m from './matrix.mjs';
+import { needsCalculus, pickVariable, workOutLine } from './calculus/calculus.mjs';
 
 /**
  * Answers one request, or says why it can't. It never throws for bad math.
  *
- * @param {{ lines: string[], asked: 'simplify' | 'solve' | 'determinant' | 'inverse' | 'row-reduce', variable?: string }} request
+ * @param {{ lines: string[], asked: 'simplify' | 'solve' | 'determinant' | 'inverse' | 'row-reduce' | 'differentiate' | 'integrate', variable?: string }} request
  * @returns {{ latex: string | null, decimal: string | null, assuming: string[] } | { problem: string, line: number, at?: number[] }}
  */
 export function calculate({ lines, asked, variable }) {
@@ -22,11 +23,12 @@ export function calculate({ lines, asked, variable }) {
   const result = attempt(() => {
     const parsed = lines.map((latex, i) => {
       line = i;
-      return read(latex);
+      return read(asked === 'differentiate' ? withoutName(latex) : latex, { calculus: true });
     });
     line = 0;
     if (asked === 'simplify') return simplify(parsed);
     if (asked === 'solve') return solve(parsed, variable, (i) => (line = i));
+    if (asked in byVariable) return byVariable[asked](parsed, variable);
     if (asked in onMatrix) return askMatrix(parsed, onMatrix[asked]);
     throw new Problem('unsupported', `${asked} isn't supported yet`);
   });
@@ -47,16 +49,19 @@ class Assumptions {
   }
 }
 
-/** The value of a line that is a single expression. */
-function expression(parsed, assume) {
+/** The tree of a line that is a single expression. */
+function expressionTree(parsed) {
   if (parsed.length !== 1 || parsed[0].length !== 1) throw new Problem('unsupported', 'more than one line');
   const [{ sides, signs, at }] = parsed[0];
   // "2+3=" is an expression waiting for its answer.
   const waiting = sides.length === 2 && sides[1] === null && signs[0] === '=';
+  if (!sides[0]) throw new Problem('unreadable', 'nothing before the =', at);
   if (!waiting && sides.length > 1) throw new Problem('not-an-expression', 'an equation has no single value', at);
   checkMatrixNames(sides[0]);
-  return evaluate(sides[0], assume);
+  return sides[0];
 }
+/** The value of a line that is a single expression. */
+const expression = (parsed, assume) => evaluate(expressionTree(parsed), assume);
 
 /**
  * Refuses products where a capital letter could name a matrix, because AB and BA
@@ -105,9 +110,34 @@ function present(value, sign, assumptions) {
 }
 
 function simplify(parsed) {
+  const tree = expressionTree(parsed);
+  if (needsCalculus(tree)) return presentLine(tree, '=');
   const assumptions = new Assumptions();
-  return present(expression(parsed, assumptions.add), '=', assumptions);
+  return present(evaluate(tree, assumptions.add), '=', assumptions);
 }
+
+/** Answers a line with functions, derivatives or integrals. */
+function presentLine(tree, sign) {
+  const { value, latex, approximate, decimal: close, assuming } = workOutLine(tree);
+  if (value) return { ...present(value, sign, new Assumptions()), assuming };
+  if (approximate) return { latex: `\\approx${approximate}`, decimal: null, assuming };
+  return { latex: sign + latex, decimal: close && `\\approx${close}`, assuming };
+}
+
+// No = in front of these either, because x^2 doesn't equal its derivative.
+const byVariable = {
+  differentiate(parsed, variable) {
+    const inside = expressionTree(parsed);
+    return presentLine({ type: 'derivative', at: inside.at, inside, variable: variable ? nameOf(variable) : pickVariable(inside), order: 1 }, '');
+  },
+  integrate(parsed, variable) {
+    const inside = expressionTree(parsed);
+    return presentLine({ type: 'integral', at: inside.at, inside, variable: variable ? nameOf(variable) : pickVariable(inside), from: null, to: null }, '');
+  },
+};
+
+/** Blanks out the y= or f(x)= in front of what to differentiate, so that places in the LaTeX stay right. */
+const withoutName = (latex) => latex.replace(/^\s*(?:y|[fgh]\s*(?:\\left)?\(\s*[a-zA-Z]\s*(?:\\right)?\))\s*=(?=.*\S)/, (name) => ' '.repeat(name.length));
 
 const onMatrix = { determinant: m.determinant, inverse: m.inverse, 'row-reduce': m.reduced };
 

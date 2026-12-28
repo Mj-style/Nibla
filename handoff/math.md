@@ -7,7 +7,7 @@
 **Broken or unsure:**
 
 - It hasn't run inside an iPad app yet. It needs nothing but standard JavaScript with BigInt, but the iPad app will need it bundled into one file.
-- Sines, logarithms, complex numbers, roots of letters and roots of sums such as √(3+2√2) are refused. Version 12 needs the first two.
+- Complex numbers, roots of letters and roots of sums such as √(3+2√2) are refused outside calculus.
 - `e` is always 2.718…, even in a matrix of letters a to i, and `i` is refused.
 - Capitals such as A, B and P are refused where they might be matrices: `AB-BA`, `Ax=b`. This also refuses `Ax+By=C`, which is safe but annoying. Other capitals, such as L, S with T, and I, are still multiplied as numbers, so that PV=nRT works.
 - Most reviewer findings were LaTeX that was misread without a warning. Treat any new LaTeX the reader accepts as a risk, and add a test for each reading.
@@ -15,6 +15,22 @@
 - `y=` lines are treated as equations, so solving y=2x+3 on its own gives x in terms of y.
 - MathLive's own commands, such as `\exponentialE` and `\mleft`, are refused. Teach the reader about them if the typed math box uses MathLive.
 - The problem banks are on the test-set team's branch. Until that merges, `npm test` skips the two bank tests.
+
+## Calculus (version 12, engine only)
+
+**Written:** 2026-12-28, by the calculus thread. Read the Calculus part of [the README](../math/README.md) first, then [decision 9](../docs/adr/0009-compute-engine-finds-we-check.md).
+
+**Works:** derivatives, integrals and definite integrals of typed math, and functions such as `\sin` and `\ln`. All 200 problems in the bank match SymPy. On about 1,000 random ones, no answer was wrong. About one in seven was refused, nearly all because no ordinary formula exists.
+
+**Broken or unsure:**
+
+- No screen yet, and it hasn't run on an iPad. The check on how long Compute Engine may take is 4 seconds of real time, so a slow iPad could refuse something a laptop answers.
+- The new readings are only on with `read(latex, { calculus: true })`. The step checker doesn't use them, on purpose. Versions 33 and 34 will.
+- `needs()` in `check.mjs` lists what an answer takes for granted. Conditions are found by trying numbers, so an unusual one could be missed.
+- An area without an exact answer is given as `\approx` with eight digits. A very narrow spike in a wide area could be missed there. Exact answers don't have this problem.
+- Some answers aren't in the tidiest form, mainly second derivatives of fractions and roots.
+
+**Next:** showing it in the app, which waits for the screen design. On the engine side, version 27 (limits, series) can reuse `engine.mjs` and `check.mjs`.
 
 ## Step checker (version 16)
 
@@ -32,12 +48,12 @@
 
 - Seven fresh reviewers found about 30 kinds of false alarm that the test sets don't have. Nearly all are fixed and in the tests. Still marked: (1+x)² = 1+2x, which could be a rough value for small x but is usually a lost term, estimates to the nearest 5000, such as 12·2000 = 25000, and 2e = 3.2·10^-19 with e as a charge. Real homework will hold more.
 - The seventh reviewer said not to merge until constants were fixed. They are, and all of that reviewer's steps were run again, but nobody has reviewed that last fix. Two kinds still get a mark on purpose: a small c moved without any minus sign (y+c = x², then y = x²+c), and one kept term in one letter (x/(x+1) = x), which is nearly always wrong cancelling. Add each false alarm to `quiet` in `math/test/checker.test.mjs`, then a rule to `quiet.mjs`.
-- Logarithms and sines are `unsure`, because the reader refuses them. Version 12 changes that.
+- Logarithms, sines, derivatives and integrals are `unsure`, because it reads without `calculus`.
 - `formats/proof.mjs` turns down a hint when its engine cancels a letter, as in x/x. This is rare.
 - `\times` is always `unsure`. `formats/proof.mjs` turns it down, because it could be a cross product.
 - [Decision 7](../docs/adr/0007-the-checker-stays-quiet-about-habits.md) lists what it misses on purpose.
 - It trusts `follows`. If the app links two separate problems, it can mark correct work.
-- When version 12 teaches the reader something new, run the checker's tests again. It uses the same reader.
+- When the reader learns something new, run the checker's tests again. It uses the same reader.
 - Nobody has run it on an iPad.
 - Gemini's review is still to do. MananJ has to start it.
 
