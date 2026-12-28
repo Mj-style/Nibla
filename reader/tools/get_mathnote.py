@@ -4,8 +4,8 @@
     python3 tools/get_mathnote.py --samples   # and its handwriting, as Nibla pages
 
 Needs only Python itself. It runs once on a developer's computer; the app never runs
-Python. Everything goes into data/, which git ignores, because the author
-hasn't confirmed the license of the weights yet (docs/licenses.md) and handwriting stays out of git.
+Python. Everything goes into data/, which git ignores, because the weights
+are easy to download again and handwriting stays out of git.
 """
 
 import argparse
