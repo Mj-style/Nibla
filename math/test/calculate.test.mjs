@@ -254,9 +254,11 @@ const hostile = [
 ];
 for (const latex of hostile) {
   test(`stays fast on ${latex.slice(0, 40)}`, () => {
-    const start = Date.now();
+    // Work done, not time passed, because other test files run at the same time and slow this one down.
+    const start = process.cpuUsage();
     simplify(latex);
-    assert.ok(Date.now() - start < 3000, `${Date.now() - start} ms`);
+    const { user, system } = process.cpuUsage(start);
+    assert.ok(user + system < 3000000, `${(user + system) / 1000} ms`);
   });
 }
 test('keeps an exact answer that has no decimal', () => {
