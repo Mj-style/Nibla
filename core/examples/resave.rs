@@ -22,7 +22,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::fs::write(Path::new(out).join(name), library.page(page.id())?.to_json())?;
     }
 
-    let paper = r##"{"kind":"plain","color":"#fffdf8ff","pattern":"lined","patternColor":"#c8c4bcff","spacing":2400}"##;
+    // Sized to fit the made-up ink below. The real starting paper is in formats/examples/lined-with-margin.json.
+    let paper = r##"{"kind":"plain","color":"#ffffffff","pattern":"lined","patternColor":"#a9c6e8ff","spacing":2400,"margin":{"x":5000,"color":"#e58a8aff"}}"##;
     let page = Page::blank(r#"{"width":61200,"height":79200}"#, paper)?;
     library.add_pages(notebook, Place::End, std::slice::from_ref(&page))?;
     for row in 0..20 {
