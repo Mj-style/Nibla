@@ -12,6 +12,7 @@ Measured on made-up ink on a cloud Linux machine, not an iPad (2026-12-27, `carg
 | The stroke is on the disk | 0.4 ms, 2.7 ms at worst |
 | The library opens | 0.9 ms |
 | A full page of 500 strokes opens | 19 ms |
+| The home page lists 200 notebooks | 4 ms, 33 ms at worst |
 
 A full page takes 370 KB on the disk, or 754 KB as plain JSON. Compressing whole pages would be smaller: a separate estimate on similar ink gave 165 KB, against 262 KB for strokes compressed one by one. We gave that up for safe, small saves.
 

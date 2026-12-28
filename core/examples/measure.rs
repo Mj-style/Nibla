@@ -71,13 +71,15 @@ fn main() {
     let ink: Vec<String> = (0..5).map(|_| stroke(&mut random).json().to_owned()).collect();
     let light = blank.replace(r#""items":[]"#, &format!(r#""items":[{}]"#, ink.join(",")));
     let id = Page::parse(&light).unwrap().id().to_string();
-    for _ in 0..pages {
-        library.add_page(&Page::parse(&light.replace(&id, &Uuid::new_v4().to_string())).unwrap()).unwrap();
+    let copy = || Page::parse(&light.replace(&id, &Uuid::new_v4().to_string())).unwrap();
+    for first in (0..pages).step_by(500) {
+        let batch: Vec<Page> = (first..pages.min(first + 500)).map(|_| copy()).collect();
+        library.new_notebook(&format!("Notebook {first}"), None, None, &batch).unwrap();
     }
     println!("{pages} light pages added in {:.1?}, {} KB", started.elapsed(), size());
 
     let page = Page::blank("null", PAPER).unwrap();
-    library.add_page(&page).unwrap();
+    let notebook = library.new_notebook("Full", None, None, std::slice::from_ref(&page)).unwrap();
     let mut handing_over = vec![];
     let mut saving = vec![];
     for _ in 0..500 {
@@ -97,6 +99,12 @@ fn main() {
     println!("library opens in {:.2?}", started.elapsed());
     let times = (0..20).map(|_| {
         let started = Instant::now();
+        assert_eq!(library.contents(None).unwrap().len(), pages.div_ceil(500) + 1);
+        started.elapsed()
+    });
+    println!("the home page lists its notebooks in {}", middle_and_worst(times.collect()));
+    let times = (0..20).map(|_| {
+        let started = Instant::now();
         let read = library.page(page.id()).unwrap();
         assert_eq!(read.list(List::Items).len(), 500);
         started.elapsed()
@@ -108,7 +116,7 @@ fn main() {
     let json = full.to_json();
     for _ in 0..20 {
         let copy = json.replacen(&page.id().to_string(), &Uuid::new_v4().to_string(), 1);
-        library.add_page(&Page::parse(&copy).unwrap()).unwrap();
+        library.add_pages(notebook, Place::End, &[Page::parse(&copy).unwrap()]).unwrap();
     }
     drop(library);
     println!("a full page takes {} KB, or {} KB as plain JSON", (size() - before) / 20, json.len() / 1000);

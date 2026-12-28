@@ -17,6 +17,10 @@ fn blank() -> Page {
     Page::blank(r#"{"width":61200,"height":79200}"#, PAPER).unwrap()
 }
 
+fn keep(library: &Library, page: &Page) -> Result<Uuid, Error> {
+    library.new_notebook("Test", None, None, std::slice::from_ref(page))
+}
+
 fn stroke() -> Entry {
     let points = [(Channel::X, vec![9000, 9210, 9200]), (Channel::Y, vec![10, -5, 0]), (Channel::T, vec![0, 4, 8])];
     Stroke {
@@ -58,7 +62,7 @@ fn every_example_page_comes_back_with_nothing_lost() {
         let before: Value = serde_json::from_str(&json).unwrap();
         if before["format"] == "nibla.page" {
             let page = Page::parse(&json).unwrap();
-            library.add_page(&page).unwrap();
+            keep(&library, &page).unwrap();
             pages.push((page.id(), before));
         }
     }
@@ -75,7 +79,7 @@ fn unknown_fields_survive_editing_too() {
     let folder = tempfile::tempdir().unwrap();
     let library = Library::open(folder.path()).unwrap();
     let page = Page::parse(&example("from-a-newer-app.json")).unwrap();
-    library.add_page(&page).unwrap();
+    keep(&library, &page).unwrap();
     let old = &page.list(List::Items)[1];
     let red = old.with("color", r##""#ff0000ff""##).unwrap();
     library.change(
@@ -103,7 +107,7 @@ fn numbers_and_text_keep_their_exact_spelling() {
     let folder = tempfile::tempdir().unwrap();
     let library = Library::open(folder.path()).unwrap();
     let page = Page::parse(&page).unwrap();
-    library.add_page(&page).unwrap();
+    keep(&library, &page).unwrap();
     let saved = library.page(page.id()).unwrap().list(List::Items)[0].json().to_owned();
     for field in
         [r#""big":123456789012345678901234567890"#, r#""tiny":1.10e-400"#, r#"" a \" b\\""#, r#""\/""#, r#""no":null"#]
@@ -120,7 +124,7 @@ fn a_page_from_a_newer_nibla_opens_but_never_changes() {
     let json = format!(r#"{{"format":"nibla.page","id":"{id}","layers":[[1.50]],"version":2}}"#);
     let page = Page::parse(&json).unwrap();
     assert!(page.is_newer());
-    library.add_page(&page).unwrap();
+    keep(&library, &page).unwrap();
     library.change(id, vec![add(&stroke(), Place::End)]);
     let library = {
         library.save().unwrap();
@@ -135,7 +139,7 @@ fn erasing_part_of_a_stroke_keeps_the_pieces_in_its_place() {
     let folder = tempfile::tempdir().unwrap();
     let library = Library::open(folder.path()).unwrap();
     let page = blank();
-    library.add_page(&page).unwrap();
+    keep(&library, &page).unwrap();
     let [back, middle, front, left, right] = [(); 5].map(|_| stroke());
     library.change(page.id(), [&back, &middle, &front].map(|s| add(s, Place::End)).to_vec());
     let was = middle.id().unwrap();
@@ -151,7 +155,7 @@ fn a_group_of_changes_is_saved_whole_or_not_at_all() {
     let folder = tempfile::tempdir().unwrap();
     let library = Library::open(folder.path()).unwrap();
     let page = blank();
-    library.add_page(&page).unwrap();
+    keep(&library, &page).unwrap();
     let (good, bad, after) = (stroke(), stroke(), stroke());
     library.change(page.id(), vec![add(&good, Place::End)]);
     let missing = Uuid::new_v4();
@@ -173,7 +177,7 @@ fn changes_that_make_no_sense_are_rejected() {
     let folder = tempfile::tempdir().unwrap();
     let library = Library::open(folder.path()).unwrap();
     let page = blank();
-    library.add_page(&page).unwrap();
+    keep(&library, &page).unwrap();
     let there = stroke();
     library.change(page.id(), vec![add(&there, Place::End)]);
     let set = |field: &str, json: Option<&str>| Change::Set { field: field.into(), json: json.map(Into::into) };
@@ -233,9 +237,9 @@ fn the_same_page_cannot_be_added_twice() {
     let folder = tempfile::tempdir().unwrap();
     let library = Library::open(folder.path()).unwrap();
     let page = blank();
-    library.add_page(&page).unwrap();
-    assert!(matches!(library.add_page(&page), Err(Error::PageExists(id)) if id == page.id()));
-    assert_eq!(library.page_ids().unwrap(), [page.id()]);
+    keep(&library, &page).unwrap();
+    assert!(matches!(keep(&library, &page), Err(Error::PageExists(id)) if id == page.id()));
+    assert_eq!(library.contents(None).unwrap().len(), 1);
     assert!(matches!(library.page(Uuid::new_v4()), Err(Error::NoSuchPage(_))));
 }
 
@@ -250,7 +254,7 @@ fn changing_a_page_moves_its_changed_time_but_never_back() {
     ahead["changed"] = future.into();
     let ahead = Page::parse(&ahead.to_string()).unwrap();
     for page in [&old, &ahead] {
-        library.add_page(page).unwrap();
+        keep(&library, page).unwrap();
         library.change(page.id(), vec![add(&stroke(), Place::End)]);
     }
     assert!(time(old.id()) > 1_700_000_000_000);
@@ -303,7 +307,7 @@ fn a_typed_line_shares_its_id_with_the_item_that_draws_it() {
     let add_line = Change::Add { list: List::Lines, entry: line.clone(), place: Place::End };
     for changes in [vec![add_line.clone(), add(drawn, Place::End)], vec![add(drawn, Place::End), add_line]] {
         let page = blank();
-        library.add_page(&page).unwrap();
+        keep(&library, &page).unwrap();
         library.change(page.id(), changes);
         library.save().unwrap();
         assert!(library.take_rejected().is_empty());
@@ -343,7 +347,7 @@ fn a_whole_number_may_be_written_as_a_decimal() {
     let page = Page::parse(&blank().to_json().replace(r#""version":1"#, r#""version":1.0"#)).unwrap();
     let folder = tempfile::tempdir().unwrap();
     let library = Library::open(folder.path()).unwrap();
-    library.add_page(&page).unwrap();
+    keep(&library, &page).unwrap();
     library.change(page.id(), vec![add(&stroke(), Place::End)]);
     assert_eq!(library.page(page.id()).unwrap().list(List::Items).len(), 1);
 }
@@ -355,7 +359,7 @@ fn random_edits_match_a_plain_list() {
     let folder = tempfile::tempdir().unwrap();
     let mut library = Library::open(folder.path()).unwrap();
     let page = blank();
-    library.add_page(&page).unwrap();
+    keep(&library, &page).unwrap();
     let mut model: Vec<Entry> = vec![];
     let mut seed: u64 = 7;
     let mut random = |below: usize| {

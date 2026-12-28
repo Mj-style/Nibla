@@ -74,9 +74,8 @@ impl Library {
         Ok(Library { shared, saver: Some(saver) })
     }
 
-    /// Adds a new or imported page. It's on the disk when this returns.
-    pub fn add_page(&self, page: &Page) -> Result<()> {
-        self.shared.store().add_page(page)
+    pub(crate) fn store(&self) -> MutexGuard<'_, Store> {
+        self.shared.store()
     }
 
     /// Reads a page, including any changes still waiting to be saved.
@@ -90,11 +89,6 @@ impl Library {
             }
         }
         self.shared.store().page(id)
-    }
-
-    /// Every page in the library, in the order they were added.
-    pub fn page_ids(&self) -> Result<Vec<Uuid>> {
-        self.shared.store().page_ids()
     }
 
     /// Changes a page. Returns at once, before anything is saved.
@@ -263,7 +257,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let library = Library::open(folder.path()).unwrap();
         let page = Page::blank("null", "{}").unwrap();
-        library.add_page(&page).unwrap();
+        library.new_notebook("Test", None, None, std::slice::from_ref(&page)).unwrap();
         (folder, library, page.id())
     }
 
@@ -282,7 +276,7 @@ mod tests {
     fn a_full_device_loses_nothing_and_recovers_by_itself() {
         let (folder, library, page) = library_with_page();
         let other = Page::blank("null", "{}").unwrap();
-        library.add_page(&other).unwrap();
+        library.new_notebook("Test", None, None, std::slice::from_ref(&other)).unwrap();
         write_some(&library, page);
         library.save().unwrap();
 
@@ -370,7 +364,7 @@ mod tests {
     fn one_damaged_page_does_not_stop_the_others() {
         let (folder, library, bad) = library_with_page();
         let good = Page::blank("null", "{}").unwrap();
-        library.add_page(&good).unwrap();
+        library.new_notebook("Test", None, None, std::slice::from_ref(&good)).unwrap();
         damage(&folder, bad);
         library.change(bad, vec![Change::Set { field: "bookmark".into(), json: None }]);
         write_some(&library, bad);
@@ -388,7 +382,7 @@ mod tests {
     fn ink_sent_during_a_failing_save_is_still_tried_when_closing() {
         let (folder, library, bad) = library_with_page();
         let good = Page::blank("null", "{}").unwrap();
-        library.add_page(&good).unwrap();
+        library.new_notebook("Test", None, None, std::slice::from_ref(&good)).unwrap();
         damage(&folder, bad);
         // Holding the store stops the saver after it has taken its batch.
         let store = library.shared.store();
@@ -405,7 +399,7 @@ mod tests {
     fn save_tries_the_newest_ink_before_giving_an_error() {
         let (folder, library, bad) = library_with_page();
         let good = Page::blank("null", "{}").unwrap();
-        library.add_page(&good).unwrap();
+        library.new_notebook("Test", None, None, std::slice::from_ref(&good)).unwrap();
         damage(&folder, bad);
         let store = library.shared.store();
         library.change(bad, vec![Change::Set { field: "bookmark".into(), json: None }]);
@@ -425,7 +419,7 @@ mod tests {
         let (folder, library, good) = library_with_page();
         let bad: Vec<Page> = (0..GIVE_UP + 5).map(|_| Page::blank("null", "{}").unwrap()).collect();
         for page in &bad {
-            library.add_page(page).unwrap();
+            library.new_notebook("Test", None, None, std::slice::from_ref(page)).unwrap();
             damage(&folder, page.id());
         }
         let store = library.shared.store();
@@ -443,7 +437,7 @@ mod tests {
         let (folder, library, _) = library_with_page();
         let pages: Vec<Page> = (0..10).map(|_| Page::blank("null", "{}").unwrap()).collect();
         for page in &pages {
-            library.add_page(page).unwrap();
+            library.new_notebook("Test", None, None, std::slice::from_ref(page)).unwrap();
         }
         let lock = rusqlite::Connection::open(folder.path().join("library.sqlite")).unwrap();
         lock.execute_batch("BEGIN IMMEDIATE").unwrap();

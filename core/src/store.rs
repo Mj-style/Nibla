@@ -10,7 +10,8 @@ use flate2::write::ZlibEncoder;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use uuid::Uuid;
 
-use crate::page::{self, Change, Entry, List, Page, Place};
+use crate::order::{GAP, Order};
+use crate::page::{self, Change, Entry, List, Page};
 use crate::{Error, Result, Stroke};
 
 /// "Nibl" in ASCII. It marks the file as ours.
@@ -18,13 +19,30 @@ const APPLICATION_ID: i64 = 0x4e69_626c;
 
 /// Each entry upgrades a library by one version. Never edit an entry that has shipped.
 const UPGRADES: [&str; 1] = ["
+    CREATE TABLE shelf (
+        num INTEGER PRIMARY KEY,
+        id BLOB NOT NULL UNIQUE,
+        kind INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        color TEXT,
+        parent INTEGER REFERENCES shelf (num),
+        created INTEGER NOT NULL,
+        changed INTEGER NOT NULL,
+        deleted INTEGER
+    ) STRICT;
+    CREATE INDEX shelf_parent ON shelf (parent);
     CREATE TABLE page (
         num INTEGER PRIMARY KEY,
         id BLOB NOT NULL UNIQUE,
+        notebook INTEGER NOT NULL REFERENCES shelf (num),
+        place INTEGER NOT NULL,
+        deleted INTEGER,
         version INTEGER NOT NULL,
         changed INTEGER NOT NULL,
-        head TEXT NOT NULL
+        head TEXT NOT NULL,
+        UNIQUE (notebook, place)
     ) STRICT;
+    CREATE INDEX page_changed ON page (notebook, deleted, changed);
     CREATE TABLE entry (
         page INTEGER NOT NULL REFERENCES page (num),
         list INTEGER NOT NULL,
@@ -36,10 +54,6 @@ const UPGRADES: [&str; 1] = ["
     ) STRICT;
 "];
 
-/// Room left between neighbors, so an entry can go between two others without
-/// moving them. 2^32 still allows two billion entries on a page.
-const GAP: i64 = 1 << 32;
-
 /// Changes to one page that are saved together or not at all.
 #[derive(Debug)]
 pub(crate) struct Edit {
@@ -49,7 +63,7 @@ pub(crate) struct Edit {
 }
 
 pub(crate) struct Store {
-    db: Connection,
+    pub(crate) db: Connection,
     #[cfg(test)]
     pub panic_next: bool,
 }
@@ -105,27 +119,6 @@ impl Store {
         })
     }
 
-    pub fn add_page(&mut self, page: &Page) -> Result<()> {
-        let tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if find_page(&tx, page.id()).is_ok() {
-            return Err(Error::PageExists(page.id()));
-        }
-        // A newer page may not have this field. Its own copy is what counts.
-        let changed = page::number(&page.head, "changed").unwrap_or(0);
-        tx.execute(
-            "INSERT INTO page (id, version, changed, head) VALUES (?1, ?2, ?3, ?4)",
-            params![page.id(), page.version() as i64, changed as i64, page::write(&page.head)],
-        )?;
-        let num = tx.last_insert_rowid();
-        for list in List::ALL {
-            for (i, entry) in page.list(list).iter().enumerate() {
-                insert(&tx, num, list, (i as i64 + 1) * GAP, entry)?;
-            }
-        }
-        tx.commit()?;
-        Ok(())
-    }
-
     pub fn page(&self, id: Uuid) -> Result<Page> {
         // One transaction, so the page can't change between the two reads.
         let tx = self.db.unchecked_transaction()?;
@@ -146,12 +139,6 @@ impl Store {
             entries.push(Entry::parse(&unpack(row.get_ref(1)?.as_blob().map_err(rusqlite::Error::from)?)?)?);
         }
         Ok(Page::from_store(id, version, head, lists))
-    }
-
-    pub fn page_ids(&self) -> Result<Vec<Uuid>> {
-        let mut rows = self.db.prepare("SELECT id FROM page ORDER BY num")?;
-        let ids = rows.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
-        Ok(ids)
     }
 
     /// Saves every edit, in order, and gives back those that made no sense.
@@ -183,6 +170,25 @@ impl Store {
     }
 }
 
+pub(crate) fn insert_page(db: &Connection, notebook: i64, place: i64, page: &Page) -> Result<()> {
+    if find_page(db, page.id()).is_ok() {
+        return Err(Error::PageExists(page.id()));
+    }
+    // A newer page may not have this field. Its own copy is what counts.
+    let changed = page::number(&page.head, "changed").unwrap_or(0) as i64;
+    db.prepare_cached(
+        "INSERT INTO page (id, notebook, place, version, changed, head) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+    )?
+    .execute(params![page.id(), notebook, place, page.version() as i64, changed, page::write(&page.head)])?;
+    let num = db.last_insert_rowid();
+    for list in List::ALL {
+        for (i, entry) in page.list(list).iter().enumerate() {
+            insert(db, num, list, (i as i64 + 1) * GAP, entry)?;
+        }
+    }
+    Ok(())
+}
+
 fn find_page(db: &Connection, id: Uuid) -> Result<(i64, u64)> {
     db.prepare_cached("SELECT num, version FROM page WHERE id = ?1")?
         .query_row([id], |row| Ok((row.get(0)?, row.get::<_, i64>(1)? as u64)))
@@ -209,11 +215,11 @@ fn apply_change(db: &Connection, page: i64, change: &Change) -> Result<()> {
         Change::Add { list, entry, place } => {
             let id = entry.id().ok_or_else(|| Error::Broken("a new entry needs an id".into()))?;
             check_stroke(entry)?;
-            if place_of(db, page, *list, id)?.is_some() {
+            if Order::of_entries(db, page, *list).place_of(id)?.is_some() {
                 return Err(Error::EntryExists(id));
             }
             check_id_is_free(db, page, *list, entry, id)?;
-            let place = make_room(db, page, *list, *place)?;
+            let place = Order::of_entries(db, page, *list).make_room(*place, Error::NoSuchEntry)?;
             insert(db, page, *list, place, entry)
         }
         Change::Replace { list, entry } => {
@@ -284,45 +290,6 @@ fn insert(db: &Connection, page: i64, list: List, place: i64, entry: &Entry) -> 
     db.prepare_cached("INSERT INTO entry (page, list, place, id, body) VALUES (?1, ?2, ?3, ?4, ?5)")?
         .execute(params![page, list as i64, place, entry.id(), pack(entry.json())?])?;
     Ok(())
-}
-
-fn place_of(db: &Connection, page: i64, list: List, id: Uuid) -> Result<Option<i64>> {
-    let mut find = db.prepare_cached("SELECT place FROM entry WHERE page = ?1 AND list = ?2 AND id = ?3")?;
-    Ok(find.query_row(params![page, list as i64, id], |row| row.get(0)).optional()?)
-}
-
-/// Finds a free number for a new entry. Places are always above 0.
-fn make_room(db: &Connection, page: i64, list: List, place: Place) -> Result<i64> {
-    if let Some(free) = free_place(db, page, list, place)? {
-        return Ok(free);
-    }
-    // No number is left in between, so space everything out again. The places go
-    // negative first, because no two entries may share one at any moment.
-    db.execute("UPDATE entry SET place = -place WHERE page = ?1 AND list = ?2", params![page, list as i64])?;
-    let mut rows = db.prepare("SELECT rowid FROM entry WHERE page = ?1 AND list = ?2 ORDER BY place DESC")?;
-    let rows: Vec<i64> =
-        rows.query_map(params![page, list as i64], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
-    for (i, row) in rows.iter().enumerate() {
-        db.prepare_cached("UPDATE entry SET place = ?2 WHERE rowid = ?1")?.execute([*row, (i as i64 + 1) * GAP])?;
-    }
-    free_place(db, page, list, place)?.ok_or_else(|| Error::Broken("the page is full".into()))
-}
-
-fn free_place(db: &Connection, page: i64, list: List, place: Place) -> Result<Option<i64>> {
-    let before = match place {
-        Place::Start => 0,
-        Place::After(id) => place_of(db, page, list, id)?.ok_or(Error::NoSuchEntry(id))?,
-        Place::End => db
-            .prepare_cached("SELECT coalesce(max(place), 0) FROM entry WHERE page = ?1 AND list = ?2")?
-            .query_row(params![page, list as i64], |row| row.get(0))?,
-    };
-    let after: Option<i64> = db
-        .prepare_cached("SELECT min(place) FROM entry WHERE page = ?1 AND list = ?2 AND place > ?3")?
-        .query_row(params![page, list as i64, before], |row| row.get(0))?;
-    Ok(match after {
-        Some(after) => Some(before + (after - before) / 2).filter(|middle| *middle > before),
-        None => before.checked_add(GAP),
-    })
 }
 
 /// Zlib rather than plain deflate, because it adds a checksum. Without one,

@@ -7,9 +7,21 @@
 | Part | Job |
 | --- | --- |
 | `library.rs` | What the app uses. `change` returns at once, and a thread saves it |
+| `shelf.rs` | Folders, notebooks and their pages |
 | `store.rs` | The SQLite database |
+| `order.rs` | Keeps strokes and pages in order |
 | `page.rs` | A page in memory, kept as the JSON it came with |
 | `ink.rs` | Turns pen points into the shared stroke format and back |
+
+**Folders and notebooks (version 5)**
+
+- The database calls a folder or notebook a "shelf", so one table and one set of rules covers both.
+- Every page is in one notebook. Quick notes, whiteboards and opened PDFs are notebooks too.
+- Deleting only hides things, and `restore` brings them back. Nothing removes them for good yet. Version 24 (trash) must add that, and give the space back to the device.
+- Names don't have to be unique. The app should go by id.
+- `contents` sorts by name in a plain way: "Week 10" comes before "Week 2", and only A to Z ignore case. The app should sort again for the writer's language.
+- Undoing a move is up to the app for now, with one call for each place things came from. That can stop halfway, and a deleted page nearby may end up a place off. When the iPad's undo is designed, let the core hand back what an undo needs.
+- Importing a page that is in the library but deleted gives `PageExists`. The app should offer to restore it.
 
 **What the iPad app must do**
 
@@ -30,9 +42,8 @@
 - Losing power can't be tested here. We rely on SQLite's own promise for that.
 - A library can't be opened, even to read, while the device has almost no room at all (under about 32 KB). Nothing is lost, and it opens once there is room.
 - One damaged entry stops its whole page from opening. The rest of that page is still in the database, but nothing reads it out yet.
-- Each imported page is its own save. Before version 8 or 15, add a way to add many pages at once.
-- PDF and image files aren't stored yet, and pages can't be deleted yet.
+- PDF and image files aren't stored yet.
 
-**Next:** notebooks and folders (version 5).
+**Next:** let Swift call the core, so versions 3 and 5 can be tried on the iPad. After that, storing PDF and image files (version 8), then search (version 24).
 
 **Skills to use:** `tdd`, `diagnosing-bugs`
