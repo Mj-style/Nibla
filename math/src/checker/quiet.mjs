@@ -85,7 +85,8 @@ const habits = [
     const constants = letters.filter((name) => /^[CK]$|^[CcKk]_/.test(name));
     if (constants.length > 1) return true;
     if (constants.length) return isRenamed(constants[0], work, { orTurned: true }) !== false;
-    if (mayTurn(work, letters) && ['c', 'k'].some((name) => letters.includes(name) && isRenamed(name, work, { orTurned: true }) !== false)) return true;
+    // If it can't be tested, stay quiet.
+    if (['c', 'k'].some((name) => letters.includes(name) && mayTurn(name, work, letters) && isRenamed(name, work, { orTurned: true }) !== false)) return true;
     const times = (node) => (node.type === 'multiply' && withoutBrackets(node.left).type === 'number' ? node.right : node);
     const isAdded = (name) => (term) => withoutBrackets(times(term.node)).name === name;
     const sums = lines.flatMap((line) => allNodes(line).filter(({ type }) => /^(?:add|subtract)$/.test(type)).map((node) => termsOf(node, line.latex)));
@@ -197,13 +198,37 @@ function isLine(tree) {
 }
 
 /**
- * -y=x+c, then y=-x+c, in a differential equation: the minus goes into the constant. It can hide anywhere, as in
- * \frac{-1}{y}=x+c or 1-y^2=cx^2. Without any minus, as in y=2(x+c), a turned sign is a slip.
+ * Whether c or k could be a constant of integration that takes in a minus sign, as in -y=x+c, then y=-x+c.
+ * Nobody can tell from the page alone, so it only has to look like one: a minus somewhere in the old line,
+ * two other letters, and a constant in a place where integrating puts it. This misses real slips such as
+ * y=2x-c, then 2x=y-c.
  */
-const mayTurn = ({ from, to }, letters) => {
-  const variables = letters.filter((name) => !/^[abcgkm]$/.test(name));
-  return !to.continued && from.some(({ latex }) => latex.includes('-')) && variables.length === 2 && variables.every((name) => /^(?:[xytuvrzswphqNPTQ]|\\theta)$/.test(name));
-};
+function mayTurn(name, { from, to }, letters) {
+  const variables = letters.filter((letter) => !/^[abcgkm]$/.test(letter));
+  if (to.continued || variables.length !== 2 || !from.some(({ latex }) => latex.includes('-'))) return false;
+  const others = letters.length > variables.length + 1;
+  return from.some((line) => sidesOf(line).some((side) => termsAnywhere(side).some((term) => isConstantTerm(term, name, { isSide: term === side, others }))));
+}
+/** A side, or the terms of every sum in it. */
+const termsAnywhere = (side) => [side, ...[...nodes(side)].flatMap(({ type, left, right }) => (/^(?:add|subtract)$/.test(type) ? [left, right] : []))];
+/**
+ * x+2c and ke^{-t} have a constant. So does 1-y=kx, where kx is a whole side. In y-kx=4 the k belongs to a
+ * formula, and so it does in mv=-kx, which has other letters like it.
+ */
+function isConstantTerm(term, name, { isSide, others }) {
+  const factors = factorsAbove(term);
+  if (!factors.some((factor) => factor.name === name)) return false;
+  const rest = factors.filter((factor) => factor.name !== name);
+  if (rest.some(({ type, exponent }) => type === 'power' && lettersIn(exponent).size > 0)) return true;
+  return lettersIn(term).size === 1 || (isSide && !others);
+}
+/** What is multiplied together, leaving out what is below a fraction line. */
+function factorsAbove(tree) {
+  const { type, inside, left, right } = withoutBrackets(tree);
+  if (type === 'negate') return factorsAbove(inside);
+  if (type === 'multiply') return [...factorsAbove(left), ...factorsAbove(right)];
+  return type === 'divide' ? factorsAbove(left) : [withoutBrackets(tree)];
+}
 
 /**
  * Whether a constant only stands for a different number now. Null if that can't be tested.

@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use uuid::Uuid;
 
+use crate::files::Files;
 use crate::store::{Edit, Store};
 use crate::{Change, Error, Page, Result};
 
@@ -25,6 +26,7 @@ const GIVE_UP: usize = 20;
 /// If the device is full, changes wait in memory and Nibla keeps trying.
 pub struct Library {
     shared: Arc<Shared>,
+    pub(crate) files: Files,
     saver: Option<JoinHandle<()>>,
 }
 
@@ -71,7 +73,7 @@ impl Library {
         });
         let theirs = shared.clone();
         let saver = std::thread::Builder::new().name("nibla-autosave".into()).spawn(move || theirs.keep_saving())?;
-        Ok(Library { shared, saver: Some(saver) })
+        Ok(Library { shared, files: Files::open(folder.as_ref()), saver: Some(saver) })
     }
 
     pub(crate) fn store(&self) -> MutexGuard<'_, Store> {
