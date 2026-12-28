@@ -7,7 +7,7 @@ import * as v from '../value.mjs';
 import { attempt } from '../attempt.mjs';
 import { lettersIn } from '../read.mjs';
 import { write } from '../write.mjs';
-import { allNodes, isInequality, lastSide, lettersOfAll, nodes, sidesOf, termsOf, withoutBrackets } from './line.mjs';
+import { allNodes, isInequality, lastSide, lettersOfAll, nodes, readLine, sidesOf, termsOf, withoutBrackets } from './line.mjs';
 import { valueOf, workOut } from './numbers.mjs';
 import { solutions } from './points.mjs';
 import { rootsOf, solve } from './solve.mjs';
@@ -17,8 +17,8 @@ const longestFix = 80;
 
 /**
  * { reason, size, parts, fix, alike }. The size is `tiny` when one sign, in either line, or one number in the
- * new line makes the step right, and `big` otherwise. Without a clear cause, the reason is `other` and nothing is
- * pointed at. `alike` is false if the new line has nothing in common with what it should be.
+ * new line makes the step right, and `big` otherwise. An inequality is `big` if it also points the wrong way.
+ * Without a clear cause, the reason is `other` and nothing is pointed at. `alike` is false if the new line has nothing in common with what it should be.
  * `newLineWorks` and `oldLineWorks` tell whether the step would be right with another line there.
  */
 export function explain({ work, general }, step, { newLineWorks, oldLineWorks }) {
@@ -218,15 +218,32 @@ function oneNumberMends(from, to, newLineWorks) {
   return Boolean(attempt(() => {
     const numbers = allNodes(to).filter(({ type }) => type === 'number');
     if (numbers.length > mostNumbers) return false;
-    const letters = [...lettersOfAll(from)];
-    const start = new Map(letters.map((name, i) => [name, v.fromNumber([7, 11, 5, 13][i % 4])]));
-    // Where 2x>6 changes sign is where 2x=6.
-    const equations = from.filter((line) => !line.isExpression).map((line) => ({ ...line, relations: line.relations.map((relation) => ({ ...relation, signs: relation.signs.map(() => '=') })) }));
     // In x=1\lor x=3, for x^2-5x+6=0, only the solution x=2 shows what the 1 should be.
-    const ways = equations.length ? solutions(equations, letters, start).found.map(({ known }) => known).slice(0, 4) : [start];
-    return numbers.some((number) => [...new Set(ways.flatMap((known) => shouldBe(number, to, known, valueOf(lastSide(from[0]), known))))].some((text) => newLineWorks(to.latex.slice(0, number.at[0]) + text + to.latex.slice(number.at[1]))));
+    const ways = [[7, 11, 5, 13], [2, 3, 7, 5]].map((row) => waysToBeTrue(from, row));
+    const powers = new Set(allNodes(to).flatMap(({ type, exponent }) => (type === 'power' ? [...nodes(exponent)] : [])));
+    const works = (latex) => isTrueAt(ways.flat(), from, latex) && (newLineWorks(latex) || !from.some(isInequality));
+    return numbers.some((number) => {
+      const should = powers.has(number) ? otherPowers(number, /-\s*$/.test(to.latex.slice(0, number.at[0]))) : ways[0].flatMap((known) => shouldBe(number, to, known, valueOf(lastSide(from[0]), known)));
+      return [...new Set(should)].some((text) => works(to.latex.slice(0, number.at[0]) + text + to.latex.slice(number.at[1])));
+    });
   }) === true);
 }
+/** Numbers for the letters that make the old lines true. */
+function waysToBeTrue(from, row) {
+  const letters = [...lettersOfAll(from)];
+  const start = new Map(letters.map((name, i) => [name, v.fromNumber(row[i % row.length])]));
+  // Where 2x>6 changes sign is where 2x=6.
+  const equations = from.filter((line) => !line.isExpression).map((line) => ({ ...line, relations: line.relations.map((relation) => ({ ...relation, signs: relation.signs.map(() => '=') })) }));
+  return equations.length ? solutions(equations, letters, start).found.map(({ known }) => known).slice(0, 4) : [start];
+}
+/** A quick test before the real one. It is also all there is for 3e^x+4e^x=7e^x, which the solver can't prove. */
+function isTrueAt(ways, from, latex) {
+  const line = readLine(latex);
+  if (isInequality(line)) return true;
+  return ways.length > 0 && ways.every((known) => workOut(line, known, valueOf(lastSide(from[0]), known))?.true);
+}
+/** e^{6x} that should be e^{5x} or e^{-6x}. An unknown power can't be solved for, so try the small ones. */
+const otherPowers = ({ text }, hasMinus) => [...(hasMinus ? [] : [`{-${text}}`]), ...Array.from({ length: 21 }, (_, n) => `{${n}}`)];
 /** The plain numbers that make one relation of a line true in place of the one it has. */
 function shouldBe(number, line, known, borrowed) {
   const { sides } = line.relations.find((relation) => relation.sides.some((side) => side && [...nodes(side)].includes(number)));

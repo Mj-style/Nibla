@@ -22,7 +22,7 @@ Steps, pages and hints are in the [shared formats](../../../formats/README.md). 
 4. **Look for habits** that are fine but look wrong, such as units (`looksDeliberate` in `quiet.mjs`). Approximations, such as the first terms of a series, are in `series.mjs`.
 5. **Try numbers** (`points.mjs`). Find numbers that make every old line true, then work out the new line with them, exactly. `solve.mjs` may suggest bad numbers, but they are always tested before they count.
 6. **Doubt it.** If the step is right in some sensible region, such as all positive numbers, stay quiet (`rightSomewhere` in `quiet.mjs`).
-7. **Explain** (`explain.mjs`). Turn one sign around, or two, and see whether the line comes right. That gives the `reason`, the `parts` and the `fix`. The `size` is `tiny` if changing one sign, in either line, or one number in the new line makes the step right, and `big` otherwise. A fix is given only if the checker proves it right.
+7. **Explain** (`explain.mjs`). Turn one sign around, or two, and see whether the line comes right. That gives the `reason`, the `parts` and the `fix`. The `size` is `tiny` if changing one sign, in either line, or one number in the new line makes the step right, and `big` otherwise. An inequality with a wrong sign that also points the wrong way is `big`. A fix is given only if the checker proves it right.
 
 `page.mjs` finds the step on a page. It also looks at the rest of the page before it marks anything: a condition such as x > 0, a value worked out elsewhere, or the other answer written further down.
 
