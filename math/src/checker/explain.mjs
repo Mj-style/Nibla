@@ -236,9 +236,10 @@ function waysToBeTrue(from, row) {
   // Where 2x>6 changes sign is where 2x=6.
   const equations = from.filter((line) => !line.isExpression).map((line) => ({ ...line, relations: line.relations.map((relation) => ({ ...relation, signs: relation.signs.map(() => '=') })) }));
   if (!equations.length) return [start];
-  // With a solution missing, a line that loses it would look right.
   const { found, complete } = solutions(equations, letters, start);
-  return complete ? found.map(({ known }) => known).slice(0, 4) : [];
+  // In e^{2x}-3e^x+2=0, the solver may miss a solution, and then a line that loses it looks right. 2^x=8 has only one.
+  const once = letters.every((name) => equations.flatMap(allNodes).filter((node) => node.name === name).length === 1);
+  return complete || once ? found.map(({ known }) => known).slice(0, 4) : [];
 }
 /** A quick test before the real one. It is also all there is for 3e^x+4e^x=7e^x, which the solver can't prove. */
 function isTrueAt(ways, from, latex) {
@@ -253,13 +254,22 @@ function shouldBe(number, line, known, borrowed) {
   const { sides } = line.relations.find((relation) => relation.sides.some((side) => side && [...nodes(side)].includes(number)));
   const i = sides.findIndex((side) => side && [...nodes(side)].includes(number));
   const other = sides[i === 0 ? 1 : i - 1];
-  // For \sqrt{26}, work out the whole root and square it.
-  const root = [...nodes(sides[i])].find(({ type, inside, index }) => type === 'root' && inside === number && (!index || /^\d+$/.test(index.text)));
+  const wantedValue = other ? valueOf(other, known) : borrowed;
+  return (wantedValue ? numbersThatGive(wantedValue, sides[i], number, known) : [])
+    .map((value) => v.asRational(value))
+    .filter((n) => n && n.n >= 0n && (n.d === 1n || line.latex.includes('.')))
+    .map((n) => write(v.fromRational(n)));
+}
+/** What a number inside a tree must be, for the tree to come to `value`. */
+function numbersThatGive(value, tree, number, known) {
+  // For \sqrt{13x}, first work out the whole root, then square it, then find the 13.
+  const root = [...nodes(tree)].find(({ type, inside, index }) => type === 'root' && [...nodes(inside)].includes(number) && (!index || /^\d+$/.test(index.text)));
   const unknown = root ?? number;
-  const values = [valueOf(replaceNode(sides[i], unknown, { type: 'letter', name: wanted, at: unknown.at }), known), other ? valueOf(other, known) : borrowed];
-  if (values.includes(null)) return [];
-  const index = q.rational(BigInt(root ? (root.index?.text ?? 2) : 1));
-  return rootsOf(v.subtract(...values).top, wanted).roots.map((value) => v.asRational(v.power(value, index, () => {}))).filter((n) => n && n.n >= 0n && (n.d === 1n || line.latex.includes('.'))).map((n) => write(v.fromRational(n)));
+  const found = valueOf(replaceNode(tree, unknown, { type: 'letter', name: wanted, at: unknown.at }), known);
+  const answers = found ? rootsOf(v.subtract(found, value).top, wanted).roots : [];
+  if (!root) return answers;
+  const index = q.rational(BigInt(root.index?.text ?? 2));
+  return answers.flatMap((answer) => numbersThatGive(v.power(answer, index, () => {}), root.inside, number, known));
 }
 function replaceNode(tree, old, fresh) {
   if (tree === old) return fresh;
