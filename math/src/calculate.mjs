@@ -10,7 +10,7 @@ import { write, writeMatrix } from './write.mjs';
 import { decimal } from './decimal.mjs';
 import { rowReduce } from './linear.mjs';
 import * as m from './matrix.mjs';
-import { needsCalculus, pickVariable, workOutLine } from './calculus/calculus.mjs';
+import { hasCalculus, needsCalculus, pickVariable, workOutLine } from './calculus/calculus.mjs';
 
 /**
  * Answers one request, or says why it can't. It never throws for bad math.
@@ -57,7 +57,8 @@ function expressionTree(parsed) {
   const waiting = sides.length === 2 && sides[1] === null && signs[0] === '=';
   if (!sides[0]) throw new Problem('unreadable', 'nothing before the =', at);
   if (!waiting && sides.length > 1) throw new Problem('not-an-expression', 'an equation has no single value', at);
-  checkMatrixNames(sides[0]);
+  // RC and Q_0 e^{-t/C} are numbers in a derivative or integral, and matrices are refused there anyway.
+  if (!hasCalculus(sides[0])) checkMatrixNames(sides[0]);
   return sides[0];
 }
 /** The value of a line that is a single expression. */

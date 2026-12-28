@@ -68,6 +68,8 @@ export function needs(tree) {
     }
     if (node.type !== 'function') continue;
     if (node.name === 'ln' || node.name === 'log') require(node.inside, '>');
+    if (node.name === 'log') require(node.base, '>');
+    if (node.name === 'log') require(t.call('ln', node.base), '!=');
     if (node.name === 'tan' || node.name === 'sec') require(t.call('cos', node.inside), '!=');
     if (node.name === 'cot' || node.name === 'csc') require(t.call('sin', node.inside), '!=');
     if (node.name === 'arcsin' || node.name === 'arccos') {
@@ -79,15 +81,19 @@ export function needs(tree) {
 }
 
 const holds = { '!=': (n) => n !== 0, '>': (n) => n > 0, '>=': (n) => n >= 0 };
-/** Whether a need is met at some numbers, or null if it can't be told. Too close to 0 to tell counts as 0. */
+/** Whether a need is met at some numbers, or null if it can't be told, as with 1-tanh(20), which is nearly 0. */
 function isMet({ left, sign }, letters) {
   const { value, error } = workOut(left, letters);
-  return Number.isNaN(value) ? null : holds[sign](Math.abs(value) <= error ? 0 : value);
+  return Number.isNaN(value) || (error > 0 && Math.abs(value) <= error) ? null : holds[sign](value);
 }
 
-/** Where f is 0 or as good as 0 between two numbers. f gives plain numbers. */
-function zerosBetween(f, start, end) {
-  const found = [];
+/**
+ * Where a function is 0 between two numbers, and where it only comes very close, as x^2+10^{-18} does.
+ * `exact` gives { value, error }.
+ */
+function zerosBetween(exact, start, end) {
+  const f = (at) => exact(at).value;
+  const [found, close] = [[], []];
   const steps = 1200;
   const width = (end - start) / steps;
   let [far, near] = [NaN, NaN];
@@ -112,11 +118,14 @@ function zerosBetween(f, start, end) {
         if (Math.abs(f(a)) < Math.abs(f(b))) high = b;
         else low = a;
       }
-      if (Math.abs(f((low + high) / 2)) < 1e-10 * Math.max(1, Math.abs(far), Math.abs(now))) found.push((low + high) / 2);
+      const turn = Math.abs(low + high) < 1e-6 * width ? 0 : (low + high) / 2;
+      const { value, error } = exact(turn);
+      if (Math.abs(value) <= 100 * error) found.push(turn);
+      else if (Math.abs(value) < 1e-6 * Math.max(Math.abs(far), Math.abs(now))) close.push(turn);
     }
     [far, near] = [near, now];
   }
-  return found;
+  return { zeros: found, close };
 }
 const ranges = [30, 1000, 40000];
 
@@ -140,8 +149,8 @@ export function hiddenNeeds(question, answer, samples, gaps) {
     if (need.sign !== '!=' || !gaps(need)) return false;
     return samples.slice(0, 2).some((letters) =>
       names.some((name) => {
-        const f = (value) => workOut(need.left, { ...letters, [name]: value }).value;
-        return ranges.some((range) => zerosBetween(f, -range, range).some((zero) => crosses(letters, name, zero)));
+        const f = (value) => workOut(need.left, { ...letters, [name]: value });
+        return ranges.some((range) => zerosBetween(f, -range, range).zeros.some((zero) => crosses(letters, name, zero)));
       }),
     );
   });
@@ -173,7 +182,9 @@ export function checkEqual(question, answer, x = null, conditions = []) {
       if (!exists(a) || !allMet(conditions, letters)) continue;
       const b = workOut(answer, letters);
       if (!exists(b)) throw unsure('it has no value where the question has one');
-      const verdict = compare(a, b);
+      // A plain number that is 0 as far as we can see, such as sin(pi).
+      const bothZero = constant && b.value === 0 && Math.abs(a.value) <= a.error && a.error < 1e-12;
+      const verdict = bothZero ? 'same' : compare(a, b);
       if (verdict === 'different') throw unsure('the numbers differ');
       if (verdict === 'same') settled.add(place);
     }
@@ -227,31 +238,37 @@ export function area(node, letters = {}, { height = null, pieces = 2 } = {}) {
   if (first === last) return areaUnder(f, first, last);
   const [start, end] = [Math.min(first, last), Math.max(first, last)];
   const { place, range } = walk(start, end);
-  const breaks = new Set();
+  const [breaks, peaks] = [new Set(), new Set()];
   for (const { left } of needs(inside)) {
     if (!t.has(left, variable)) continue;
-    const g = (s) => workOut(left, { ...letters, [variable]: place(s) }).value;
-    for (const zero of zerosBetween(g, ...range)) breaks.add(Math.min(end, Math.max(start, place(zero))));
+    const { zeros, close } = zerosBetween((s) => workOut(left, { ...letters, [variable]: place(s) }), ...range);
+    const within = (s) => Math.min(end, Math.max(start, place(s)));
+    zeros.forEach((zero) => breaks.add(within(zero)));
+    // Not a break, but a peak that adding up could miss, so it gets cut there.
+    close.forEach((s) => peaks.add(within(s)));
   }
-  if (breaks.size > 60) return null;
+  if (breaks.size + peaks.size > 60) return null;
   // The same break can be found twice, a hair apart.
-  const apart = (a, b) => Math.abs(a - b) > 1e-9 * Math.max(1, Math.abs(a));
-  const inOrder = [...breaks].sort((a, b) => a - b).filter((at, i, all) => i === 0 || apart(all[i - 1], at));
-  for (const at of height ? [] : inOrder) {
+  const span = Math.min(1, end - start);
+  const apart = (a, b) => Math.abs(a - b) > 1e-9 * Math.max(span, Math.abs(a));
+  const sorted = (places) => [...places].sort((a, b) => a - b).filter((at, i, all) => i === 0 || apart(all[i - 1], at));
+  const inOrder = sorted([...breaks, ...peaks]);
+  for (const at of height ? [] : sorted(breaks)) {
     for (const side of [-1, 1]) {
       if (side < 0 ? !apart(at, start) : !apart(at, end)) continue;
-      const found = beside(exactly, at, side);
+      const found = beside(exactly, at, side, side < 0 ? at - start : end - at);
       if (found === 'endless') return { endless: true };
       if (found === 'unclear') return null;
     }
   }
   const edges = [start, ...inOrder.filter((at) => apart(at, start) && apart(at, end)), end];
-  const total = { area: 0, size: 0 };
+  const total = { area: 0, size: 0, precision: 0 };
   for (let i = 1; i < edges.length; i++) {
     const piece = areaUnder(f, edges[i - 1], edges[i], pieces);
     if (!piece) return null;
     total.area += piece.area;
     total.size += piece.size;
+    total.precision = Math.max(total.precision, piece.precision);
   }
   return first > last ? { ...total, area: -total.area } : total;
 }
@@ -270,13 +287,22 @@ export function checkArea(node, answer, conditions = [], hasEnd = false) {
       const letters = fill(others, round, signs);
       samples.push(letters);
       if (!allMet(conditions, letters)) continue;
-      const under = area(node, letters);
+      let overflowed = false;
+      const height = (at) => {
+        const { value } = workOut(node.inside, { ...letters, [node.variable]: at });
+        if (Number.isFinite(value)) return value;
+        overflowed = true;
+        return 0;
+      };
+      // e^{-st}e^{2t} is fine far out, but e^{2t} alone is too big for a decimal there.
+      const under = area(node, letters, hasEnd ? { height } : {});
       if (hasEnd && under === null) continue;
       const found = workOut(answer, letters);
       // Something this big or small can't be told by adding up decimals.
       if (others.length && under === null && Math.abs(found.value) > 1e12) continue;
       if (!under || under.endless || !exists(found)) throw unsure('the area does not settle');
-      const verdict = compare({ value: under.area, error: under.size * 1e-9 }, found, under.size);
+      const verdict = compare({ value: under.area, error: under.size * under.precision * 10 }, found, under.size);
+      if (verdict === 'different' && overflowed) continue;
       if (verdict === 'different' || (verdict === 'unclear' && !others.length)) throw unsure('the area differs');
       if (verdict === 'same') settled += 1;
     }
@@ -302,15 +328,44 @@ export function dependsOnLetters({ inside, variable, from, to }) {
   });
 }
 
-/** Why a tree without letters has no value: 'undefined', 'not-real', or null if it has one. */
-export function whyNothing(tree) {
-  if (exists(workOut(tree))) return null;
-  const broken = needs(tree).filter((need) => isMet(need, {}) === false);
-  if (!broken.length) return 'too-big';
-  return broken.every(({ left, sign }) => sign !== '!=' && workOut(left).value < 0) ? 'not-real' : 'undefined';
+/**
+ * The letters that an answer is wrong for when they are 0, though nothing in it shows that. The area under
+ * 2a^2x/(a^2+x^2)^2 from 0 to 1 is 1/(a^2+1), but for a=0 it is 0.
+ */
+export function wrongAtZero(node, answer, conditions) {
+  const others = othersIn([node.inside, node.from, node.to, answer], node.variable);
+  return others.filter((name) => {
+    const letters = { ...fill(others, 0, others.map(() => 1)), [name]: 0 };
+    const found = workOut(answer, letters);
+    if (!exists(found) || conditions.some((need) => isMet(need, letters) === false)) return false;
+    const under = area(node, letters);
+    return !under || under.endless || compare({ value: under.area, error: under.size * under.precision * 10 }, found, under.size) === 'different';
+  });
 }
-/** The same for the parts without letters of a tree that may have some. */
-export function whyNever(tree) {
-  const broken = needs(tree).filter(({ left }) => !lettersIn(left).size).find((need) => isMet(need, {}) === false);
-  return broken && (broken.sign !== '!=' && workOut(broken.left).value < 0 ? 'not-real' : 'undefined');
+
+/** Whether something holds everywhere between two plain limits, as far as 200 places can show. */
+export function holdsBetween(need, node) {
+  const [start, end] = limitsOf(node);
+  if (Number.isNaN(start) || Number.isNaN(end)) return false;
+  const { place, range } = walk(Math.min(start, end), Math.max(start, end));
+  return Array.from({ length: 200 }, (_, i) => range[0] + ((range[1] - range[0]) * (i + 0.5)) / 200).every((s) => isMet(need, { [node.variable]: place(s) }));
+}
+
+/**
+ * Why a tree has no value for any letters: 'undefined', 'not-real', or null if nothing shows that.
+ * `isZero` says for a tree without letters whether it is exactly 0, because decimals can't.
+ */
+export function whyNever(tree, isZero) {
+  for (const need of needs(tree)) {
+    if (lettersIn(need.left).size) continue;
+    const met = isMet(need, {});
+    if (met === false) return need.sign !== '!=' && workOut(need.left).value < 0 ? 'not-real' : 'undefined';
+    if (met === null && need.sign !== '>=' && isZero(need.left)) return 'undefined';
+  }
+  return null;
+}
+/** The same for a tree without letters, where not being able to tell is a problem too. */
+export function whyNothing(tree, isZero) {
+  if (exists(workOut(tree))) return null;
+  return whyNever(tree, isZero) ?? (needs(tree).some((need) => isMet(need, {}) === null) ? 'unsupported' : 'too-big');
 }

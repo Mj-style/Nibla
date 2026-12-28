@@ -119,6 +119,11 @@ function written(terms, variable) {
   if (!terms.length) return t.zero;
   return terms
     .map(({ c, n, u, name, v: wave }) => {
+      // sin(-x) is -sin(x), and cos(-x) is cos(x).
+      if (name && write(wave.slope).startsWith('-')) {
+        wave = { slope: v.negate(wave.slope), start: v.negate(wave.start) };
+        if (name === 'sin') c = v.negate(c);
+      }
       const factors = [asTree(c)];
       if (n) factors.push(t.power(x, t.number(BigInt(n))));
       if (!v.isZero(u.slope) || !v.isZero(u.start)) factors.push(t.power(t.e, straight(u)));

@@ -159,7 +159,7 @@ answers('the constant of integration', [
 answers('the derivative of an area', [
   ['\\frac{d}{dx}\\int_0^x\\sin(t^2)dt', '=\\sin(x^{2})'],
   ['\\frac{d}{dx}\\int_x^{x^2}t^3dt', '=2x^{7}-x^{3}'],
-  ['\\frac{d}{dx}\\int_1^x\\frac1tdt', 'unsupported'],
+  ['\\frac{d}{dx}\\int_1^x\\frac1tdt', '=\\frac{1}{x}', ['x>0']],
 ]);
 answers('reads with care', [
   ['\\int x\\,\\mathrm dx', '=\\frac{x^{2}}{2}+C'],
@@ -178,6 +178,49 @@ answers('reads with care', [
 answers('many derivatives', [
   ['\\frac{d^{10}}{dx^{10}}[e^{x}\\sin(x)]', '=32e^{x}\\cos(x)'],
   ['\\frac{d^{10}}{dx^{10}}x^{10}', '=3628800'],
+]);
+
+answers('no false claim that an area has no end', [
+  ['\\int_0^1\\frac{\\cos(1/x)}{x}dx', 'unsupported'],
+  ['\\int_0^1x^{-0.9999}dx', 'unsupported'],
+  ['\\int_{-10^{-9}}^{10^{-9}}\\frac{1}{x^2+10^{-18}}dx', '=500000000\\pi'],
+  ['\\int_0^2\\frac{1}{x^2-2x+1}dx', 'undefined'],
+  ['\\int_{-1}^1\\frac{1}{x^4+x^2}dx', 'undefined'],
+]);
+answers("a letter that can't be 0, though the answer doesn't show it", [
+  ['\\int_0^1\\frac{a^2x}{(a^2+x^2)^2}dx', '=\\frac{1}{2a^{2}+2}', ['a\\ne0']],
+  ['\\int_0^R\\frac{a^2x}{(a^2+x^2)^2}dx', '=\\frac{1}{2}-\\frac{a^{2}}{2(R^{2}+a^{2})}', ['R^{2}+a^{2}\\ne0', 'a\\ne0']],
+]);
+answers('numbers too close to 0 to tell', [
+  ['\\frac{1}{\\cosh^2(20)-\\sinh^2(20)}', 'unsupported'],
+  ['\\ln(\\cosh(20)-\\sinh(20))', 'unsupported'],
+  ['\\frac{1}{1-\\tanh(20)}', 'unsupported'],
+  ['\\sin(\\pi)', '=0'],
+  ['\\cos^2(\\frac{\\pi}{2})', '=0'],
+  ['\\frac{1}{\\sin(\\pi)}', 'undefined'],
+  ['\\log_1(5)', 'undefined'],
+]);
+answers("nothing taken for granted that isn't needed", [
+  ['\\frac{d}{dx}\\int\\frac{1}{x^2-a}dx', '=\\frac{1}{x^{2}-a}'],
+  ['\\frac{d}{dx}\\int_0^x a^tdt', '=a^{x}'],
+  ['\\int_0^2\\frac{d}{dx}(\\frac{x^2-1}{x-1})dx', '=2'],
+  ['\\int_{-1}^2\\frac{d}{dx}(\\ln x)dx', 'unsupported'],
+]);
+answers('more homework', [
+  ['\\int_0^\\infty e^{-st}e^{2t}dt', '=\\frac{1}{s-2}', ['s-2>0']],
+  ['\\int_0^\\infty e^{-st}e^{2t}\\cos(3t)dt', '=\\frac{s-2}{s^{2}-4s+13}', ['s-2>0']],
+  ['\\int_0^\\infty e^{5t}e^{-3t}dt', 'unsupported'],
+  ['\\frac{d}{dt}(A\\cos(\\omega t+\\phi))', '=-A\\omega\\sin(\\omega t+\\phi)'],
+  ['\\frac{d}{dt}(Q_0e^{-\\frac{t}{RC}})', '=-\\frac{Q_{0}e^{-\\frac{t}{CR}}}{CR}'],
+  ['\\frac{d}{dx}\\int_0^x\\sqrt tdt', '=\\sqrt{x}', ['x>0']],
+  ['\\frac{d}{dx}\\int_{x}^{-1}\\frac1tdt', '=-\\frac{1}{x}', ['x<0']],
+  ['\\frac{d}{dx}\\int_0^x\\frac1tdt', 'unsupported'],
+  ['\\int_0^3\\frac{1}{(x-1)^{2/3}}dx', '=3+3\\sqrt[3]{2}'],
+  ['\\int_1^5\\frac{x}{\\sqrt{x-1}}dx', '=\\frac{28}{3}'],
+  ['\\int x^{-1/3}dx', '=\\frac{3x^{\\frac{2}{3}}}{2}+C'],
+  ['\\int\\frac{x}{\\sqrt{x+1}}dx', '=\\frac{2(x+1)^{\\frac{3}{2}}}{3}-2\\sqrt{x+1}+C'],
+  ['k\\int xdx', '=\\frac{kx^{2}}{2}+C'],
+  ['\\int\\sin(2x)\\cos(3x)dx', '=\\frac{\\cos(x)}{2}-\\frac{\\cos(5x)}{10}+C'],
 ]);
 
 test('differentiates and integrates an expression when asked', () => {

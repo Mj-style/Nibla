@@ -20,6 +20,9 @@ import { workOut } from './numbers.mjs';
 import { write } from './write.mjs';
 
 const isCalculus = (node) => node.type === 'derivative' || node.type === 'integral';
+/** Whether there is a derivative or integral in a tree. */
+export const hasCalculus = (tree) => [...t.nodes(tree)].some(isCalculus);
+/** Whether a tree has those or a function, so that it is worked out here. */
 export const needsCalculus = (tree) => {
   for (const node of t.nodes(tree)) if (node.type === 'function' || isCalculus(node)) return true;
   return false;
@@ -41,7 +44,10 @@ class Conditions {
   found = new Map();
   // What can't be 0 because the same thing with a minus is above 0.
   notZero = new Set();
+  // Every need as it came in, for when the letter in it turns out to be the one of an integral.
+  needs = [];
   add(left, sign) {
+    this.needs.push({ left, sign });
     if (isPositive(left) || (sign === '>=' && isNeverNegative(left))) return;
     left = shortest(left);
     let latex = write(left);
@@ -56,6 +62,22 @@ class Conditions {
     const all = this.found.get(latex) ?? new Set();
     this.found.set(latex, all.add(signs[sign]));
     if (sign === '>') this.notZero.add(flipped);
+  }
+  /** Drops what was found about the letter of a definite integral, which is gone once that is worked out. */
+  leave(node, before) {
+    const found = this.needs.slice(before);
+    const about = found.filter(({ left }) => t.has(left, node.variable));
+    if (!about.length) return;
+    // A single missing point makes no difference to an area.
+    if (!about.every((need) => need.sign === '!=' || check.holdsBetween(need, node))) throw new Problem('unsupported', 'part of the area is missing', node.at);
+    const kept = this.needs.filter((need) => !about.includes(need));
+    this.forget();
+    kept.forEach(({ left, sign }) => this.add(left, sign));
+  }
+  forget() {
+    this.found.clear();
+    this.notZero.clear();
+    this.needs = [];
   }
   get list() {
     return [...this.found].flatMap(([latex, all]) => {
@@ -111,13 +133,19 @@ function settle(answers, test) {
 }
 
 // Letters that could change along with x, so that d/dx of y isn't simply 0. v_0 is a fixed start, but v_1 may not be.
-const mayFollow = (name, x) => name !== x && !/_\{?0/.test(name) && (x === 't' ? /^(?:[fhp-su-zINPQSV]|\\theta|\\phi)$/ : /^[fghu-z]$/).test(name.replace(/_.*/, ''));
+const mayFollow = (name, x) => name !== x && !/_\{?0/.test(name) && (x === 't' ? /^(?:[fhp-su-zINPQSV]|\\theta)$/ : /^[fghu-z]$/).test(name.replace(/_.*/, ''));
 /** Letters that nearly always stand for a fixed number. */
 const isFixed = (name) => /^(?:[a-ckmnABCK]|\\pi)$/.test(name.replace(/_.*/, '')) || /_\{?0/.test(name);
 
+/** Whether something without letters is exactly 0, such as cos(pi/2). */
+const isZero = (tree) => [tree, ...answersFrom(() => engine.simplified(tree))].some((one) => {
+  const value = plainValue(one);
+  return value !== null && v.isZero(value);
+});
+
 /** Refuses something without a value, because its derivative and integral have none either. */
 function mustExist(inside, variable, at) {
-  const problem = check.whyNever(inside);
+  const problem = check.whyNever(inside, isZero);
   if (problem) throw new Problem(problem, 'no value', at);
   if (!check.existsSomewhere(inside, variable)) throw new Problem('unsupported', 'no value anywhere we looked', at);
 }
@@ -146,24 +174,53 @@ function derivative(node, conditions) {
   return inside;
 }
 
+/** The derivative of an integral without limits, which is what was inside it. Null if that isn't what is asked. */
+function derivativeOfIntegral({ inside: bracketed, variable, order }, conditions) {
+  const { type, inside, from, variable: by } = bare(bracketed);
+  if (type !== 'integral' || from || by !== variable || [...t.nodes(inside)].some(isCalculus)) return null;
+  mustExist(inside, variable, inside.at);
+  const checked = settle([inside, ...answersFrom(() => engine.simplified(inside))], (tree) => check.checkEqual(inside, tree, variable));
+  conditions.collect(inside, checked.tree, checked, variable);
+  return order === 1 ? checked.tree : derivative({ inside: checked.tree, variable, order: order - 1 }, conditions);
+}
+
+/**
+ * What must hold for the area under f between two limits to have no break in it, or null if we can't say.
+ * From 1 to x, 1/t needs x>0.
+ */
+function clearOfBreaks({ inside, variable, from, to }) {
+  const risky = check.needs(inside).filter(({ left }) => t.has(left, variable) && !isPositive(left));
+  if (!risky.length) return [];
+  if (!risky.every(({ left }) => left.type === 'letter')) return null;
+  const [fixed, moving] = lettersIn(from).size ? [to, from] : [from, to];
+  const start = lettersIn(fixed).size ? NaN : workOut(fixed).value;
+  if (start > 0) return [{ left: moving, sign: '>' }];
+  if (start < 0 && risky.every(({ sign }) => sign === '!=')) return [{ left: t.negate(moving), sign: '>' }];
+  return start === 0 && risky.every(({ sign }) => sign === '>=') ? [{ left: moving, sign: '>' }] : null;
+}
+const bare = (tree) => (tree.type === 'group' ? bare(tree.inside) : tree);
+
 /**
  * The derivative of the area from a(x) to b(x) under f, which is f(b)b'-f(a)a'. Null unless x is only in the
- * limits and f has no breaks, so that the area always exists.
+ * limits and we know when the area exists.
  */
 function derivativeOfArea({ inside: bracketed, variable, order }, conditions) {
-  let node = bracketed;
-  while (node.type === 'group') node = node.inside;
+  const node = bare(bracketed);
   if (node.type !== 'integral' || !node.from || node.variable === variable || t.has(node.inside, variable)) return null;
   const { inside, from, to } = node;
   const letters = lettersIn([inside, from, to]);
   if ([...letters].some((name) => name !== node.variable && mayFollow(name, variable))) return null;
   if ([...t.nodes(inside), ...t.nodes(from), ...t.nodes(to)].some((part) => isCalculus(part) || part.type === 'infinity')) return null;
-  if (!check.needs(inside).every(({ left }) => isPositive(left)) || !check.existsSomewhere(inside, node.variable)) return null;
+  const wanted = clearOfBreaks(node);
+  if (!wanted || !check.existsSomewhere(inside, node.variable)) return null;
   const edge = (limit) => t.multiply(replaced(inside, node.variable, limit), differentiate(limit, variable));
   const expected = t.subtract(edge(to), edge(from));
   mustExist(t.add(from, to), variable, node.at);
-  const checked = settle([...answersFrom(() => engine.simplified(expected)), expected], (tree) => check.checkEqual(expected, tree, variable));
-  conditions.collect(t.add(from, to), checked.tree, checked, variable);
+  const checked = settle([...answersFrom(() => engine.simplified(expected)), expected], (tree) => check.checkEqual(expected, tree, variable, wanted));
+
+  conditions.collect(t.add(from, to), checked.tree, checked, variable, false);
+  letterNeeds(inside, checked.tree, node.variable).forEach(({ left, sign }) => conditions.add(left, sign));
+  wanted.forEach(({ left, sign }) => conditions.add(left, sign));
   return order === 1 ? checked.tree : derivative({ inside: checked.tree, variable, order: order - 1 }, conditions);
 }
 
@@ -186,6 +243,85 @@ const isWave = (tree) => {
   const inside = new Set(all.filter(({ name }) => name === 'sin' || name === 'cos').map((node) => t.spelled(node.inside)));
   return inside.size > 1 || (inside.size === 1 && (lettersIn(tree).size > 1 || all.some(({ type, base }) => type === 'power' && base.name === 'e')));
 };
+/** The integral of a number times x to a power, such as x/sqrt(x), or none. Compute Engine doesn't know x^{-1/3}. */
+function powerRule({ inside, variable }) {
+  let c = t.one;
+  let power = null;
+  try {
+    const visit = (tree, sign) => {
+      if (tree.type === 'group') visit(tree.inside, sign);
+      else if (!t.has(tree, variable)) c = sign > 0 ? t.multiply(c, tree) : t.divide(c, tree);
+      else if (tree.type === 'multiply' || tree.type === 'divide') {
+        visit(tree.left, sign);
+        visit(tree.right, tree.type === 'divide' ? -sign : sign);
+      } else {
+        if (!['letter', 'power', 'root'].includes(tree.type)) throw new Problem('unsupported', 'not a power');
+        const exponent = tree.type === 'letter' ? t.one : tree.type === 'power' ? tree.exponent : t.divide(t.one, tree.index ?? t.number(2n));
+        const base = tree.type === 'letter' ? tree : bare(tree.base ?? tree.inside);
+        const inner = base.type === 'power' ? t.multiply(exponent, base.exponent) : exponent;
+        const root = base.type === 'power' ? bare(base.base) : base;
+        if (root.type !== 'letter' || lettersIn(inner).size) throw new Problem('unsupported', 'not a power');
+        power = sign > 0 ? (power ? t.add(power, inner) : inner) : t.subtract(power ?? t.zero, inner);
+      }
+    };
+    visit(inside, 1);
+    const next = plainValue(t.add(power, t.one));
+    if (!next || v.isZero(next)) return [];
+    const exponent = read(writeValue(next))[0].sides[0];
+    return [t.divide(t.multiply(c, t.power(t.letter(variable), exponent)), exponent)];
+  } catch (error) {
+    if (error instanceof Problem) return [];
+    throw error;
+  }
+}
+
+/** The straight line ax+b as trees { a, b }, or null if a tree isn't one with plain numbers in it. */
+function asLine(tree, x) {
+  if (!t.has(tree, x) || lettersIn(tree).size > 1) return null;
+  const [slope, start] = [plainValue(differentiate(tree, x)), plainValue(replaced(tree, x, t.zero))];
+  if (!slope || !start || v.isZero(slope) || [slope, start].some((value) => !v.asRational(value))) return null;
+  return { a: read(writeValue(slope))[0].sides[0], b: read(writeValue(start))[0].sides[0] };
+}
+/** Something in x with x=(u-b)/a put in, where u is the line ax+b. It is still called x. */
+const inTermsOf = (line, { a, b }, tree, x) => {
+  const u = t.letter(x);
+  const swap = (node) => {
+    if (node.type !== 'letter' && t.spelled(node) === t.spelled(line)) return u;
+    return node.type === 'letter' && node.name === x ? t.divide(t.subtract(u, b), a) : t.mapParts(node, swap);
+  };
+  return swap(tree);
+};
+
+/** Integrates x/sqrt(x+1) and the like by writing u for what is under the root. */
+function bySubstitution({ inside, variable }) {
+  for (const node of t.nodes(inside)) {
+    const line = node.type === 'root' ? bare(node.inside) : node.type === 'power' ? bare(node.base) : null;
+    const parts = line && line.type !== 'letter' && asLine(line, variable);
+    if (!parts) continue;
+    const easier = { inside: t.divide(inTermsOf(line, parts, inside, variable), parts.a), variable };
+    const found = answersFrom(() => engine.integral({ ...easier, from: null, to: null }));
+    return (found.length ? found : powerRule(easier)).map((tree) => replaced(tree, variable, line));
+  }
+  return [];
+}
+
+/**
+ * The same area, moved so that its break is at 0, where decimals are finest. Beside 1, they are too coarse
+ * for 1/(x-1)^{2/3}. The same integral comes back if it has no single break to move.
+ */
+function centered(node) {
+  const { inside, variable, from, to } = node;
+  const risky = check.needs(inside).map(({ left }) => left).filter((left) => t.has(left, variable) && !isPositive(left));
+  const [line] = risky;
+  const parts = line && line.type !== 'letter' && risky.every((left) => t.spelled(left) === t.spelled(line)) && asLine(line, variable);
+  if (!parts) return node;
+  const moved = (limit) => {
+    const at = t.add(t.multiply(parts.a, limit), parts.b);
+    return limit.type === 'infinity' ? { ...limit, negative: limit.negative !== workOut(parts.a).value < 0 } : canceled(at) ?? at;
+  };
+  return { ...node, inside: t.divide(inTermsOf(line, parts, inside, variable), parts.a), from: moved(from), to: moved(to) };
+}
+
 /** Antiderivatives, from our own method and from Compute Engine. */
 function antiderivatives(node) {
   const bySelf = () => answersFrom(() => ({ answers: [waves.integral(node)] }));
@@ -193,7 +329,11 @@ function antiderivatives(node) {
   const quick = isWave(node.inside) ? bySelf() : [];
   if (quick.length) return quick;
   const found = answersFrom(() => engine.integral({ ...node, from: null, to: null }));
-  return found.length ? found : bySelf();
+  if (found.length) return found;
+  const own = bySelf();
+  if (own.length) return own;
+  const simple = powerRule(node);
+  return simple.length ? simple : bySubstitution(node);
 }
 
 function indefinite({ inside, variable }, conditions) {
@@ -262,7 +402,8 @@ function definite(node, conditions) {
   mustExist(inside, variable, node.at);
   const others = othersIn(node);
   // Before anything else, look for a place in between where the area has no end.
-  const isEndless = !others.length && check.area(node)?.endless;
+  const easier = centered(node);
+  const isEndless = !others.length && check.area(easier)?.endless;
   if (isEndless) throw new Problem('undefined', 'this area has no end', node.at);
   const isFinite = from.type !== 'infinity' && to.type !== 'infinity';
   const faded = isFinite ? null : fading(node);
@@ -273,7 +414,7 @@ function definite(node, conditions) {
   if (!answers.length) {
     const found = askForIntegral(node);
     // Only say that there is no value if our own numbers don't settle either.
-    if (found.endless && !others.length && !check.area(node)) throw new Problem('undefined', 'this area has no end', node.at);
+    if (found.endless && !others.length && !check.area(easier)) throw new Problem('undefined', 'this area has no end', node.at);
     answers = found.answers ?? (isFinite ? betweenLimits(node) : []);
   }
   if (!answers.length) throw new Problem('unsupported', 'no integral found', node.at);
@@ -281,7 +422,9 @@ function definite(node, conditions) {
   const given = [...check.needs(inside), ...check.needs(question)].filter(({ left }) => lettersIn(left).size && !t.has(left, variable));
   const checked = settle(answers, (tree) => {
     const wanted = [...given, ...(faded?.wanted ?? []), ...letterNeeds(tree, t.zero, null)];
-    return { ...check.checkArea(node, tree, wanted, Boolean(faded)), wanted };
+    const { samples } = check.checkArea(easier, tree, wanted, Boolean(faded));
+    const notZero = check.wrongAtZero(node, tree, wanted).map((name) => ({ left: t.letter(name), sign: '!=' }));
+    return { samples, wanted: [...wanted, ...notZero] };
   });
   checked.wanted.forEach(({ left, sign }) => conditions.add(left, sign));
   return checked.tree;
@@ -297,8 +440,8 @@ class Resolver {
     if (node.type === 'matrix' || node.type === 'determinant' || node.type === 'transpose') throw new Problem('unsupported', 'calculus with matrices', node.at);
     try {
       if (node.type === 'derivative') {
-        const area = derivativeOfArea(node, this.conditions);
-        if (area) return area;
+        const short = derivativeOfIntegral(node, this.conditions) ?? derivativeOfArea(node, this.conditions);
+        if (short) return short;
         const before = this.addsConstant;
         const inside = this.resolve(node.inside);
         this.addsConstant = before; // the derivative of C is 0
@@ -306,12 +449,16 @@ class Resolver {
       }
       if (node.type === 'integral') {
         const { variable } = node;
+        const before = this.conditions.needs.length;
         const solved = t.mapParts(node, (part) => this.resolve(part, false));
         const letters = [...lettersIn(solved.inside)];
         if (letters.length && !letters.includes(variable) && !letters.every(isFixed)) {
           throw new Problem('ambiguous', `another letter could depend on ${variable}`, node.at);
         }
-        if (node.from) return definite(solved, this.conditions);
+        if (node.from) {
+          this.conditions.leave(solved, before);
+          return definite(solved, this.conditions);
+        }
         mustExist(solved.inside, variable, node.at);
         if (!free) throw new Problem('unsupported', 'the + C would change along with something else');
         this.addsConstant = true;
@@ -322,7 +469,8 @@ class Resolver {
       throw error;
     }
     const still = { group: () => true, negate: () => true, add: () => true, subtract: () => true };
-    still.multiply = (part) => !lettersIn(part === node.left ? node.right : node.left).size;
+    // k(x^2/2+C) is kx^2/2 plus another constant.
+    still.multiply = (part) => [...lettersIn(part === node.left ? node.right : node.left)].every(isFixed);
     still.divide = (part) => part === node.left && !lettersIn(node.right).size;
     return t.mapParts(node, (part) => this.resolve(part, free && Boolean(still[node.type]?.(part))));
   }
@@ -337,7 +485,7 @@ function mainLetter(tree) {
 /** Tidies up a line whose derivatives and integrals are already worked out. */
 function combine(tree, conditions) {
   if (!lettersIn(tree).size) {
-    const problem = check.whyNothing(tree);
+    const problem = check.whyNothing(tree, isZero);
     if (problem) throw new Problem(problem, 'no value', tree.at);
   }
   const x = mainLetter(tree);
@@ -376,7 +524,7 @@ function roughly(node) {
   if (node.type !== 'integral' || !node.from || othersIn(node).length) return null;
   if ([...t.nodes(node.inside)].some(isCalculus)) return null;
   const [first, second] = [40, 97].map((pieces) => check.area(node, {}, { pieces }));
-  if (!first?.size || !second?.size) return null;
+  if (!first?.size || !second?.size || first.precision > 1e-9 || second.precision > 1e-9) return null;
   const lost = check.area(node, {}, { pieces: 40, height: (at) => workOut(node.inside, { [node.variable]: at }).error });
   if (!lost) return null;
   const slack = Math.abs(first.area) * 1e-9;
@@ -391,17 +539,16 @@ function roughly(node) {
 export function workOutLine(tree) {
   clock.start();
   const resolver = new Resolver();
-  let bare = tree;
-  while (bare.type === 'group') bare = bare.inside;
+  const line = bare(tree);
   let answer;
   try {
-    answer = resolver.resolve(bare);
+    answer = resolver.resolve(line);
   } catch (error) {
-    const close = error instanceof Problem && error.code === 'unsupported' ? roughly(bare) : null;
+    const close = error instanceof Problem && error.code === 'unsupported' ? roughly(line) : null;
     if (close) return { latex: null, approximate: close, decimal: null, assuming: [] };
     throw error;
   }
-  if (!isCalculus(bare)) answer = combine(answer, resolver.conditions);
+  if (!isCalculus(line)) answer = combine(answer, resolver.conditions);
   const assuming = resolver.conditions.list;
   if (!lettersIn(answer).size && !resolver.addsConstant) {
     const value = plainValue(answer);
