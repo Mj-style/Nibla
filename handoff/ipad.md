@@ -1,8 +1,8 @@
-# iPad and Chrome site handoff
+# iPad handoff
 
 **Written:** 2026-12-27 17:15 UTC, by the version 1 thread.
 
-**Works:** see [pull request 1](https://github.com/Mj-style/Nibla/pull/1) for the state of the build. The iPad app and the Chrome site show only their name, version and build code. `docs/install-and-roll-back.md` has the steps for people.
+**Works:** see [pull request 1](https://github.com/Mj-style/Nibla/pull/1) for the state of the build. The iPad app shows only its name, version and build code. The Chrome site is covered in [its own handoff](site.md). `docs/install-and-roll-back.md` has the steps for people.
 
 **How it fits together**
 

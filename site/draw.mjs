@@ -9,7 +9,7 @@ export class CannotOpen extends Error {
 const damaged = () => new CannotOpen("This page is damaged and can't be shown.");
 const needsNewer = () => new CannotOpen("This page needs a newer Nibla.");
 
-const COLOR = /^#[0-9a-f]{8}$/;
+const isColor = (value) => typeof value === "string" && /^#[0-9a-f]{8}$/.test(value);
 const FARTHEST = 1e9;
 const isLength = (value) => Number.isInteger(value) && value > 0 && value <= FARTHEST;
 const isPosition = (value) => Number.isInteger(value) && Math.abs(value) <= FARTHEST;
@@ -35,8 +35,9 @@ export function readPage(text) {
 }
 
 /**
- * Returns `box` (the part of the page to show), `paper`, `items` (back to front) and
- * `notices`, which say in plain words what the viewer had to leave out.
+ * Returns `box` (the part of the page to show, or null for a whiteboard, which has no
+ * edges), `paper`, `items` (back to front) and `notices`, which say in plain words what the
+ * viewer had to leave out.
  */
 export function drawPage(page) {
   const newer = page.version > 1;
@@ -59,6 +60,10 @@ export function drawPage(page) {
     else left[newer ? "unknown" : "damaged"]++;
   }
 
+  // Every typed or calculated line should have an item that places it.
+  const placed = new Set(page.items.map((item) => item?.line));
+  left[newer ? "unknown" : "damaged"] += lines.filter((line) => line?.source !== "handwritten" && !placed.has(line?.id)).length;
+
   const notices = [];
   if (newer) notices.push("This page was saved by a newer Nibla, so it may look different here.");
   if (page.paper.kind === "file") {
@@ -69,8 +74,14 @@ export function drawPage(page) {
   const waiting = hints.filter((hint) => !hint?.dismissed).length;
   if (waiting) notices.push(`This page has ${count(waiting, "hint")}. This viewer doesn't show hints yet.`);
 
-  const box = size ? { x: 0, y: 0, width: points(size.width), height: points(size.height) } : around(items);
-  return { box, paper, items: items.map(({ bounds, ...item }) => item), notices };
+  const conditional = lines.filter((line) => line?.assuming?.length).length;
+  if (conditional) {
+    notices.push(`${count(conditional, "answer")} here ${conditional === 1 ? "is" : "are"} true only under conditions that this viewer doesn't show yet.`);
+  }
+  if (page.bookmark) notices.push(`This page is bookmarked${page.bookmark.note ? `, with the note: ${page.bookmark.note}` : "."}`);
+
+  const box = size ? { x: 0, y: 0, width: points(size.width), height: points(size.height) } : null;
+  return { box, paper, items, notices };
 }
 
 const count = (number, word) => `${number} ${word}${number === 1 ? "" : "s"}`;
@@ -79,11 +90,16 @@ function drawPaper(paper) {
   if (paper?.kind === "file") {
     return Number.isInteger(paper.page) && paper.page > 0 ? { color: "#ffffffff", pattern: "blank" } : null;
   }
-  if (paper?.kind !== "plain" || !COLOR.test(paper.color) || !PATTERNS.includes(paper.pattern)) return null;
-  const { color, pattern, patternColor, spacing } = paper;
-  if (pattern === "blank") return { color, pattern };
-  if (!COLOR.test(patternColor) || !isLength(spacing)) return null;
-  return { color, pattern, patternColor, spacing: points(spacing) };
+  if (paper?.kind !== "plain" || !isColor(paper.color) || !PATTERNS.includes(paper.pattern)) return null;
+  const { color, pattern, patternColor, spacing, margin } = paper;
+  const drawn = { color, pattern };
+  if (margin !== undefined) {
+    if (!isPosition(margin?.x) || !isColor(margin.color)) return null;
+    drawn.margin = { x: points(margin.x), color: margin.color };
+  }
+  if (pattern === "blank") return drawn;
+  if (!isColor(patternColor) || !isLength(spacing)) return null;
+  return { ...drawn, patternColor, spacing: points(spacing) };
 }
 
 /** Turns a first value plus differences into plain values, or null if any of it is wrong. */
@@ -98,7 +114,7 @@ function drawStroke({ tool, color, width, dash, points: channels }) {
   const x = decode(channels?.x, isPosition)?.map(points);
   const y = decode(channels?.y, isPosition)?.map(points);
   if (!x || !y || x.length !== y.length) return null;
-  if (!TOOLS.includes(tool) || !COLOR.test(color) || !isLength(width) || !Object.hasOwn(DASHES, dash)) return null;
+  if (!TOOLS.includes(tool) || !isColor(color) || !isLength(width) || !Object.hasOwn(DASHES, dash)) return null;
 
   let widest = points(width);
   let attributes;
@@ -145,13 +161,10 @@ function outline(x, y, widths) {
 
 function drawMath(line) {
   const { place, reading } = line ?? {};
-  if (!isPosition(place?.x) || !isPosition(place.y) || !isLength(place.size) || !COLOR.test(place.color)) return null;
+  if (!isPosition(place?.x) || !isPosition(place.y) || !isLength(place.size) || !isColor(place.color)) return null;
   if (typeof reading?.latex !== "string") return null;
   const [x, y, size] = [place.x, place.y, place.size].map(points);
-  // Nobody knows how big math is until a browser lays it out. This guess is generous, and
-  // only decides how much of a whiteboard to show.
-  const bounds = { left: x, right: x + size * reading.latex.length * 0.7, top: y - 2 * size, bottom: y + 1.5 * size };
-  return { math: reading.latex, x, y, size, color: place.color, bounds };
+  return { math: reading.latex, x, y, size, color: place.color };
 }
 
 function boundsOf(x, y, extra) {
@@ -160,11 +173,11 @@ function boundsOf(x, y, extra) {
   return { left: least(x) - extra, right: most(x) + extra, top: least(y) - extra, bottom: most(y) + extra };
 }
 
-/** A whiteboard has no edges, so show what's drawn plus a margin. */
-function around(items) {
-  if (items.length === 0) return { x: 0, y: 0, width: 612, height: 792 };
+/** The part of a whiteboard to show: everything drawn, plus a margin. */
+export function around(bounds) {
+  if (bounds.length === 0) return { x: 0, y: 0, width: 612, height: 792 };
   const margin = 36;
-  const edge = (name, pick) => items.reduce((so, { bounds }) => pick(so, bounds[name]), items[0].bounds[name]);
+  const edge = (name, pick) => bounds.reduce((so, one) => pick(so, one[name]), bounds[0][name]);
   const x = edge("left", Math.min) - margin;
   const y = edge("top", Math.min) - margin;
   return { x, y, width: edge("right", Math.max) + margin - x, height: edge("bottom", Math.max) + margin - y };
