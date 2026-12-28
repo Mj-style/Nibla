@@ -45,6 +45,8 @@ A page stores its size, paper, ink, lines of math and hints. It doesn't store it
 - **`size`** is `null` for an endless whiteboard. Positions there can be negative.
 - **`paper`** is either plain (a color and a pattern) or one page of a PDF or image. Files are named by their SHA-256 fingerprint, so a 500-page PDF is stored once, not 500 times.
 - **More templates** should be stored as file paper, one PDF each, so new ones never need a new version.
+- **`margin`** is there only if plain paper has a margin line. It's one line from the top edge to the bottom, in its own color, with its center `x` from the left edge. Draw it over the pattern and under the items. Any pattern may have one, even blank, but an endless whiteboard can't. To change only a color or pattern, edit the paper the page has, or the margin line is lost. New pages get their `paper` from [white paper with blue lines and a red margin](examples/lined-with-margin.json), until the writer picks another default.
+- **Where the pattern sits:** ruled lines are at every multiple of `spacing` from the top, but not on the page's edges. Grid columns do the same from the left, and dots sit where the two would cross. Ruled, grid and margin lines are 0.5 pt thick and dots are 1.5 pt across, until the screen design settles it.
 - **PDF pages** are placed as a reader shows them: cropped to the crop box, rotated, then stretched to fill `size`. This is what makes exported ink line up.
 - **`bookmark`** is there only if the page is bookmarked. Its `note` may be empty.
 - **`items`** are what's drawn, back to front. Version 1 has strokes, and entries that say where each typed or calculated line sits. Images and text boxes will be new kinds of item.
