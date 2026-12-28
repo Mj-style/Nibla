@@ -13,6 +13,7 @@ for (const name of ['empty-whiteboard', 'typed-slip', 'more-slips', 'handwritten
 // Each case breaks a good page in one way and names the complaint it must cause.
 const breaks = [
   ['typed-slip', 'a newer version number', (p) => (p.version = 2), /version/],
+  ['typed-slip', 'a slip size nobody knows', (p) => (p.hints[0].size = 'medium'), /size/],
   ['typed-slip', 'a misspelled field', (p) => (p.lines[0].reeding = 1), /additional/],
   ['typed-slip', 'one id used twice', (p) => (p.lines[1].id = p.lines[0].id), /used twice/],
   ['typed-slip', 'text that is not ASCII', (p) => (p.lines[0].reading.latex = 'x≤2'), /pattern/],

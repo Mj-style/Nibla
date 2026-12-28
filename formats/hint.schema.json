@@ -9,6 +9,7 @@
     "id": { "$ref": "page.schema.json#/$defs/id" },
     "step": { "$ref": "#/$defs/step" },
     "reason": { "$ref": "#/$defs/reason" },
+    "size": { "description": "Tiny when one small fix makes the step right.", "enum": ["tiny", "big"] },
     "parts": {
       "description": "Which parts broke. Empty when the checker can't tell.",
       "type": "array",
