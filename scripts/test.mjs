@@ -224,7 +224,9 @@ const areas = {
       python: version,
       checks: [
         npmTest('math', packages),
-        compare('algebra against SymPy', ['tools/compare_with_sympy.py', '3000']),
+        { name: 'npm run bundle', command: process.execPath, args: ['tools/bundle.mjs'], cwd: 'math', missing: packages },
+        { name: 'npm run test:bundles', command: process.execPath, args: ['tools/test-bundles.mjs', ...nameTests], cwd: 'math', tests: true, missing: packages },
+        compare('algebra against SymPy', ['tools/compare_with_sympy.py', '4000']),
         compare('calculus against SymPy', ['tools/compare_calculus_with_sympy.py', '600']),
       ],
     };

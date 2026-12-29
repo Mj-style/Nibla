@@ -1,0 +1,5 @@
+opensymbolicrules-ts: we could not find this project, so its own license text is missing here.
+Two files in Compute Engine 0.238.0, ecm.ts and siqs.ts, begin with these lines, copied exactly:
+
+Ported from the integer factorization prototype of opensymbolicrules-ts.
+Copyright (c) 2026 opensymbolicrules-ts contributors. MIT License.

@@ -1,0 +1,7 @@
+Smaller things that Compute Engine 0.238.0 says it took from elsewhere. We have not confirmed a
+license for either, and Compute Engine names none.
+
+PCG3D, in random.ts: "Jarzynski & Olano, Hash Functions for GPU Rendering, JCGT 2020, §6.
+Transcribed verbatim from the paper's GLSL listing"
+
+Numbers for the Fresnel integrals, in special-functions.ts: "Coefficients from Cephes"
