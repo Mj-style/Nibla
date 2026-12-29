@@ -16,6 +16,6 @@ pub use error::{Error, Result};
 pub use files::Fingerprint;
 pub use ink::{Channel, Stroke};
 pub use library::{Library, Rejected};
-pub use page::{Change, Entry, List, Page, Place};
+pub use page::{Change, DamagedEntry, Entry, List, Page, Place};
 pub use shelf::{Kind, Listing, PageListing};
 pub use uuid::Uuid;

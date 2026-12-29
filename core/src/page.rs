@@ -86,6 +86,31 @@ impl Entry {
     }
 }
 
+/// An entry that can't be read, because the disk damaged it. It's still in the library,
+/// where nothing that happens to the page erases or replaces it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DamagedEntry {
+    /// `None` if the damage is in the number that says which list it's in.
+    pub list: Option<List>,
+    /// The id it is stored under. `None` if that can't be read either.
+    pub id: Option<Uuid>,
+    /// What is wrong with it.
+    pub why: String,
+    /// The rest is the row as it is on the disk, so that a copy of the page keeps it.
+    pub(crate) stored_list: i64,
+    pub(crate) stored_id: Option<Vec<u8>>,
+    pub(crate) stored_body: Vec<u8>,
+    /// How many good entries of its list come before it.
+    pub(crate) after: usize,
+}
+
+/// The fields of a page itself, when those can't be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DamagedHead {
+    pub why: String,
+    pub stored: Vec<u8>,
+}
+
 /// Where a new entry goes in its list. For items, the end is the front of the drawing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {
@@ -126,6 +151,9 @@ pub struct Page {
     /// too, because this version can't know how they work.
     pub(crate) head: Fields,
     pub(crate) lists: [Vec<Entry>; 3],
+    pub(crate) damaged: Vec<DamagedEntry>,
+    /// If this is set, `head` is only a stand-in.
+    pub(crate) damaged_head: Option<DamagedHead>,
     /// See [`Page::has_unsaved_changes`]. It's never written into the page itself.
     pub(crate) unsaved: bool,
 }
@@ -158,24 +186,17 @@ impl Page {
             return Err(Error::Broken("version 0 doesn't exist".into()));
         }
         if version == VERSION {
-            for field in ["created", "changed"] {
-                number(&head, field)?;
-            }
-            for field in ["size", "paper"] {
-                if !head.contains_key(field) {
-                    return Err(Error::Broken(format!("{field} is missing")));
-                }
-            }
+            check_required(&head)?;
             for list in List::ALL {
                 lists[list as usize] = take_list(&mut head, list)?;
             }
             check_ids(id, &lists)?;
         }
-        Ok(Page { id, version, head, lists, unsaved: false })
+        Ok(Page::from_store(id, version, head, lists))
     }
 
     pub(crate) fn from_store(id: Uuid, version: u64, head: Fields, lists: [Vec<Entry>; 3]) -> Page {
-        Page { id, version, head, lists, unsaved: false }
+        Page { id, version, head, lists, damaged: vec![], damaged_head: None, unsaved: false }
     }
 
     pub fn id(&self) -> Uuid {
@@ -208,12 +229,28 @@ impl Page {
         &self.lists[list as usize]
     }
 
+    /// The entries that can't be read. They're missing from [`Page::list`], so the app
+    /// should tell the writer that something is missing.
+    ///
+    /// Replacing or removing one is rejected with [`Error::Damaged`], so its data stays.
+    pub fn damaged(&self) -> &[DamagedEntry] {
+        &self.damaged
+    }
+
+    /// Why the fields of the page itself, such as its paper, can't be read, if they can't.
+    /// Then the page shows as an endless white one, with all its entries. It still takes
+    /// ink, but its fields can't be set, because that would erase the damaged ones.
+    pub fn damaged_head(&self) -> Option<&str> {
+        self.damaged_head.as_ref().map(|head| head.why.as_str())
+    }
+
     /// A field of the page itself, as JSON.
     pub fn field(&self, name: &str) -> Option<&str> {
         self.head.get(name).map(String::as_str)
     }
 
-    /// The whole page in the shared format.
+    /// The whole page in the shared format. Damaged entries aren't in it, so check
+    /// [`Page::damaged`] and [`Page::damaged_head`] before using it as a backup.
     pub fn to_json(&self) -> String {
         if self.is_newer() {
             return write(&self.head);
@@ -230,6 +267,46 @@ impl Page {
 /// Fields that an edit may not touch: they identify the page, or the library keeps them.
 pub(crate) fn is_fixed(field: &str) -> bool {
     ["format", "version", "id", "created", "changed", "items", "lines", "hints"].contains(&field)
+}
+
+/// The fields that every page of this version has, apart from its lists.
+fn check_required(head: &Fields) -> Result<()> {
+    for field in ["created", "changed"] {
+        number(head, field)?;
+    }
+    for field in ["size", "paper"] {
+        if !head.contains_key(field) {
+            return Err(Error::Broken(format!("{field} is missing")));
+        }
+    }
+    Ok(())
+}
+
+/// Reads the head of a stored page of this version. Everything the library stores passes
+/// these checks, so if one fails, the disk damaged the head.
+pub(crate) fn stored_head(json: &str, id: Uuid, version: u64) -> Result<Fields> {
+    let damaged = |why: String| Error::Damaged(format!("the page's own fields: {why}"));
+    let head = fields(json).map_err(|error| damaged(error.to_string()))?;
+    if head.get("format").map(String::as_str) != Some("\"nibla.page\"") {
+        return Err(damaged("the format is wrong".into()));
+    }
+    if number(&head, "version") != Ok(version) {
+        return Err(damaged("the version is wrong".into()));
+    }
+    if head.get("id").and_then(|id| parse_id(id)) != Some(id) {
+        return Err(damaged("the id is wrong".into()));
+    }
+    check_required(&head).map_err(|error| damaged(error.to_string()))?;
+    Ok(head)
+}
+
+/// What a page shows when its own fields are damaged: endless white paper, because ink
+/// anywhere fits on that.
+pub(crate) fn stand_in_head(id: Uuid, changed: i64) -> Result<Fields> {
+    let paper = r##"{"kind":"plain","color":"#ffffffff","pattern":"blank"}"##;
+    fields(&format!(
+        r#"{{"format":"nibla.page","version":{VERSION},"id":"{id}","created":{changed},"changed":{changed},"size":null,"paper":{paper}}}"#
+    ))
 }
 
 fn take_list(head: &mut Fields, list: List) -> Result<Vec<Entry>> {
