@@ -38,6 +38,9 @@
 **What the iPad app must do**
 
 - Send each stroke when the pen lifts. If a stroke takes longer than a second, send what there is, then `Replace` it every second. Otherwise a long stroke could be lost.
+- Send that `Replace` alone, in its own `change`. Only then can it take the place of an older one that is still waiting, and only if that is the newest change waiting for the page. Everything else waits one by one, so on a full device it uses more and more memory.
+- When ink moves from one stroke to another, put both in one `change`, so they're saved together.
+- A new page where two entries share an id is refused, unless they are a typed line and the item that draws it. A page stored that way earlier still opens.
 - Call `save` when the app goes to the background, inside an iOS background task so that iOS doesn't pause it halfway.
 - Never save the path that `file` gives. iOS can move the app's folder between launches, so ask again each time.
 - Call everything except `change` off the main thread. Only `change` never waits for the disk.

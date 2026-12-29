@@ -1,7 +1,7 @@
 //! A page in memory. Everything on it is kept as the JSON text it came with, so
 //! fields this version doesn't know are saved back exactly as they were.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -16,6 +16,9 @@ use crate::{Error, Result};
 /// Newer pages are stored whole, not as rows. So when this number goes up, add an
 /// upgrade in `store.rs` that splits those pages, or they'll look empty.
 pub(crate) const VERSION: u64 = 1;
+
+/// Above 2^53, JavaScript can't hold whole numbers exactly, so the format stops there.
+pub(crate) const LARGEST_NUMBER: u64 = 9_007_199_254_740_991;
 
 /// Field names, each with its value as JSON text.
 type Fields = BTreeMap<String, String>;
@@ -159,6 +162,7 @@ impl Page {
             for list in List::ALL {
                 lists[list as usize] = take_list(&mut head, list)?;
             }
+            check_ids(id, &lists)?;
         }
         Ok(Page { id, version, head, lists })
     }
@@ -223,16 +227,46 @@ fn take_list(head: &mut Fields, list: List) -> Result<Vec<Entry>> {
     Ok(entries)
 }
 
+/// Refuses a page where two lists hold the same id, or an entry has the page's own id.
+/// The library rejects every change to such an entry, so its ink could never be edited.
+fn check_ids(page: Uuid, lists: &[Vec<Entry>; 3]) -> Result<()> {
+    let mut seen: HashMap<Uuid, Vec<(List, &Entry)>> = HashMap::new();
+    for list in List::ALL {
+        for entry in &lists[list as usize] {
+            let Some(id) = entry.id() else { continue };
+            if id == page {
+                return Err(Error::Broken(format!("{} holds {id}, the page's own id", list.name())));
+            }
+            let others = seen.entry(id).or_default();
+            for (other_list, other) in others.iter() {
+                if !may_share_id((*other_list, other), (list, entry)) {
+                    return Err(Error::Broken(format!("{} and {} both hold {id}", other_list.name(), list.name())));
+                }
+            }
+            others.push((list, entry));
+        }
+    }
+    Ok(())
+}
+
+/// Nothing on a page shares an id, except a typed line and the item that draws it.
+pub(crate) fn may_share_id(one: (List, &Entry), other: (List, &Entry)) -> bool {
+    match (one, other) {
+        ((List::Items, item), (List::Lines, _)) => item.kind() == Some("line"),
+        ((List::Lines, _), (List::Items, item)) => item.kind() == Some("line"),
+        _ => false,
+    }
+}
+
 pub(crate) fn number(head: &Fields, field: &str) -> Result<u64> {
     // JSON has one kind of number, so 1.0 is a whole number too.
     let whole = head.get(field).map(|json| match json.split_once('.') {
         Some((whole, zeros)) if zeros.chars().all(|digit| digit == '0') => whole,
         _ => json,
     });
-    // Above 2^53, JavaScript can't hold whole numbers exactly, so the format stops there.
     whole
         .and_then(|text| text.parse().ok())
-        .filter(|n| *n <= 9_007_199_254_740_991)
+        .filter(|n| *n <= LARGEST_NUMBER)
         .ok_or_else(|| Error::Broken(format!("{field} is not a whole number")))
 }
 
