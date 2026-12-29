@@ -14,6 +14,7 @@ To test the formats: `npm ci && npm test`. To check your own page: `node validat
 
 - `validate.mjs` finds mistakes in how a page or hint is put together, such as a hint that leaves out a line it depends on. It doesn't redo any math.
 - `proof.mjs` redoes the math in a hint's proof, and rejects the `unsure` cases below. **The math team must run every hint its checker makes through both.**
+- `derivative.mjs` finds derivatives and small changes such as `dx`, however they are written. The step checker and `proof.mjs` share it.
 
 ## Rules for all three
 
@@ -166,7 +167,7 @@ One false alarm costs more trust than one missed slip, so the checker stays quie
 | The new line has a variable that `from` doesn't | `2x+6=10`, then `y=x+1` |
 | The new line loses a variable. This is fine when `from` has several lines or a system | `y=2x+3`, then `x=0` for an intercept. `x^{2}+1`, then `=2^{2}+1` |
 | The new line swaps two variables | `y=2x+3`, then `x=2y+3` for an inverse |
-| Any line has a derivative, integral, limit or cross product. Versions 33 to 36 will add these | `y=x^{2}`, then `\frac{dy}{dx}=2x` |
+| Any line has a derivative, integral, limit or cross product. Versions 33 to 36 will add these | `y=x^{2}`, then `\frac{dy}{dx}=2x`. `d(x^{2})`, then `=2x\,d x`. But `d(x+1)` is a product |
 | The page defines a variable in the step, but `follows` doesn't name that line | `a=5` higher up |
 | A side has no real value, such as division by zero. Use complex numbers only if the work has an i | `x^{3}=8` has complex roots, so ignore them |
 | The numbers can't be written exactly | A solution of `x^{5}-x-1=0` |

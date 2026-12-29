@@ -2,7 +2,8 @@
 // README says must be `unsure`. Every checker's hints must pass this.
 // It is a test tool, not the checker: it can't find slips, only confirm them.
 import { ComputeEngine } from '@cortex-js/compute-engine';
-import { definedName, isBare, isContinued, isStatement, readLine, tokens } from './latex.mjs';
+import { hasDerivative } from './derivative.mjs';
+import { definedName, isBare, isContinued, isStatement, readLine } from './latex.mjs';
 
 // 100 digits, so rounding can't be mistaken for a real difference.
 const engine = new ComputeEngine();
@@ -11,154 +12,6 @@ engine.tolerance = 1e-60;
 
 const notYet = /\\partial|\\over(?![a-zA-Z])|\\int|\\iint|\\oint|\\lim|'|\\nabla|\\approx|\\times/;
 const functions = new Set(['f', 'g', 'h', 'y', 'F', 'G', 'H']);
-
-/**
- * Every Greek letter the math reader knows (`greek` in math/src/read.mjs), and a few more. A test compares the
- * two. \pi isn't here, because d\pi is a circle's edge.
- */
-export const greek =
-  /^\\(?:var[a-zA-Z]+|alpha|beta|gamma|delta|epsilon|zeta|eta|theta|iota|kappa|lambda|mu|nu|xi|omicron|rho|sigma|tau|upsilon|phi|chi|psi|omega|Gamma|Delta|Theta|Lambda|Xi|Pi|Sigma|Upsilon|Phi|Psi|Omega|ell|hbar)$/;
-
-const space = /^(?:\s|~|\\[,:;!> ]|\\(?:left|right|q?quad|(?:thin|med|thick)space|(?:display|text)style|[bB]igg?[lr]?))$/;
-const fonts = 'mathrm|mathit|mathbf|mathsf|mathnormal|text|textrm|textit|operatorname|boldsymbol|bm|rm|it';
-
-/** The symbols of a line, without spaces, fonts and \left and \right. \mathrm{d}, {d} and \differentialD are a d. */
-function symbolsOf(latex) {
-  const plainD = latex.replace(new RegExp(`\\\\(?:${fonts})\\s*\\{\\s*d\\s*\\}|\\\\differentialD(?![a-zA-Z])`, 'g'), ' d ');
-  const plainText = plainD.replace(new RegExp(`\\\\(?:${fonts})(?![a-zA-Z])`, 'g'), ' ');
-  return tokens(plainText).filter((token) => !space.test(token));
-}
-
-/** The same symbols without braces, except those around a power or a subscript. */
-function withoutBraces(symbols) {
-  const found = [];
-  const kept = [];
-  for (let i = 0; i < symbols.length; i++) {
-    if (symbols[i] === '{') {
-      kept.push(/^[_^]$/.test(symbols[i - 1] ?? ''));
-      if (kept.at(-1)) {
-        found.push('{');
-      }
-    } else if (symbols[i] === '}') {
-      if (kept.pop()) {
-        found.push('}');
-      }
-    } else {
-      found.push(symbols[i]);
-    }
-  }
-  return found;
-}
-
-/** Where the power after a d ends, so that d^{2}y is read like dy. Without a power, that is right after the d. */
-function afterPower(symbols, at) {
-  if (symbols[at] !== '^') {
-    return at;
-  }
-  if (symbols[at + 1] === '{') {
-    return symbols.indexOf('}', at) + 1;
-  }
-  return at + 2;
-}
-
-/**
- * Whether a small change, such as dx, d\lambda, d^{2}y or d(x^{2}), is somewhere in these symbols, which have no
- * braces. Any d counts, unless it ends there or a sign, a number, a subscript or another power comes after it.
- */
-function hasChange(symbols) {
-  const notChanged = /^(?:[-+*\/=<>,_^\d.)\]]|\\(?:cdot|div|pm|leq?|geq?|neq?|lor|\\|\}))$/;
-  for (let i = 0; i < symbols.length; i++) {
-    if (symbols[i] === 'd') {
-      const next = symbols[afterPower(symbols, i + 1)];
-      if (next !== undefined && !notChanged.test(next)) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-/** The symbols of one part of a fraction, from `start`: everything in a pair of braces, or one symbol. */
-function partFrom(symbols, start) {
-  let depth = 0;
-  for (let i = start; i < symbols.length; i++) {
-    if (symbols[i] === '{') {
-      depth += 1;
-    } else if (symbols[i] === '}') {
-      depth -= 1;
-    }
-    if (depth === 0) {
-      return symbols.slice(start, i + 1);
-    }
-  }
-  return symbols.slice(start);
-}
-
-/** The symbols on one side of a slash. `direction` is -1 for what is before it and 1 for what is after. It ends at the next + or = or bracket. */
-function besideSlash(symbols, slash, direction) {
-  const found = [];
-  let depth = 0;
-  for (let i = slash + direction; i >= 0 && i < symbols.length; i += direction) {
-    const symbol = symbols[i];
-    if (depth === 0 && /^(?:[-+=<>]|\\(?:pm|leq?|geq?|neq?|lor|\\))$/.test(symbol)) {
-      break;
-    }
-    if (/^[([{]$/.test(symbol)) {
-      depth += direction;
-    } else if (/^[)\]}]$/.test(symbol)) {
-      depth -= direction;
-    }
-    if (depth < 0) {
-      break;
-    }
-    found.push(symbol);
-  }
-  if (direction === -1) {
-    found.reverse();
-  }
-  return found;
-}
-
-/**
- * Whether a line has a derivative, or a small change such as the dx in y\,dy=2x\,dx.
- *
- * A d is often just a letter, for a distance or a difference: \frac{d}{4} is a quarter of it. The checker
- * reads dx as a small change everywhere, but d(x+1) and d^{2}x are products. Those are a derivative only
- * in a fraction with a d first or a small change above, and a small change below, as in \frac{d}{d(x^{2})}.
- * If in doubt the answer is yes: a good hint that is refused does no harm, but a false one that passes does.
- */
-function hasDerivative(latex) {
-  const symbols = symbolsOf(latex);
-  for (let i = 0; i < symbols.length; i++) {
-    if (symbols[i] === 'd') {
-      let next = i + 1;
-      // d{x} and d{}x are dx too.
-      while (symbols[next] === '{' || (symbols[next] === '}' && symbols[next - 1] === '{')) {
-        next += 1;
-      }
-      if (/^[a-zA-Z]$/.test(symbols[next] ?? '') || greek.test(symbols[next] ?? '')) {
-        return true;
-      }
-    }
-    let above = null;
-    let below = null;
-    if (/^\\[a-z]*frac$/.test(symbols[i])) {
-      above = partFrom(symbols, i + 1);
-      below = partFrom(symbols, i + 1 + above.length);
-    } else if (/^(?:\/|\\div)$/.test(symbols[i])) {
-      above = besideSlash(symbols, i, -1);
-      below = besideSlash(symbols, i, 1);
-    }
-    if (above && hasChange(withoutBraces(below))) {
-      const top = withoutBraces(above);
-      const startsWithD = /^[-+([]*d/.test(top.join(''));
-      if (startsWithD || hasChange(top)) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
 
 function parse(latex) {
   const parsed = engine.parse(latex);
@@ -204,14 +57,20 @@ const asWritten = (latex) => engine.parse(latex, { form: 'raw' });
 const lettersAsWritten = (latex) =>
   asWritten(latex).unknowns.filter((letter) => !(functions.has(letter) && new RegExp(`(?<![a-zA-Z\\\\])${letter}\\s*\\(`).test(latex)));
 
-/** Refuses numbers that make something below a fraction line zero, even if the engine would cancel it. */
-function checkFractions(latex, values) {
+/**
+ * Refuses numbers for which part of a line has no real value, even if the engine would cancel that part:
+ * something below a fraction line that is zero, or a root such as the one in (\sqrt{x})^{2} at x=-1.
+ */
+function checkEveryPart(latex, values) {
   for (const part of partsOf(asWritten(latex))) {
     if (part.operator === 'Divide') {
       const below = part.ops[1].canonical.subs(values).latex;
       if (difference(below, '0') === 0) {
         throw new Error(`${latex} is not a real number, because it divides by zero`);
       }
+    } else if (/^(?:Sqrt|Root|Power)$/.test(part.operator)) {
+      // This throws if the part isn't a real number. An odd root of a negative number is real.
+      difference(part.canonical.subs(values).latex, '0');
     }
   }
 }
@@ -272,7 +131,7 @@ export function proofProblems({ step, proof }) {
     const work = (side) => {
       const parsed = read(side);
       for (const v of lettersIn(side)) if (!(v in values)) throw new Error(`no value for ${v}`);
-      checkFractions(plain(side, calls), values);
+      checkEveryPart(plain(side, calls), values);
       const { latex } = parsed.subs(values);
       difference(latex, '0');
       return latex;

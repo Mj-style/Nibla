@@ -333,7 +333,31 @@ const quiet = {
     ['\\frac{y^{2}}{2}=x+c', 'y^{2}=2x+c'],
     ['x^{2}+2C_{1}x', '=x^{2}+C_{1}x'],
   ],
-  'differentials': [['ydy=xdx', 'ydy=dx']],
+  'differentials': [
+    ['ydy=xdx', 'ydy=dx'],
+    // Right and wrong steps, in every way of writing them that the proof checker knows.
+    ['d(x^{2})', '=2x d x'],
+    ['d(x^{2})', '=2x\\,d x'],
+    ['d(x^{2})', '=3x\\,d x'],
+    ['d(x^{2})', '=2x{d}x'],
+    ['d(x^{2})', '=2x{d}{x}'],
+    ['d(x^{2})', '=2x\\,d(x)'],
+    ['d(x^{2})', '=2x\\mathrm{d} x'],
+    ['x^{2}{d}x', '=3x^{2}{d}x'],
+    ['\\frac{{d}}{{d}x}(x^{2}+x)', '=2x+\\frac{{d}}{{d}x}x'],
+    ['\\frac{{d}}{{d}x}(x^{2}+x)', '=3x+\\frac{{d}}{{d}x}x'],
+    ['\\frac{3d}{dx}x^{2}', '=5x\\frac{d}{d}'],
+    ['\\frac{2d}{d(x)}x^{2}', '=\\frac{4d}{d}x'],
+    ['(d(x))^{-1}d(x^{2})', '=2x\\frac{d}{d}'],
+    ['\\int 2x d x', '=x^{2}+d'],
+    ['\\partial x+x', '=3\\partial x+x'],
+    ['x d t=2t d t', 'x d t=3t d t'],
+    ['\\lambda d\\lambda', '=2\\lambda d\\lambda'],
+    ['d(x^{2}+1)', '=d(x^{2})'],
+    ['d(3x+1)', '=d(3x)'],
+    ['2x+6=10', '2x=16', { earlier: ['2x\\,d x+6d x=10d x'] }],
+    ['x^{2}=4', 'x=3', { beside: ['x\\,d x=2d x'] }],
+  ],
   'a finished answer, then something else': [
     ['x=3', 'x=5', { earlier: ['x^{2}-8x+15=0'] }],
     ['x=3', 'x=5'],
@@ -632,6 +656,22 @@ for (const [why, steps] of Object.entries(quiet)) {
   }
 }
 
+
+// A d is often a plain letter, for a distance or a difference. Those slips still get a mark.
+for (const [from, to] of [
+  ['2d+3d', '=6d'],
+  ['d(b+c)', '=bd+c'],
+  ['\\frac{d}{4}+3=7', 'd+3=28'],
+  ['d=mx+b', 'x=\\frac{d}{m}-b'],
+  ['\\frac{3}{d}x+\\frac{3}{d}x', '=\\frac{9}{d}x'],
+  ['\\sqrt{d}x+\\sqrt{d}x', '=3\\sqrt{d}x'],
+  ['3v_{d}t+v_{d}t', '=5v_{d}t'],
+]) {
+  test(`a plain d still gets a mark: ${title(from, to)}`, () => {
+    const step = stepOf(from, to);
+    assert.equal(verdict(step).verdict, 'slip');
+  });
+}
 
 // Being quiet could also mean that the check gave up, so these ask the rule itself.
 for (const [from, to] of quiet['the first terms of a series']) {
