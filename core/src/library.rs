@@ -1,7 +1,7 @@
 //! Autosave. Changes are saved on a thread of their own, so the pen never
 //! waits for the disk.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -50,8 +50,11 @@ struct Shared {
 struct Queue {
     /// Edits stay here, in order, until they're on the disk.
     waiting: VecDeque<Arc<Edit>>,
-    /// Counts every edit ever sent. The newest edit has this number.
+    /// Counts every edit ever sent. No waiting edit has a higher number.
     sent: u64,
+    /// The saver is writing the edits up to this number right now, so they can't be
+    /// touched. 0 when it isn't writing.
+    saving_through: u64,
     /// Counts failed attempts, so that `save` can tell when one fails.
     failures: u64,
     /// The newest edit that existed when the last failed attempt began.
@@ -61,6 +64,103 @@ struct Queue {
     hurry: bool,
     closing: bool,
     rejected: Vec<Rejected>,
+}
+
+impl Queue {
+    /// Puts an edit at the end, or in the place of an older copy of the same entry.
+    /// Without this, rewriting one stroke on a full device would fill up the memory.
+    fn add(&mut self, mut edit: Edit) {
+        self.sent += 1;
+        edit.number = self.sent;
+        match self.older_copy(&edit) {
+            Some(i) if edit.may_take_over(&self.waiting[i]) => self.waiting[i] = take_over(&self.waiting[i], edit),
+            _ => self.waiting.push_back(Arc::new(edit)),
+        }
+    }
+
+    /// Finds a waiting edit that only replaces the same entry as this one.
+    ///
+    /// It must be the newest edit waiting for that page. If the new edit moved ahead of
+    /// any other, ink could be lost: when ink goes from one stroke to another, the stroke
+    /// that gives it away must never be saved before the one that gets it.
+    fn older_copy(&self, edit: &Edit) -> Option<usize> {
+        edit.replaces.as_ref()?;
+        let i = self.waiting.iter().rposition(|waiting| waiting.page == edit.page)?;
+        let older = &self.waiting[i];
+        if older.number > self.saving_through && older.replaces == edit.replaces { Some(i) } else { None }
+    }
+
+    fn older_copy_of(&self, edit: &Edit) -> Option<Arc<Edit>> {
+        self.older_copy(edit).map(|i| self.waiting[i].clone())
+    }
+
+    /// Everything waiting is saved in one go, so a slow disk can't fall behind.
+    fn start_batch(&mut self) -> Vec<Arc<Edit>> {
+        self.saving_through = self.sent;
+        self.waiting.iter().cloned().collect()
+    }
+
+    /// Edits that could merge once it's known whether their strokes are broken.
+    fn unchecked_copies(&self) -> Vec<Arc<Edit>> {
+        let mut newest: HashMap<Uuid, &Arc<Edit>> = HashMap::new();
+        let mut unchecked = vec![];
+        for edit in &self.waiting {
+            match newest.insert(edit.page, edit) {
+                Some(older) if edit.replaces.is_some() && edit.replaces == older.replaces => {
+                    unchecked.push(older.clone());
+                    unchecked.push(edit.clone());
+                }
+                _ => {}
+            }
+        }
+        unchecked
+    }
+
+    /// `tried` is the newest edit that existed when the batch was started.
+    fn end_batch(&mut self, outcome: Outcome, tried: u64) {
+        self.waiting.retain(|edit| !outcome.finished.contains(&edit.number));
+        self.rejected.extend(outcome.rejected);
+        self.saving_through = 0;
+        if outcome.trouble.is_some() {
+            self.failures += 1;
+            self.failed_through = tried;
+            self.merge_copies();
+        }
+        self.trouble = outcome.trouble;
+    }
+
+    /// Edits that arrived during a save couldn't merge with the ones being written. If
+    /// the save failed, they can now. Otherwise each failed try would leave a copy behind.
+    fn merge_copies(&mut self) {
+        // Where the newest edit of each page is in `kept`.
+        let mut newest: HashMap<Uuid, usize> = HashMap::new();
+        let mut kept: VecDeque<Arc<Edit>> = VecDeque::new();
+        for edit in std::mem::take(&mut self.waiting) {
+            let page = edit.page;
+            match newest.get(&page) {
+                Some(&i) if edit.may_take_over(&kept[i]) => match Arc::try_unwrap(edit) {
+                    Ok(edit) => kept[i] = take_over(&kept[i], edit),
+                    // Someone still holds it, so it stays as it is until the next try.
+                    Err(edit) => {
+                        newest.insert(page, kept.len());
+                        kept.push_back(edit);
+                    }
+                },
+                _ => {
+                    newest.insert(page, kept.len());
+                    kept.push_back(edit);
+                }
+            }
+        }
+        self.waiting = kept;
+    }
+}
+
+/// The new edit gets the old one's number too, so the numbers stay in order and `save`
+/// still waits for it.
+fn take_over(older: &Edit, mut newer: Edit) -> Arc<Edit> {
+    newer.number = older.number;
+    Arc::new(newer)
 }
 
 impl Library {
@@ -94,11 +194,23 @@ impl Library {
     }
 
     /// Changes a page. Returns at once, before anything is saved.
+    ///
+    /// A `Replace` sent by itself takes the place of an older one of the same entry, if
+    /// that is the newest change waiting for the page. So rewriting a stroke on a full
+    /// device doesn't fill up the memory. Changes that must be saved together belong in
+    /// one call.
     pub fn change(&self, page: Uuid, changes: Vec<Change>) {
-        let mut queue = self.shared.queue();
-        queue.sent += 1;
-        let number = queue.sent;
-        queue.waiting.push_back(Arc::new(Edit { number, page, changes }));
+        let edit = Edit::new(page, changes);
+        let older = self.shared.queue().older_copy_of(&edit);
+        if let Some(older) = older {
+            // A broken stroke may not take a good one's place, or hide that an older one is
+            // broken. Checking a long stroke is slow, so it's only done when it's needed, and
+            // never while holding the queue. The answers are remembered in the edits.
+            if older.is_sound() {
+                edit.is_sound();
+            }
+        }
+        self.shared.queue().add(edit);
         self.shared.news.notify_all();
     }
 
@@ -127,7 +239,8 @@ impl Library {
         self.shared.queue().trouble.clone()
     }
 
-    /// Hands over the changes that couldn't be made since the last call.
+    /// Hands over the changes that couldn't be made since the last call. If an entry was
+    /// replaced several times while waiting, only its newest copy may be here.
     pub fn take_rejected(&self) -> Vec<Rejected> {
         std::mem::take(&mut self.shared.queue().rejected)
     }
@@ -170,20 +283,18 @@ impl Shared {
             }
             queue.hurry = false;
             let tried = queue.sent;
-            // Everything waiting is saved in one go, so a slow disk can't fall behind.
-            let batch: Vec<Arc<Edit>> = queue.waiting.iter().cloned().collect();
+            let batch = queue.start_batch();
             drop(queue);
 
             let outcome = self.save_batch(&batch);
+            // It may hold old copies of ink, so don't keep it during the pause below.
+            drop(batch);
+            if outcome.trouble.is_some() {
+                self.check_copies();
+            }
 
             let mut queue = self.queue();
-            queue.waiting.retain(|edit| !outcome.finished.contains(&edit.number));
-            queue.rejected.extend(outcome.rejected);
-            if outcome.trouble.is_some() {
-                queue.failures += 1;
-                queue.failed_through = tried;
-            }
-            queue.trouble = outcome.trouble;
+            queue.end_batch(outcome, tried);
             self.news.notify_all();
             if queue.trouble.is_some() {
                 if queue.closing && queue.sent == tried {
@@ -191,6 +302,14 @@ impl Shared {
                 }
                 let _ = self.news.wait_timeout_while(queue, RETRY, |q| !q.hurry && !q.closing);
             }
+        }
+    }
+
+    /// Finds out which waiting copies are broken, without holding the queue meanwhile.
+    fn check_copies(&self) {
+        let unchecked = self.queue().unchecked_copies();
+        for edit in unchecked {
+            edit.is_sound();
         }
     }
 
@@ -389,7 +508,7 @@ mod tests {
         // Holding the store stops the saver after it has taken its batch.
         let store = library.shared.store();
         library.change(bad, vec![Change::Set { field: "bookmark".into(), json: None }]);
-        std::thread::sleep(Duration::from_millis(100));
+        wait_until_taken(&library);
         write_some(&library, good.id());
         library.shared.queue().closing = true;
         drop(store);
@@ -405,7 +524,7 @@ mod tests {
         damage(&folder, bad);
         let store = library.shared.store();
         library.change(bad, vec![Change::Set { field: "bookmark".into(), json: None }]);
-        std::thread::sleep(Duration::from_millis(100));
+        wait_until_taken(&library);
         write_some(&library, good.id());
         std::thread::scope(|scope| {
             let saving = scope.spawn(|| library.save());
@@ -464,6 +583,430 @@ mod tests {
         library.save().unwrap();
         assert_eq!(library.trouble(), None);
         assert_eq!(count(&library, page), 2);
+    }
+
+    /// An image, because it needs no points. `version` tells one copy from the next.
+    fn image(id: Uuid, version: usize) -> Entry {
+        Entry::parse(&format!(r#"{{"kind":"image","id":"{id}","version":{version}}}"#)).unwrap()
+    }
+
+    fn put(entry: Entry) -> Change {
+        Change::Add { list: List::Items, entry, place: Place::End }
+    }
+
+    fn replace(entry: Entry) -> Change {
+        Change::Replace { list: List::Items, entry }
+    }
+
+    /// Waits until the saver has taken every edit so far. Hold the store while calling this,
+    /// so that the saver then stops before it writes them.
+    fn wait_until_taken(library: &Library) {
+        let started = std::time::Instant::now();
+        loop {
+            let queue = library.shared.queue();
+            if queue.saving_through == queue.sent {
+                return;
+            }
+            drop(queue);
+            assert!(started.elapsed() < Duration::from_secs(20), "the saver never started");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Adds an edit straight to a queue, checked as `Library::change` would.
+    fn send(queue: &mut Queue, page: Uuid, changes: Vec<Change>) {
+        let edit = Edit::new(page, changes);
+        if let Some(older) = queue.older_copy_of(&edit) {
+            older.is_sound();
+            edit.is_sound();
+        }
+        queue.add(edit);
+    }
+
+    /// What the saver does after a try: check first, then end the batch.
+    fn finish(queue: &mut Queue, outcome: Outcome, tried: u64) {
+        for edit in queue.unchecked_copies() {
+            edit.is_sound();
+        }
+        queue.end_batch(outcome, tried);
+    }
+
+    /// The changes that are waiting, one edit after the other.
+    fn waiting(library: &Library) -> Vec<Vec<Change>> {
+        library.shared.queue().waiting.iter().map(|edit| edit.changes.clone()).collect()
+    }
+
+    #[test]
+    fn rewriting_a_stroke_on_a_full_device_keeps_one_waiting_copy() {
+        let (_folder, library, page) = library_with_page();
+        let other = Page::blank("null", "{}").unwrap();
+        library.new_notebook("Test", None, None, std::slice::from_ref(&other)).unwrap();
+        // A stroke on each of two pages. Two on one page would each have to wait their turn.
+        let strokes = [(page, Uuid::new_v4()), (other.id(), Uuid::new_v4())];
+        for (page, id) in strokes {
+            library.change(page, vec![put(image(id, 0))]);
+        }
+        library.save().unwrap();
+
+        library.shared.store().set_full(true);
+        write_some(&library, page);
+        write_some(&library, other.id());
+        assert_eq!(library.save(), Err(Error::Full));
+        let mut most = 0;
+        for version in 1..=10_000 {
+            for (page, id) in strokes {
+                library.change(page, vec![replace(image(id, version))]);
+            }
+            most = most.max(library.shared.queue().waiting.len());
+            if version % 1000 == 0 {
+                assert_eq!(library.save(), Err(Error::Full), "it keeps trying");
+            }
+        }
+        // While one copy is being tried, a newer one has to wait beside it.
+        assert!(most <= 2 + 2 * strokes.len(), "{most} edits were waiting at once");
+        assert_eq!(library.save(), Err(Error::Full));
+        assert_eq!(library.shared.queue().waiting.len(), 2 + strokes.len());
+
+        library.shared.store().set_full(false);
+        library.save().unwrap();
+        assert!(library.take_rejected().is_empty());
+        let saved = library.page(page).unwrap();
+        assert_eq!(saved.list(List::Items)[0], image(strokes[0].1, 10_000));
+        assert_eq!(saved.list(List::Items).len(), 2);
+        assert_eq!(library.page(other.id()).unwrap().list(List::Items)[0], image(strokes[1].1, 10_000));
+    }
+
+    /// Ink moves from one stroke to another in separate edits, and only the small one fits
+    /// on the device. If it were saved first, killing the app now would lose the ink.
+    #[test]
+    fn a_stroke_that_gives_ink_away_never_overtakes_the_one_that_gets_it() {
+        let (folder, library, page) = library_with_page();
+        let (giver, getter) = (Uuid::new_v4(), Uuid::new_v4());
+        let with_ink = |id: Uuid, version: usize| {
+            let mut noise = String::new();
+            for _ in 0..2000 {
+                noise.push_str(&Uuid::new_v4().to_string());
+            }
+            image(id, version).with("ink", &format!("\"{noise}\"")).unwrap()
+        };
+        let old = with_ink(giver, 0);
+        library.change(page, vec![put(old.clone())]);
+        library.change(page, vec![put(image(getter, 0))]);
+        library.save().unwrap();
+
+        library.shared.store().set_full(true);
+        let sent = [
+            vec![replace(with_ink(giver, 1).with("more", old.json()).unwrap())],
+            vec![replace(with_ink(getter, 1).with("more", old.json()).unwrap())],
+            vec![replace(image(giver, 2))],
+        ];
+        for changes in &sent {
+            library.change(page, changes.clone());
+            assert_eq!(library.save(), Err(Error::Full));
+        }
+        let on_disk = Store::open(folder.path()).unwrap().page(page).unwrap();
+        assert_eq!(on_disk.list(List::Items), [old, image(getter, 0)], "the ink must still be on the disk");
+        assert_eq!(waiting(&library), sent);
+    }
+
+    #[test]
+    fn a_change_sent_while_the_older_one_is_being_saved_is_not_lost() {
+        let (_folder, library, page) = library_with_page();
+        let id = Uuid::new_v4();
+        library.change(page, vec![put(image(id, 0))]);
+        library.save().unwrap();
+        // Holding the store stops the saver after it has taken its batch.
+        let store = library.shared.store();
+        library.change(page, vec![replace(image(id, 1))]);
+        wait_until_taken(&library);
+        library.change(page, vec![replace(image(id, 2))]);
+        library.change(page, vec![replace(image(id, 3))]);
+        assert_eq!(waiting(&library), [[replace(image(id, 1))], [replace(image(id, 3))]]);
+        drop(store);
+        assert_eq!(library.page(page).unwrap().list(List::Items), [image(id, 3)]);
+    }
+
+    #[test]
+    fn copies_do_not_pile_up_when_ink_arrives_during_every_failed_try() {
+        let (page, id) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut queue = Queue::default();
+        for try_number in 0..50 {
+            send(&mut queue, page, vec![replace(image(id, try_number * 2))]);
+            let tried = queue.sent;
+            assert_eq!(queue.start_batch().len(), 1);
+            send(&mut queue, page, vec![replace(image(id, try_number * 2 + 1))]);
+            assert_eq!(queue.waiting.len(), 2, "the copy being written is left alone");
+            finish(&mut queue, Outcome { trouble: Some(Error::Full), ..Outcome::default() }, tried);
+            assert_eq!(queue.waiting.len(), 1);
+            assert_eq!(queue.waiting[0].changes, [replace(image(id, try_number * 2 + 1))]);
+        }
+    }
+
+    #[test]
+    fn the_saver_merges_a_copy_that_arrived_during_a_failed_try() {
+        let (_folder, library, page) = library_with_page();
+        let id = Uuid::new_v4();
+        library.change(page, vec![put(image(id, 0))]);
+        library.save().unwrap();
+        let big = |version: usize| {
+            let mut noise = String::new();
+            for _ in 0..2000 {
+                noise.push_str(&Uuid::new_v4().to_string());
+            }
+            replace(image(id, version).with("noise", &format!("\"{noise}\"")).unwrap())
+        };
+        let newest = big(2);
+        let store = library.shared.store();
+        store.set_full(true);
+        library.change(page, vec![big(1)]);
+        wait_until_taken(&library);
+        library.change(page, vec![newest.clone()]);
+        assert_eq!(library.shared.queue().waiting.len(), 2);
+        drop(store);
+        assert_eq!(library.save(), Err(Error::Full));
+        assert_eq!(waiting(&library), [[newest]]);
+    }
+
+    #[test]
+    fn a_good_stroke_never_hides_that_an_older_one_was_broken() {
+        let (page, stroke) = (Uuid::new_v4(), format!(r#""kind":"stroke","id":"{}""#, Uuid::new_v4()));
+        let good = format!(
+            r##"{{{stroke},"tool":"pen","color":"#1a1a1aff","width":1,"dash":"solid","start":1,"points":{{"x":[1],"y":[1],"t":[0]}}}}"##
+        );
+        let broken = vec![replace(Entry::parse(&format!("{{{stroke}}}")).unwrap())];
+        let good = vec![replace(Entry::parse(&good).unwrap())];
+        assert!(Edit::new(page, good.clone()).is_sound());
+        let mut queue = Queue::default();
+        send(&mut queue, page, broken);
+        send(&mut queue, page, good);
+        assert_eq!(queue.waiting.len(), 2);
+        let tried = queue.sent;
+        queue.start_batch();
+        finish(&mut queue, Outcome { trouble: Some(Error::Full), ..Outcome::default() }, tried);
+        assert_eq!(queue.waiting.len(), 2, "the broken one still has to be reported");
+    }
+
+    #[test]
+    fn a_replace_never_jumps_over_another_change_to_its_page() {
+        let [id, new] = [Uuid::new_v4(), Uuid::new_v4()];
+        let remove = |id| Change::Remove { list: List::Items, id };
+        let bookmark = Change::Set { field: "bookmark".into(), json: None };
+        let line = Change::Replace { list: List::Lines, entry: image(id, 1) };
+        let typed = replace(Entry::parse(&format!(r#"{{"kind":"line","line":"{id}"}}"#)).unwrap());
+        let broken = replace(Entry::parse(&format!(r#"{{"kind":"stroke","id":"{id}"}}"#)).unwrap());
+        for between in [
+            None,
+            Some(vec![bookmark]),
+            Some(vec![replace(image(new, 1))]),
+            Some(vec![put(image(new, 1))]),
+            Some(vec![remove(new)]),
+            Some(vec![remove(id)]),
+            Some(vec![put(image(id, 1))]),
+            Some(vec![replace(image(id, 1)), remove(new)]),
+            Some(vec![line]),
+            Some(vec![typed]),
+            Some(vec![broken]),
+        ] {
+            let mut queue = Queue::default();
+            let page = Uuid::new_v4();
+            let other_page = Uuid::new_v4();
+            let (first, last) = (vec![replace(image(id, 0))], vec![replace(image(id, 2))]);
+            let other = vec![put(image(id, 7))]; // Another page never matters.
+            send(&mut queue, page, first.clone());
+            if let Some(between) = &between {
+                send(&mut queue, page, between.clone());
+            }
+            send(&mut queue, other_page, other.clone());
+            send(&mut queue, page, last.clone());
+            let expected = match between {
+                None => vec![last, other],
+                Some(between) => vec![first, between, other, last],
+            };
+            let left: Vec<Vec<Change>> = queue.waiting.iter().map(|edit| edit.changes.clone()).collect();
+            assert_eq!(left, expected);
+            // A failed save doesn't change that.
+            let tried = queue.sent;
+            queue.start_batch();
+            finish(&mut queue, Outcome { trouble: Some(Error::Full), ..Outcome::default() }, tried);
+            let left: Vec<Vec<Change>> = queue.waiting.iter().map(|edit| edit.changes.clone()).collect();
+            assert_eq!(left, expected);
+        }
+    }
+
+    #[test]
+    fn add_then_replace_then_remove_ends_with_nothing() {
+        let (_folder, library, page) = library_with_page();
+        let id = Uuid::new_v4();
+        let store = library.shared.store();
+        library.change(page, vec![put(image(id, 0))]);
+        library.change(page, vec![replace(image(id, 1))]);
+        library.change(page, vec![replace(image(id, 2))]);
+        library.change(page, vec![Change::Remove { list: List::Items, id }]);
+        library.change(page, vec![replace(image(id, 3))]);
+        drop(store);
+        assert_eq!(count(&library, page), 0);
+        let rejected = library.take_rejected();
+        assert_eq!(rejected.len(), 1);
+        assert_eq!(rejected[0].changes, [replace(image(id, 3))]);
+        assert_eq!(rejected[0].why, Error::NoSuchEntry(id));
+    }
+
+    #[test]
+    fn a_broken_stroke_never_takes_the_place_of_a_good_one() {
+        let (_folder, library, page) = library_with_page();
+        let id = Uuid::new_v4();
+        let points = r#"{"x":[1],"y":[1],"t":[0]}"#;
+        let good = |width: usize| {
+            let json = format!(
+                r##"{{"kind":"stroke","id":"{id}","tool":"pen","color":"#1a1a1aff","width":{width},"dash":"solid","start":1,"points":{points}}}"##
+            );
+            Entry::parse(&json).unwrap()
+        };
+        library.change(page, vec![put(good(1))]);
+        library.save().unwrap();
+        assert!(library.take_rejected().is_empty());
+        let store = library.shared.store();
+        library.change(page, vec![Change::Set { field: "bookmark".into(), json: None }]);
+        wait_until_taken(&library);
+        for width in [2, 3, 0, 0] {
+            library.change(page, vec![replace(good(width))]);
+        }
+        assert_eq!(library.shared.queue().waiting.len(), 4, "only the two good ones merge");
+        drop(store);
+        assert_eq!(library.page(page).unwrap().list(List::Items), [good(3)]);
+        let rejected = library.take_rejected();
+        assert_eq!(rejected.len(), 2);
+        assert!(rejected.iter().all(|rejected| rejected.changes == [replace(good(0))]));
+    }
+
+    /// Sends the same random edits to two libraries: one saves each edit by itself, the
+    /// other lets them wait and merge, with saves that work, fail or stop halfway.
+    #[test]
+    fn merging_random_edits_changes_nothing_you_can_see() {
+        let mut seed: u64 = 11;
+        let mut random = |below: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % below as u64) as usize
+        };
+        let (mut merged, mut rejections, mut sent) = (0, 0, 0);
+        for _ in 0..60 {
+            let (_plain_folder, plain, first) = library_with_page();
+            let (_folder, library, _) = library_with_page();
+            let pages =
+                [Page::parse(&plain.page(first).unwrap().to_json()).unwrap(), Page::blank("null", "{}").unwrap()];
+            plain.new_notebook("Two", None, None, &pages[1..]).unwrap();
+            library.new_notebook("Two", None, None, &pages).unwrap();
+            let ids = [(); 3].map(|_| Uuid::new_v4());
+            let mut expected: Vec<Rejected> = vec![];
+            let mut queue = Queue::default();
+
+            // Half the time, the same entry or page as last time, as with a live stroke.
+            let (mut id, mut page) = (ids[0], pages[0].id());
+
+            for version in 0..60 {
+                let mut changes = vec![];
+                let size = if random(6) == 0 { 2 } else { 1 };
+                for _ in 0..size {
+                    if random(2) == 0 {
+                        id = ids[random(ids.len())];
+                    }
+                    let list = if random(4) == 0 { List::Lines } else { List::Items };
+                    let entry = match random(8) {
+                        0 => Entry::parse(&format!(r#"{{"kind":"stroke","id":"{id}","version":{version}}}"#)).unwrap(),
+                        1..=2 => {
+                            Entry::parse(&format!(r#"{{"kind":"line","line":"{id}","version":{version}}}"#)).unwrap()
+                        }
+                        _ => image(id, version),
+                    };
+                    changes.push(match random(10) {
+                        0..=1 => Change::Add { list, entry, place: Place::Start },
+                        2 => Change::Remove { list, id },
+                        3 => Change::Set { field: "bookmark".into(), json: Some(version.to_string()) },
+                        _ => Change::Replace { list, entry },
+                    });
+                }
+                if random(2) == 0 {
+                    page = pages[random(2)].id();
+                }
+                sent += 1;
+                let before = queue.waiting.len();
+                send(&mut queue, page, changes.clone());
+                if queue.waiting.len() == before {
+                    merged += 1;
+                }
+                let edit = Edit::new(page, changes.clone());
+                if let Some((_, why)) = plain.shared.store().apply(std::iter::once(&edit)).unwrap().pop() {
+                    expected.push(Rejected { page, changes, why });
+                }
+
+                // A save begins, more edits arrive, and then it ends in one of three ways.
+                if random(8) == 0 {
+                    let tried = queue.sent;
+                    let batch = queue.start_batch();
+                    for later in 0..random(3) {
+                        let entry = image(ids[0], 1000 + version * 10 + later);
+                        let changes = vec![replace(entry)];
+                        send(&mut queue, page, changes.clone());
+                        let edit = Edit::new(page, changes.clone());
+                        if let Some((_, why)) = plain.shared.store().apply(std::iter::once(&edit)).unwrap().pop() {
+                            expected.push(Rejected { page, changes, why });
+                        }
+                    }
+                    let mut outcome = Outcome::default();
+                    match random(3) {
+                        0 => outcome.trouble = Some(Error::Full),
+                        1 => {
+                            // Only one page could be saved.
+                            let saved: Vec<Arc<Edit>> =
+                                batch.iter().filter(|edit| edit.page == page).cloned().collect();
+                            library.shared.try_to_save(&saved, &mut outcome).unwrap();
+                            outcome.trouble = Some(Error::Full);
+                        }
+                        _ => library.shared.try_to_save(&batch, &mut outcome).unwrap(),
+                    }
+                    drop(batch);
+                    finish(&mut queue, outcome, tried);
+                }
+            }
+            let tried = queue.sent;
+            let batch = queue.start_batch();
+            let mut outcome = Outcome::default();
+            library.shared.try_to_save(&batch, &mut outcome).unwrap();
+            queue.end_batch(outcome, tried);
+            assert!(queue.waiting.is_empty());
+
+            for page in &pages {
+                let (one, other) = (plain.page(page.id()).unwrap(), library.page(page.id()).unwrap());
+                for list in List::ALL {
+                    assert_eq!(one.list(list), other.list(list));
+                }
+                assert_eq!(one.field("bookmark"), other.field("bookmark"));
+            }
+            // Nothing is reported that shouldn't be. What is missing was replaced by a
+            // newer copy of the same entry, and that one is reported.
+            let same = |a: &Rejected, b: &Rejected| a.page == b.page && a.changes == b.changes && a.why == b.why;
+            for rejected in &queue.rejected {
+                assert!(expected.iter().any(|other| same(other, rejected)), "{rejected:?} was fine");
+            }
+            for (i, rejected) in expected.iter().enumerate() {
+                if queue.rejected.iter().any(|other| same(other, rejected)) {
+                    continue;
+                }
+                let edit = Edit::new(rejected.page, rejected.changes.clone());
+                assert!(edit.replaces.is_some() && edit.is_sound(), "{rejected:?} was never reported");
+                let newer = expected[i + 1..].iter().any(|newer| {
+                    newer.page == rejected.page
+                        && Edit::new(newer.page, newer.changes.clone()).replaces == edit.replaces
+                        && queue.rejected.iter().any(|other| same(other, newer))
+                });
+                assert!(newer, "{rejected:?} was never reported");
+            }
+            rejections += expected.len();
+        }
+        assert!(merged > 100, "only {merged} of {sent} edits merged, so this proved little");
+        assert!(rejections > 100, "only {rejections} edits were rejected, so this proved little");
     }
 
     #[test]

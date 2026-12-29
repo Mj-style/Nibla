@@ -49,6 +49,68 @@ fn killing_the_app_loses_at_most_the_last_second() {
     println!("most strokes lost in one kill: {}", lost.unwrap());
 }
 
+/// How many times `rewriter` replaces each stroke, making it a little wider every time.
+const REWRITES: i64 = 20;
+
+/// Not a test of its own, like `writer`. It rewrites each stroke before starting the next.
+#[test]
+#[ignore = "started by the test below"]
+fn rewriter() {
+    let Ok(folder) = std::env::var(FOLDER) else { return };
+    let library = Library::open(folder).unwrap();
+    let page = library.pages(library.contents(None).unwrap()[0].id).unwrap()[0].id;
+    let mut number = library.page(page).unwrap().list(List::Items).len() as u64;
+    loop {
+        let mut stroke = numbered_stroke(number);
+        let entry = stroke.to_entry().unwrap();
+        library.change(page, vec![Change::Add { list: List::Items, entry, place: Place::End }]);
+        for _ in 0..REWRITES {
+            stroke.width += 1;
+            library.change(page, vec![Change::Replace { list: List::Items, entry: stroke.to_entry().unwrap() }]);
+        }
+        println!("\nsent {number}");
+        number += 1;
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn killing_the_app_while_it_rewrites_strokes_keeps_them_whole_and_in_order() {
+    let folder = tempfile::tempdir().unwrap();
+    let page = Page::blank("null", r##"{"kind":"plain","color":"#ffffffff","pattern":"blank"}"##).unwrap();
+    Library::open(folder.path()).unwrap().new_notebook("Test", None, None, std::slice::from_ref(&page)).unwrap();
+    let mut before = 0;
+    for round in 0..6 {
+        let mut child = start("rewriter", folder.path());
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines().map(Result::unwrap);
+        lines.find(|line| line.starts_with("sent ")).unwrap();
+        std::thread::sleep(Duration::from_millis(100 + round * 37));
+        child.kill().unwrap();
+        child.wait().unwrap();
+
+        let library = Library::open(folder.path()).unwrap();
+        let saved = library.page(page.id()).unwrap();
+        let saved = saved.list(List::Items);
+        assert!(saved.len() > before, "no stroke was saved, so this proved nothing");
+        for (number, entry) in saved.iter().enumerate() {
+            let mut stroke = Stroke::from_entry(entry).unwrap();
+            let finished = numbered_stroke(number as u64).width + REWRITES;
+            // The last stroke of each round may have been cut off while it was being rewritten.
+            if number + 1 == saved.len() {
+                assert!(stroke.width <= finished);
+                stroke.width = finished;
+                library
+                    .change(page.id(), vec![Change::Replace { list: List::Items, entry: stroke.to_entry().unwrap() }]);
+            }
+            assert_eq!(stroke.width, finished, "stroke {number} is old, but a later one was saved");
+            stroke.width -= REWRITES;
+            assert_eq!(stroke, numbered_stroke(number as u64), "stroke {number} is damaged");
+        }
+        before = saved.len();
+        library.save().unwrap();
+    }
+}
+
 /// A PDF that takes a while to write, different for each number.
 fn numbered_pdf(number: u64) -> Vec<u8> {
     let mut pdf = b"%PDF-1.7\n".to_vec();
