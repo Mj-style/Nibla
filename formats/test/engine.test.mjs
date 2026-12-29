@@ -104,3 +104,52 @@ const notSlips = [
 for (const [what, from, to, values, fromWorked, toWorked, complaint, more] of notSlips) {
   test(`never a slip when ${what}`, () => assert.match(replay(from, to, values, fromWorked, toWorked, more), complaint));
 }
+
+// A d is often only a letter, and a letter that cancels is still there.
+const slipsWithD = [
+  [['\\frac{d}{4}+3=7'], 'd+3=28', { d: '16' }, [[['7', '7']]], [['19', '28']]],
+  [['\\frac{d}{2}+\\frac{d}{8}'], '=\\frac{2d}{10}', { d: '40' }, [[['25']]], [['25', '8']]],
+  [['\\frac{d+1}{2}'], '=d+2', { d: '1' }, [[['1']]], [['1', '3']]],
+  [['\\frac{d^{2}}{d^{7}}'], '=d^{5}', { d: '2' }, [[['\\frac{1}{32}']]], [['\\frac{1}{32}', '32']]],
+  [['\\frac{d}{t}+1'], '=\\frac{d+1}{t}', { d: '2', t: '2' }, [[['2']]], [['2', '\\frac{3}{2}']]],
+  [['\\frac{2d}{d(x+1)}'], '=\\frac{2d}{d\\cdot x+1}', { d: '3', x: '1' }, [[['1']]], [['1', '\\frac{3}{2}']]],
+  [['d/4+d(x+1)'], '=d/4+d\\cdot x+1', { d: '4', x: '1' }, [[['9']]], [['9', '6']]],
+  [['d(b+c)'], '=bd+c', { d: '2', b: '1', c: '1' }, [[['4']]], [['4', '3']]],
+  [['\\frac{4-a}{9-a}'], '=\\frac{a-4}{a-4}', { a: '2' }, [[['\\frac{2}{7}']]], [['\\frac{2}{7}', '1']]],
+  [['\\frac{4-y}{9-y}'], '=\\frac{y-4}{y-4}', { y: '2' }, [[['\\frac{2}{7}']]], [['\\frac{2}{7}', '1']]],
+];
+for (const [from, to, ...rest] of slipsWithD) {
+  test(`confirms a real slip: ${from.join(' and ')} then ${to}`, () => assert.equal(replay(from, to, ...rest), ''));
+}
+
+// Each proof below is wrong in one way.
+const badProofs = [
+  ['the d has no value', ['\\frac{d}{4}+3=7'], 'd+3=28', {}, [[['7', '7']]], [['19', '28']], /no value for d/],
+  ['the d has a value that breaks the old line', ['\\frac{d}{4}+3=7'], 'd+3=28', { d: '4' }, [[['4', '7']]], [['7', '28']], /is false/],
+  ['the numbers for the d are made up', ['\\frac{d}{4}+3=7'], 'd+3=28', { d: '16' }, [[['7', '7']]], [['20', '28']], /does not come to/],
+  ['the new line with a d is right', ['\\frac{d}{4}+3=7'], 'd+12=28', { d: '16' }, [[['7', '7']]], [['28', '28']], /is true/],
+  ['the new line loses the d', ['\\frac{d}{4}+x=7'], 'x=3', { d: '8', x: '5' }, [[['7', '7']]], [['5', '3']], /loses d/],
+  ['a letter that cancels has no value', ['\\frac{4-a}{9-a}+b'], '=\\frac{c-4}{c-4}+a+b', { a: '2', b: '1' }, [[['\\frac{9}{7}']]], [['\\frac{9}{7}', '4']], /new variable|no value/],
+  ['the letter that cancels is lost', ['\\frac{x}{x}+2'], '=2', { x: '1' }, [[['3']]], [['3', '2']], /loses x/],
+  ['the letter that cancels makes a zero below', ['\\frac{4-a}{9-a}'], '=\\frac{a-4}{a-4}', { a: '4' }, [[['0']]], [['0', '1']], /divides by zero/],
+  ['a d that cancels is zero', ['d+1'], '=\\frac{d}{d}+1', { d: '0' }, [[['1']]], [['1', '2']], /divides by zero/],
+];
+for (const [what, from, to, values, fromWorked, toWorked, complaint] of badProofs) {
+  test(`refuses a proof when ${what}`, () => assert.match(replay(from, to, values, fromWorked, toWorked), complaint));
+}
+
+// With every letter a number, these all look false. The numbers given are what the line would come to.
+const derivatives = [
+  '\\frac{d}{dx}x^{2}', '\\frac{d}{dx}\\left[x^{2}\\right]', '\\dfrac{d}{dx}x^{2}', '\\frac{ d }{ d x }x^{2}', '\\frac d{dx}x^{2}', '\\frac{dy}{dx}', '\\frac{d\\,y}{d\\,x}',
+  '\\frac{d^{2}y}{dx^{2}}', '\\frac{d^2}{dx^2}x', '\\frac{\\mathrm{d}}{\\mathrm{d}x}x', '\\frac{\\differentialD y}{\\differentialD x}', '\\frac{d}{d\\theta}x', '\\frac{d}{d\\lambda}x',
+  '\\frac{d\\lambda}{d\\mu}', '\\frac{d}{d(x^{2})}x', '\\frac{d\\left(x^{2}\\right)}{d\\left(x\\right)}', 'dy/dx', 'd/d\\lambda', 'd(x^{2}+1)/d\\lambda', 'x(d\\mu/d\\lambda+1)', '\\frac{dy}{y}', 'x\\,dx', 'x d x', '\\frac{1}{\\frac{d}{dx}x}', '\\frac{\\partial y}{\\partial x}',
+  // A plain d beside a real dx.
+  '\\frac{d}{4}\\,dx', 'd+\\frac{dy}{dx}',
+];
+for (const latex of derivatives) {
+  test(`${latex} is a derivative, not a product`, () => {
+    const complaint = /unsure for now/;
+    assert.match(replay([`x+y+d=${latex}`], 'x+y=d', { x: '1', y: '1', d: '1' }, [[['3', '3']]], [['2', '1']]), complaint);
+    assert.match(replay(['x+y=d'], `x+y+d=${latex}`, { x: '1', y: '1', d: '2' }, [[['2', '2']]], [['4', '1']]), complaint);
+  });
+}
