@@ -36,12 +36,12 @@ function scaled(polynomial, digits) {
   return { sum, error };
 }
 
-/** p times 10^digits, with digits high enough that at least 20 of them are right. */
-function approximate(polynomial) {
+/** p times 10^digits, with digits high enough that at least `right` of them are right. */
+export function approximate(polynomial, right = 20n) {
   const usesConstants = p.terms(polynomial).some(({ m }) => m.some(([atom]) => atom in constants));
   for (let digits = 50; digits <= (usesConstants ? 100 : 6400); digits *= 2) {
     const { sum, error } = scaled(polynomial, digits);
-    if (q.abs(sum) > error * 10n ** 20n) return { value: sum, digits };
+    if (q.abs(sum) > error * 10n ** right) return { value: sum, digits };
   }
   throw new Problem('too-big', 'too close to zero to tell');
 }
@@ -58,18 +58,19 @@ export function signOf({ top, bottom }) {
 
 const shown = 10;
 
-/** A value as a decimal, or null if it has letters. `exact` is false when it had to be rounded. */
-export function decimal(v) {
+/** A value as a decimal, or null if it has letters. `exact` is false when it had to be rounded, to `most` digits. */
+export function decimal(v, most = shown) {
   if (p.hasLetters(v.top) || p.hasLetters(v.bottom)) return null;
   const [top, bottom] = [p.asRational(v.top), p.asRational(v.bottom)];
-  if (top && bottom) return fromFraction(q.divide(top, bottom));
-  const [a, b] = [approximate(v.top), approximate(v.bottom)];
+  if (top && bottom) return fromFraction(q.divide(top, bottom), most);
+  const right = BigInt(most + 10);
+  const [a, b] = [approximate(v.top, right), approximate(v.bottom, right)];
   const value = q.rational(a.value * 10n ** BigInt(b.digits), b.value * 10n ** BigInt(a.digits));
-  return { ...fromFraction(value), exact: false };
+  return { ...fromFraction(value, most), exact: false };
 }
 
-/** A fraction as a decimal, rounded to ten digits. */
-export function fromFraction({ n, d }) {
+/** A fraction as a decimal, rounded to ten digits, or to `most`. */
+export function fromFraction({ n, d }, most = shown) {
   const sign = n < 0n ? '-' : '';
   n = q.abs(n);
   if (d === 1n) return { latex: `${sign}${n}`, exact: true };
@@ -78,14 +79,14 @@ export function fromFraction({ n, d }) {
   for (let rest = d; places <= 12; places++) {
     if (10n ** BigInt(places) % rest === 0n) return { latex: sign + place(String((n * 10n ** BigInt(places)) / d), places), exact: true };
   }
-  // Otherwise keep the first ten digits. `size` is how many digits sit before the point.
+  // Otherwise keep the first `most` digits. `size` is how many digits sit before the point.
   let size = String(n / d).length;
   if (n < d) for (size = 0; n * 10n ** BigInt(1 - size) < d; size--);
-  let cut = shown - size;
+  let cut = most - size;
   const up = 10n ** BigInt(Math.max(cut, 0));
   const down = 10n ** BigInt(Math.max(-cut, 0));
   let digits = String((2n * n * up + d * down) / (2n * d * down));
-  if (digits.length > shown) [digits, size, cut] = [digits.slice(0, -1), size + 1, cut - 1];
+  if (digits.length > most) [digits, size, cut] = [digits.slice(0, -1), size + 1, cut - 1];
   if (size > 12 || size < -5) {
     const tail = digits.slice(1).replace(/0+$/, '');
     return { latex: `${sign}${digits[0]}${tail && `.${tail}`}\\cdot10^{${size - 1}}`, exact: false };

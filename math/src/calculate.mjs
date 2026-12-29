@@ -9,6 +9,7 @@ import { evaluate } from './evaluate.mjs';
 import { write, writeMatrix } from './write.mjs';
 import { decimal } from './decimal.mjs';
 import { rowReduce } from './linear.mjs';
+import { highestPower, solvePolynomial, writeSolution } from './roots.mjs';
 import * as m from './matrix.mjs';
 import { hasCalculus, needsCalculus, pickVariable, workOutLine } from './calculus/calculus.mjs';
 
@@ -42,10 +43,13 @@ const longest = 20000;
 /** Remembers what an answer takes for granted, such as x not being 0 in 1/x. */
 class Assumptions {
   parts = [];
+  conditions = [];
   add = (value) => this.parts.push(value.top);
+  /** Remembers any other kind of condition, already written as LaTeX. */
+  require = (condition) => this.conditions.push(condition);
   latex() {
     const written = this.parts.filter(p.hasLetters).map((part) => write(v.fromPolynomial(p.primitive(part))));
-    return [...new Set(written)].map((part) => `${part}\\ne0`);
+    return [...new Set([...written.map((part) => `${part}\\ne0`), ...this.conditions])];
   }
 }
 
@@ -232,6 +236,14 @@ function solve(parsed, variable, onLine) {
   const unknowns = wanted.filter((name) => !known.has(name));
   const givesUnknown = (part) => [...p.atoms(part)].some((atom) => unknowns.includes(atom));
 
+  if (equations.length === 1 && unknowns.length === 1 && !givesUnknown(equations[0].value.bottom) && !assumptions.parts.some(givesUnknown)) {
+    const { top } = equations[0].value;
+    if (highestPower(top, unknowns[0]) > 1) {
+      onLine(equations[0].line);
+      return presentSolutions(top, unknowns[0], assumptions);
+    }
+  }
+
   const matrix = equations.map(({ value, line, at }) => {
     onLine(line);
     if (givesUnknown(value.bottom)) throw new Problem('not-linear', 'an unknown is under a division', at);
@@ -272,6 +284,50 @@ function solve(parsed, variable, onLine) {
     free,
     ...about,
   };
+}
+
+/** Solves polynomial = 0, such as x^2-4=0, and writes the solutions as x=-2\lor x=2. */
+function presentSolutions(polynomial, unknown, assumptions) {
+  const solutions = solvePolynomial(polynomial, unknown, assumptions.add, assumptions.require);
+  const about = { free: [], unknowns: [unknown], assuming: assumptions.latex() };
+  // The equation may still have complex solutions, so the app shouldn't say that it has none at all.
+  if (!solutions.length) {
+    return { outcome: 'none', reason: 'not-real', latex: null, decimal: null, ...about };
+  }
+
+  const lines = [];
+  const decimals = [];
+  let showDecimals = false;
+  let allHaveDecimals = true;
+  for (const solution of solutions) {
+    let sign = '=';
+    if (solution.near) {
+      sign = '\\approx';
+    }
+    lines.push(`${unknown}${sign}${writeSolution(solution)}`);
+    const close = solution.decimal;
+    if (!close) {
+      allHaveDecimals = false;
+    } else if (close.exact) {
+      decimals.push(`${unknown}=${close.latex}`);
+    } else {
+      decimals.push(`${unknown}\\approx${close.latex}`);
+    }
+    // Whole numbers and rounded solutions are decimals already.
+    const isWhole = solution.value && v.asRational(solution.value)?.d === 1n;
+    if (!solution.near && !isWhole) {
+      showDecimals = true;
+    }
+  }
+  let outcome = 'one';
+  if (solutions.length > 1) {
+    outcome = 'several';
+  }
+  let decimal = null;
+  if (showDecimals && allHaveDecimals) {
+    decimal = decimals.join('\\lor ');
+  }
+  return { outcome, latex: lines.join('\\lor '), decimal, ...about };
 }
 
 const system = (lines) => (lines.length > 1 ? `\\begin{cases}${lines.join('\\\\')}\\end{cases}` : lines[0] ?? null);
