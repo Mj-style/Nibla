@@ -122,11 +122,19 @@ export function rootsOf(polynomial, letter) {
 }
 
 const mostTop = 100000n;
-const divisors = (n) => {
+function divisors(n) {
   const found = [];
-  for (let i = 1n; i * i <= n; i++) if (n % i === 0n) found.push(i, n / i);
+  let tried = 0;
+  for (let i = 1n; i * i <= n; i++) {
+    tried += 1;
+    if (n % i === 0n) {
+      found.push(i, n / i);
+    }
+  }
+  // About twenty of these take as long as one step.
+  q.spend(tried / 20);
   return found;
-};
+}
 
 /** Finds one fraction that works, divides it out, and starts again with what is left. */
 function byFactors(polynomial, letter, parts, size) {
@@ -153,9 +161,35 @@ function byFactors(polynomial, letter, parts, size) {
   if (lowest > 0) return divide(q.zero);
   const [first, last] = [q.abs(whole[size]), q.abs(whole[0])];
   if (first > mostTop || last > mostTop) return none;
+  // If top/bottom in lowest terms is a root, then bottom*x-top divides the polynomial, and what is left has
+  // whole numbers too. So at x=1, bottom-top divides the polynomial's value, and at x=-1, bottom+top does.
+  // For -top/bottom it is the other way around. This rules out nearly every fraction without trying it.
+  const atOne = x(q.one).n;
+  const atMinusOne = x(q.negate(q.one)).n;
+  const divides = (a, b) => a !== 0n && b % a === 0n;
+  // About ten pairs take as long as one step, unless those two values are long.
+  const cost = 0.1 + (q.bits(atOne) + q.bits(atMinusOne)) / 20000;
+  const bottoms = divisors(first);
   for (const top of divisors(last)) {
-    for (const bottom of divisors(first)) {
-      for (const root of [q.rational(top, bottom), q.rational(-top, bottom)]) if (x(root).n === 0n) return divide(root);
+    q.spend(bottoms.length * cost);
+    for (const bottom of bottoms) {
+      const root = q.rational(top, bottom);
+      const less = root.d - root.n;
+      const more = root.d + root.n;
+      // 1 itself has nothing to divide by.
+      const isOne = less === 0n;
+      if (isOne || (divides(less, atOne) && divides(more, atMinusOne))) {
+        q.spend(size);
+        if (x(root).n === 0n) {
+          return divide(root);
+        }
+      }
+      if (isOne || (divides(more, atOne) && divides(less, atMinusOne))) {
+        q.spend(size);
+        if (x(q.negate(root)).n === 0n) {
+          return divide(q.negate(root));
+        }
+      }
     }
   }
   return none;

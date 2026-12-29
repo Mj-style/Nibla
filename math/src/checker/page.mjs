@@ -1,10 +1,15 @@
 // Finds the step that ends at one line of a page, and checks it.
-import { definedName, isStatement, tokens } from '../../../formats/latex.mjs';
-import { attempt } from '../attempt.mjs';
+import { definedName, isContinued, isStatement, tokens } from '../../../formats/latex.mjs';
+import { attempt, isOutOfSteps } from '../attempt.mjs';
 import { check, idMaker } from './check.mjs';
 import { readLine } from './line.mjs';
 
 const unsure = { verdict: 'unsure' };
+// All the other readings of a page share this much work, which is about a second. A page can have many lines
+// that need one, and with a limit for each they would add up.
+const mostSteps = 250000;
+// One reading may not spend all of it on explaining. No step in our test sets needs more than 60000.
+const mostToExplain = 100000;
 
 /** Checks one line of a page in the shared format against the lines it follows. */
 export function checkLine(page, id, options) {
@@ -16,7 +21,56 @@ export function checkLine(page, id, options) {
   if (answer.verdict !== 'slip') return answer;
   // Something else on the page may show what the writer had in mind. If the step isn't a slip
   // once that is counted, stay quiet.
-  return otherReadings(page, step).some(({ step: other, excuses }) => excuses.includes(check(other, options).verdict)) ? unsure : answer;
+  if (mayBeExcused(page, step, options)) {
+    return unsure;
+  }
+  return answer;
+}
+
+/**
+ * Whether another reading of the page makes the step fine, or might. If the steps run out before every
+ * reading is checked, nobody knows, so the answer is yes and the step isn't marked.
+ */
+function mayBeExcused(page, step, { onError, explainSteps = mostToExplain } = {}) {
+  const errors = [];
+  const readingOptions = {
+    // Nobody sees the hints made here, so they don't use up the caller's ids.
+    newId: () => 'not shown',
+    // Kept for later, so that an error the caller throws isn't taken for a limit that was reached.
+    onError: (error) => errors.push(error),
+  };
+  const excused = attempt(() => {
+    for (const { step: other, excuses } of otherReadings(page, step)) {
+      // Explaining is most of the work, and here only the verdict counts.
+      let steps = 0;
+      if (needsExplaining(other)) {
+        steps = Math.min(explainSteps, mostToExplain);
+      }
+      const { verdict } = check(other, { ...readingOptions, explainSteps: steps });
+      if (isOutOfSteps() || excuses.includes(verdict)) {
+        return true;
+      }
+    }
+    // Looking for the readings takes steps too, and may have missed one.
+    return isOutOfSteps();
+  }, mostSteps);
+  if (onError) {
+    for (const error of errors) {
+      onError(error);
+    }
+  }
+  // Too much work in between gives a problem instead of an answer.
+  return excused !== false;
+}
+
+/**
+ * Whether the verdict on a step can depend on its explanation. That is only so for an equation or inequality
+ * with several letters after a single line, which may be a new one instead of a slip (`looksNew` in quiet.mjs).
+ */
+function needsExplaining(step) {
+  const letters = lettersOf(step.to.latex);
+  const hasOneLetter = letters !== null && letters.size < 2;
+  return step.from.length === 1 && !isContinued(step.to.latex) && !hasOneLetter;
 }
 
 /** The step that ends at a line, or null if the page doesn't hold everything needed to judge it. */
