@@ -262,22 +262,97 @@ fn the_same_page_cannot_be_added_twice() {
     assert!(matches!(library.page(Uuid::new_v4()), Err(Error::NoSuchPage(_))));
 }
 
+/// A blank page last changed at this moment, in milliseconds since 1970.
+fn blank_changed_at(time: u64) -> Page {
+    let mut json: Value = serde_json::from_str(&blank().to_json()).unwrap();
+    json["changed"] = time.into();
+    Page::parse(&json.to_string()).unwrap()
+}
+
+fn changed(library: &Library, page: &Page) -> u64 {
+    library.page(page.id()).unwrap().field("changed").unwrap().parse().unwrap()
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64
+}
+
 #[test]
-fn changing_a_page_moves_its_changed_time_but_never_back() {
+fn changing_a_page_always_raises_its_changed_time() {
     let folder = tempfile::tempdir().unwrap();
     let library = Library::open(folder.path()).unwrap();
-    let time = |id| library.page(id).unwrap().field("changed").unwrap().parse::<u64>().unwrap();
-    let old = Page::parse(&example("empty-whiteboard.json").replace("179839", "100000")).unwrap();
+    let old = blank_changed_at(100_000_000_000);
     let future = 9_000_000_000_000_000;
-    let mut ahead: Value = serde_json::from_str(&blank().to_json()).unwrap();
-    ahead["changed"] = future.into();
-    let ahead = Page::parse(&ahead.to_string()).unwrap();
+    let ahead = blank_changed_at(future);
     for page in [&old, &ahead] {
         keep(&library, page).unwrap();
         library.change(page.id(), vec![add(&stroke(), Place::End)]);
     }
-    assert!(time(old.id()) > 1_700_000_000_000);
-    assert_eq!(time(ahead.id()), future);
+    assert!(changed(&library, &old) > 1_700_000_000_000);
+    // This used to expect `future` itself. But then the page's picture, which the app
+    // redraws only when `changed` is different, would never show the new stroke.
+    assert_eq!(changed(&library, &ahead), future + 1);
+}
+
+/// A clock that was set back an hour looks the same as a page changed an hour from now.
+#[test]
+fn every_edit_raises_changed_after_the_clock_is_set_back() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let page = blank_changed_at(now() + 3_600_000);
+    let notebook = keep(&library, &page).unwrap();
+    let mut last = changed(&library, &page);
+    for _ in 0..10 {
+        library.change(page.id(), vec![add(&stroke(), Place::End)]);
+        let time = changed(&library, &page);
+        assert!(time > last, "{time} is not after {last}");
+        assert_eq!(library.pages(notebook).unwrap()[0].changed, time);
+        last = time;
+    }
+
+    // Edits that are saved in the same millisecond each count too.
+    for _ in 0..10 {
+        library.change(page.id(), vec![add(&stroke(), Place::End)]);
+    }
+    assert_eq!(changed(&library, &page), last + 10);
+
+    // Deleting and restoring a page doesn't change how it looks, and later edits still count.
+    library.delete_pages(&[page.id()]).unwrap();
+    library.restore_pages(&[page.id()]).unwrap();
+    assert_eq!(changed(&library, &page), last + 10);
+    library.change(page.id(), vec![add(&stroke(), Place::End)]);
+    assert_eq!(changed(&library, &page), last + 11);
+}
+
+#[test]
+fn changed_follows_the_clock_again_once_it_catches_up() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let ahead = now() + 300;
+    let page = blank_changed_at(ahead);
+    keep(&library, &page).unwrap();
+    library.change(page.id(), vec![add(&stroke(), Place::End)]);
+    library.save().unwrap();
+    while now() <= ahead + 100 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let before = now();
+    library.change(page.id(), vec![add(&stroke(), Place::End)]);
+    let time = changed(&library, &page);
+    assert!(before <= time && time <= now(), "{time} is not the real time");
+}
+
+#[test]
+fn changed_never_grows_past_what_the_format_allows() {
+    let largest = 9_007_199_254_740_991;
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let page = blank_changed_at(largest);
+    keep(&library, &page).unwrap();
+    library.change(page.id(), vec![add(&stroke(), Place::End)]);
+    let saved = library.page(page.id()).unwrap();
+    assert_eq!(saved.list(List::Items).len(), 1);
+    Page::parse(&saved.to_json()).expect("a page that was saved can always be imported");
 }
 
 #[test]

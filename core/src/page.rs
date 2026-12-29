@@ -17,6 +17,9 @@ use crate::{Error, Result};
 /// upgrade in `store.rs` that splits those pages, or they'll look empty.
 pub(crate) const VERSION: u64 = 1;
 
+/// Above 2^53, JavaScript can't hold whole numbers exactly, so the format stops there.
+pub(crate) const LARGEST_NUMBER: u64 = 9_007_199_254_740_991;
+
 /// Field names, each with its value as JSON text.
 type Fields = BTreeMap<String, String>;
 
@@ -229,10 +232,9 @@ pub(crate) fn number(head: &Fields, field: &str) -> Result<u64> {
         Some((whole, zeros)) if zeros.chars().all(|digit| digit == '0') => whole,
         _ => json,
     });
-    // Above 2^53, JavaScript can't hold whole numbers exactly, so the format stops there.
     whole
         .and_then(|text| text.parse().ok())
-        .filter(|n| *n <= 9_007_199_254_740_991)
+        .filter(|n| *n <= LARGEST_NUMBER)
         .ok_or_else(|| Error::Broken(format!("{field} is not a whole number")))
 }
 

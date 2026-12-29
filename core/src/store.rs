@@ -204,9 +204,14 @@ fn apply_edit(db: &Connection, edit: &Edit) -> Result<()> {
     for change in &edit.changes {
         apply_change(db, page, change)?;
     }
-    // The device's clock may have been set back, but `changed` never goes back.
-    db.prepare_cached("UPDATE page SET changed = max(changed, ?2) WHERE num = ?1")?
-        .execute(params![page, page::now() as i64])?;
+    // The device's clock may have been set back, but every edit must still raise
+    // `changed`, because that is how the app knows a page's picture is out of date.
+    // It stops at the largest number the format allows, which no real clock reaches.
+    db.prepare_cached("UPDATE page SET changed = min(max(changed + 1, ?2), ?3) WHERE num = ?1")?.execute(params![
+        page,
+        page::now() as i64,
+        page::LARGEST_NUMBER as i64
+    ])?;
     Ok(())
 }
 
