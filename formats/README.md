@@ -172,6 +172,8 @@ One false alarm costs more trust than one missed slip, so the checker stays quie
 | The numbers can't be written exactly | A solution of `x^{5}-x-1=0` |
 | The slip is inside a line that follows nothing | `2(x-3)=2x-3` on its own |
 
+A definition counts by its letter alone, so an unlinked `y_{1}=5` also matters to a step that uses only `y`.
+
 **Work further up** matters too. From √(x+2) = x, a writer may reach (x-2)(x+1) = 0 and then rightly drop x = -1. So `earlier` lists every full equation or inequality above `from` in the same work, and the numbers must make those true as well. After one slip, later steps often become `unsure` until it's fixed.
 
 **Conditions** carry over. If any line above in the same work is an answer with `assuming`, copy its conditions into the step's own `assuming`. Numbers that break one can't prove a slip.
