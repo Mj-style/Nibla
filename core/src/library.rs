@@ -1098,6 +1098,18 @@ mod tests {
         (folder, library, page, strokes)
     }
 
+    /// Ends the saver, so that a test can do its work by hand. On a full device it gives up
+    /// when the library closes. Otherwise it could save the same edits at the same time.
+    fn stop_saver(library: &Library) {
+        library.shared.queue().closing = true;
+        library.shared.news.notify_all();
+        let started = std::time::Instant::now();
+        while !library.saver.as_ref().unwrap().is_finished() {
+            assert!(started.elapsed() < Duration::from_secs(20), "the saver never stopped");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     #[test]
     fn a_page_with_unsaved_ink_reopens_with_that_ink() {
         let (folder, library, page, strokes) = full_library();
@@ -1212,15 +1224,13 @@ mod tests {
     #[test]
     fn an_edit_that_was_just_saved_is_not_shown_twice() {
         let (_folder, library, page, strokes) = full_library();
-        let store = library.shared.store();
-        store.set_full(false);
-        drop(store);
+        stop_saver(&library);
+        library.shared.store().set_full(false);
         // Do what the saver does, but stop before it ends the batch.
         let batch: Vec<Arc<Edit>> = library.shared.queue().waiting.iter().cloned().collect();
-        if !batch.is_empty() {
-            let mut outcome = Outcome::default();
-            library.shared.try_to_save(&batch, &mut outcome).unwrap();
-        }
+        assert_eq!(batch.len(), 51);
+        let mut outcome = Outcome::default();
+        library.shared.try_to_save(&batch, &mut outcome).unwrap();
         let shown = library.shared.read(page).unwrap();
         assert_eq!(shown.list(List::Items)[1..], strokes);
         assert!(!shown.has_unsaved_changes(), "all of it is on the disk");
@@ -1292,8 +1302,7 @@ mod tests {
     fn a_page_says_so_while_a_rejected_change_is_on_its_way_back() {
         let (_folder, library, page, _) = full_library();
         library.change(page, vec![Change::Remove { list: List::Items, id: Uuid::new_v4() }]);
-        // The saver is in its pause after a failed try, so this can stand in for it.
-        assert_eq!(library.save(), Err(Error::Full));
+        stop_saver(&library);
         library.shared.store().set_full(false);
         let batch: Vec<Arc<Edit>> = library.shared.queue().waiting.iter().cloned().collect();
         let mut outcome = Outcome::default();
