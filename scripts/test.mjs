@@ -157,7 +157,7 @@ const areas = {
         cargo('cargo test', ['test', '--locked'], { tests: true }),
         ...rustStyle(cargo),
         cargo('save the example pages again', ['run', '--locked', '--example', 'resave', '--', resaved, ...pages.map((name) => join(examples, name))]),
-        { name: 'the saved pages are still valid', command: process.execPath, args: ['formats/validate.mjs', ...names.map((name) => join(resaved, name))], missing: npmProblem('formats') },
+        { name: 'the saved pages are still valid', command: process.execPath, args: ['formats/validate.mjs', ...names.map((name) => join(resaved, name))], missing: rust.problem ?? npmProblem('formats') },
       ],
     };
   },
@@ -216,7 +216,7 @@ const areas = {
     const library = join(temporary, 'library');
     return {
       checks: [
-        check('pytest', ['-m', 'pytest', '-rs'], { tests: true, minutes: 20 }),
+        check('pytest', ['-m', 'pytest', '-rfEs'], { tests: true, minutes: 20 }),
         check('check the sets', ['tools/check.py'], { minutes: 20 }),
         node('check the proofs', ['tools/check-proofs.mjs'], packages),
         check('fresh steps of the same kinds', ['tools/make_steps.py', 'derivatives', 'units', '--seed', '2', '--out', join(temporary, 'fresh')]),
@@ -284,6 +284,7 @@ async function runArea(area, logs) {
   let failed = 0;
   let passedTests = 0;
   const skipped = [];
+  const cannotRun = new Map(); // what is missing, and the checks that need it
   try {
     const { checks, note, skipped: leftOut = [] } = await areas[area](temporary);
     skipped.push(...leftOut);
@@ -291,18 +292,21 @@ async function runArea(area, logs) {
 
     for (const { name, command, args, cwd = '.', minutes, env, shell, tests, missing } of checks) {
       log.write(`\n==== ${name}\n`);
-      let problem = missing;
+      if (missing) {
+        failed += 1;
+        log.write(`${missing}\n`);
+        cannotRun.set(missing, [...(cannotRun.get(missing) ?? []), name]);
+        continue;
+      }
+      const result = await run(command, args, { cwd: join(root, cwd), minutes, env, shell, log });
+      const passed = countPassed(result.output);
+      passedTests += passed;
+      let problem = result.problem;
       let lines = [];
-      if (!missing) {
-        const result = await run(command, args, { cwd: join(root, cwd), minutes, env, shell, log });
-        problem = result.problem;
-        const passed = countPassed(result.output);
-        passedTests += passed;
-        if (problem) lines = failureLines(result.output);
-        else if (tests && passed === 0) problem = 'It ran no tests.';
-        for (const line of result.output.split(/\r?\n/)) {
-          if (skippedTest.test(line)) skipped.push(line.trim());
-        }
+      if (problem) lines = failureLines(result.output);
+      else if (tests && passed === 0) problem = 'It ran no tests.';
+      for (const line of result.output.split(/\r?\n/)) {
+        if (skippedTest.test(line)) skipped.push(line.trim());
       }
       if (problem) {
         failed += 1;
@@ -311,6 +315,8 @@ async function runArea(area, logs) {
         for (const line of lines) console.log(`    ${line.slice(0, 300)}`);
       }
     }
+
+    for (const [reason, names] of cannotRun) console.log(`FAILED ${area}: could not run ${names.join(', ')}. ${reason}`);
 
     const seconds = Math.round((Date.now() - began) / 1000);
     console.log(`${area}: ${checks.length - failed} of ${checks.length} checks passed, with ${passedTests} tests, in ${seconds} s. Full output: ${logFile}`);
