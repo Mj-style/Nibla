@@ -803,6 +803,20 @@ fn a_strokes_numbers_may_be_written_any_way_json_allows() {
     }
 }
 
+#[test]
+fn an_error_says_only_once_that_the_page_is_wrong() {
+    for (field, json) in [
+        ("width", "140.5"),
+        ("points", r#"{"x":[1.5],"y":[1],"t":[0]}"#),
+        ("points", r#"{"x":1,"y":[1],"t":[0]}"#),
+        ("points", r#"{"x":[1],"x":[1],"y":[1],"t":[0]}"#),
+        ("points", "3"),
+    ] {
+        let error = Stroke::from_entry(&stroke().with(field, json).unwrap()).unwrap_err().to_string();
+        assert_eq!(error.matches("this isn't a valid Nibla page").count(), 1, "{error}");
+    }
+}
+
 const SHEET: &str = r#"{"width":61200,"height":79200}"#;
 
 /// Sizes and papers that the validator refuses. Each comes with a partner that is fine.
@@ -862,6 +876,9 @@ fn bad_looks() -> Vec<(String, String)> {
     bad.push(("null".into(), format!(r#"{{"kind":"file","file":"{file}","page":1}}"#)));
     let margin = r##"{"kind":"plain","color":"#ffffffff","pattern":"blank","margin":{"x":5,"color":"#ffffffff"}}"##;
     bad.push(("null".into(), margin.into()));
+    // JSON may write any letter as a code, and it's still the same word.
+    bad.push(("null".into(), format!(r#"{{"kind":"\u0066ile","file":"{file}","page":1}}"#)));
+    bad.push(("null".into(), margin.replace("plain", r"\u0070lain")));
     bad
 }
 

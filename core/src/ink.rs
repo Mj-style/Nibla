@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 
-use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
 use uuid::Uuid;
@@ -149,14 +148,23 @@ fn channel(name: &str) -> Option<Channel> {
 
 /// Skips channels from a newer Nibla, so its strokes can still be drawn.
 fn known_channels<'de, D: Deserializer<'de>>(json: D) -> std::result::Result<BTreeMap<Channel, Vec<i64>>, D::Error> {
-    let all = page::fields(<&RawValue>::deserialize(json)?.get()).map_err(D::Error::custom)?;
+    let all = page::fields(<&RawValue>::deserialize(json)?.get()).map_err(reason)?;
     let known = all.into_iter().filter_map(|(name, values)| Some((channel(&name)?, values)));
-    known.map(|(channel, values)| Ok((channel, whole_numbers(&values).map_err(D::Error::custom)?))).collect()
+    known.map(|(channel, values)| Ok((channel, whole_numbers(&values).map_err(reason)?))).collect()
+}
+
+/// Passes an error on through serde. Only the reason, because the whole error is wrapped
+/// again later, and would say twice that the page isn't valid.
+fn reason<E: serde::de::Error>(error: Error) -> E {
+    match error {
+        Error::Broken(why) => E::custom(why),
+        other => E::custom(other),
+    }
 }
 
 /// Reads a number such as 140, 140.0 or 1.4e2.
 fn whole_number<'de, D: Deserializer<'de>, N: TryFrom<i128>>(json: D) -> std::result::Result<N, D::Error> {
-    parse_whole(<&RawValue>::deserialize(json)?.get()).map_err(D::Error::custom)
+    parse_whole(<&RawValue>::deserialize(json)?.get()).map_err(reason)
 }
 
 fn parse_whole<N: TryFrom<i128>>(json: &str) -> Result<N> {

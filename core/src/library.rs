@@ -58,6 +58,9 @@ struct Queue {
     /// Numbers of waiting edits that the store has already saved or rejected. They leave
     /// the queue when the batch ends. Until then, a reader must not make them again.
     settled: HashSet<u64>,
+    /// Those of them that were rejected. Until the batch ends, `take_rejected` can't give
+    /// them back yet, so a reader must still hear that something isn't saved.
+    refused: HashSet<u64>,
     /// Counts failed attempts, so that `save` can tell when one fails.
     failures: u64,
     /// The newest edit that existed when the last failed attempt began.
@@ -119,6 +122,11 @@ impl Queue {
         unchecked
     }
 
+    /// True if a change to this page was just rejected, but not handed back yet.
+    fn is_refusing(&self, page: Uuid) -> bool {
+        self.waiting.iter().any(|edit| edit.page == page && self.refused.contains(&edit.number))
+    }
+
     /// The edits to a page that aren't on the disk yet, oldest first.
     fn unsaved(&self, page: Uuid) -> Vec<Arc<Edit>> {
         let mut unsaved = vec![];
@@ -136,6 +144,7 @@ impl Queue {
         self.rejected.extend(outcome.rejected);
         self.saving_through = 0;
         self.settled.clear();
+        self.refused.clear();
         if outcome.trouble.is_some() {
             self.failures += 1;
             self.failed_through = tried;
@@ -198,8 +207,9 @@ impl Library {
     /// Reads a page, including any changes still waiting to be saved.
     ///
     /// It first waits for those changes to be saved. If the device can't, it shows the
-    /// page with them anyway, and [`Page::has_unsaved_changes`] says so. A change that
-    /// will be rejected isn't shown. It still comes back through [`Library::take_rejected`].
+    /// page with them anyway, and [`Page::has_unsaved_changes`] says so. A group of changes
+    /// that will be rejected isn't shown, not even in part. Once the device can save, all
+    /// of it comes back through [`Library::take_rejected`].
     pub fn page(&self, id: Uuid) -> Result<Page> {
         // This counts edits the store has just dealt with too. So when this returns, those
         // that were rejected can already be found with `take_rejected`.
@@ -297,9 +307,13 @@ impl Shared {
         // Nothing can be saved while the store is held, so the page and the edits found
         // here belong together. The queue is only held to copy the list, because the pen
         // needs it. Whoever needs both must take the store first, or they could deadlock.
-        let unsaved = self.queue().unsaved(id);
-        let page = store.page(id)?;
+        let queue = self.queue();
+        let unsaved = queue.unsaved(id);
+        let is_refusing = queue.is_refusing(id);
+        drop(queue);
+        let mut page = store.page(id)?;
         drop(store);
+        page.unsaved = is_refusing;
         if unsaved.is_empty() {
             return Ok(page);
         }
@@ -391,7 +405,10 @@ impl Shared {
         let rejected = saved.unwrap_or_else(|_| Err(Error::Storage("saving crashed".into())))?;
         // Noted before the store is let go, so that no reader can see these edits both on
         // the disk and in the queue.
-        self.queue().settled.extend(edits.iter().map(|edit| edit.number));
+        let mut queue = self.queue();
+        queue.settled.extend(edits.iter().map(|edit| edit.number));
+        queue.refused.extend(rejected.iter().map(|(i, _)| edits[*i].number));
+        drop(queue);
         drop(store);
         for (i, why) in rejected {
             let Edit { page, changes, .. } = &*edits[i];
@@ -1243,6 +1260,48 @@ mod tests {
         assert_eq!(saved.list(List::Items), sent.into_inner().unwrap());
         assert!(!saved.has_unsaved_changes());
         assert!(library.take_rejected().is_empty());
+    }
+
+    /// One bad change refuses its whole group, in the preview as in the real save. Until
+    /// that is settled, the page must not look as if everything is on the disk.
+    #[test]
+    fn a_page_says_so_when_the_only_waiting_group_will_be_rejected() {
+        let (folder, library, page) = library_with_page();
+        let lock = rusqlite::Connection::open(folder.path().join("library.sqlite")).unwrap();
+        lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let group = vec![put(image(Uuid::new_v4(), 1)), Change::Remove { list: List::Items, id: Uuid::new_v4() }];
+        library.change(page, group.clone());
+        let shown = library.page(page).unwrap();
+        assert!(shown.list(List::Items).is_empty(), "a refused group isn't shown in part");
+        assert!(shown.has_unsaved_changes(), "its ink is still only in memory");
+        assert!(library.take_rejected().is_empty(), "it hasn't been refused yet");
+        assert_eq!(library.shared.queue().waiting.len(), 1);
+
+        drop(lock);
+        library.save().unwrap();
+        let rejected = library.take_rejected();
+        assert_eq!(rejected.len(), 1);
+        assert_eq!(rejected[0].changes, group, "all of its ink comes back to the app");
+        let saved = library.page(page).unwrap();
+        assert_eq!(saved.list(List::Items), shown.list(List::Items));
+        assert!(!saved.has_unsaved_changes());
+    }
+
+    /// The store has refused an edit, but `take_rejected` can't give it back yet.
+    #[test]
+    fn a_page_says_so_while_a_rejected_change_is_on_its_way_back() {
+        let (_folder, library, page, _) = full_library();
+        library.change(page, vec![Change::Remove { list: List::Items, id: Uuid::new_v4() }]);
+        // The saver is in its pause after a failed try, so this can stand in for it.
+        assert_eq!(library.save(), Err(Error::Full));
+        library.shared.store().set_full(false);
+        let batch: Vec<Arc<Edit>> = library.shared.queue().waiting.iter().cloned().collect();
+        let mut outcome = Outcome::default();
+        library.shared.try_to_save(&batch, &mut outcome).unwrap();
+        assert_eq!(outcome.rejected.len(), 1);
+        let shown = library.shared.read(page).unwrap();
+        assert_eq!(shown.list(List::Items).len(), 51);
+        assert!(shown.has_unsaved_changes());
     }
 
     #[test]

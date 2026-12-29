@@ -236,9 +236,11 @@ impl Store {
             #[cfg(test)]
             panic_next: false,
         };
-        let rejected = store.apply(edits.iter().map(|edit| &**edit))?;
+        // The ones it refuses are left out here. The real save hands them back later.
+        store.apply(edits.iter().map(|edit| &**edit))?;
         let mut preview = store.page(page.id())?;
-        preview.unsaved = rejected.len() < edits.len();
+        // Even if all were refused, because until then their ink is only in memory.
+        preview.unsaved = !edits.is_empty();
         Ok(preview)
     }
 

@@ -191,9 +191,14 @@ impl Page {
         self.version > VERSION
     }
 
-    /// True if this copy shows changes that weren't on the disk yet when it was read,
-    /// for example because the device is full. It doesn't change by itself: once
-    /// [`Library::save`](crate::Library::save) works, read the page again.
+    /// True if changes to this page weren't on the disk yet when it was read. So don't keep
+    /// a picture of this copy, and read the page again after [`Library::save`] works.
+    ///
+    /// It can be true for a moment on a healthy device, when ink arrives during the read.
+    /// To warn the writer, use [`Library::trouble`].
+    ///
+    /// [`Library::save`]: crate::Library::save
+    /// [`Library::trouble`]: crate::Library::trouble
     pub fn has_unsaved_changes(&self) -> bool {
         self.unsaved
     }
@@ -303,7 +308,10 @@ pub(crate) fn whole(json: &str) -> Option<i128> {
     let zeros = i64::from(exponent) + dropped - i64::try_from(after.len()).ok()?;
     let zeros = u32::try_from(zeros).ok()?;
     let size = significant.trim_start_matches('0').parse::<i128>().ok()?.checked_mul(10_i128.checked_pow(zeros)?)?;
-    if negative { Some(-size) } else { Some(size) }
+    if negative {
+        return Some(-size);
+    }
+    Some(size)
 }
 
 /// A length that is more than 0, as the size of a page or the space between lines.
@@ -380,12 +388,13 @@ pub(crate) fn check_fit(size: &str, paper: &str) -> Result<()> {
         return Ok(());
     }
     let paper = fields(paper)?;
-    let kind = paper.get("kind").map(String::as_str);
+    // Decoded, because JSON may write "file" as "\u0066ile" too.
+    let kind: Option<String> = paper.get("kind").and_then(|json| serde_json::from_str(json).ok());
     let is_endless = size.trim() == "null";
-    if kind == Some("\"file\"") && is_endless {
+    if kind.as_deref() == Some("file") && is_endless {
         return Err(Error::Broken("an endless page can't have a file as its paper".into()));
     }
-    if kind == Some("\"plain\"")
+    if kind.as_deref() == Some("plain")
         && let Some(margin) = paper.get("margin")
     {
         if is_endless {
