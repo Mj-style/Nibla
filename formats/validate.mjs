@@ -181,7 +181,10 @@ export function pageProblems(page) {
     const stepLines = new Set([...from, ...earlier, ...beside, to].map((quote) => quote.line));
     for (const other of page.lines) {
       const defined = other.follows.length === 0 && other.reading && definedName(other.reading.latex);
-      if (defined && !stepLines.has(other.id) && [...from, to].some((quote) => tokens(quote.latex).includes(defined))) {
+      if (!defined || stepLines.has(other.id)) continue;
+      // The name can be longer than one token. For y_{1} or f(x), look for the y or the f.
+      const letter = tokens(defined)[0];
+      if ([...from, to].some((quote) => tokens(quote.latex).includes(letter))) {
         found.push(`hint ${hint.id}: line ${other.id} defines ${defined}, but the step does not follow it`);
       }
     }
