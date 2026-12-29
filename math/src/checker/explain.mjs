@@ -5,7 +5,7 @@
 import * as p from '../polynomial.mjs';
 import * as q from '../rational.mjs';
 import * as v from '../value.mjs';
-import { attempt } from '../attempt.mjs';
+import { attempt, isOutOfSteps } from '../attempt.mjs';
 import { lettersIn } from '../read.mjs';
 import { write } from '../write.mjs';
 import { allNodes, isInequality, lastSide, lettersOfAll, nodes, readLine, sidesOf, termsOf, withoutBrackets } from './line.mjs';
@@ -15,19 +15,38 @@ import { rootsOf, solve } from './solve.mjs';
 
 const mostTries = 16;
 const longestFix = 80;
+// The limit for one whole explanation, however many lines it tries. It is as much as the verdict itself may use.
+const mostSteps = 250000;
 
 /**
  * { reason, size, parts, fix, alike }. The size is `tiny` when one sign, in either line, or one number in the
  * new line makes the step right, and `big` otherwise. An inequality is `big` if it also points the wrong way.
  * Without a clear cause, the reason is `other` and nothing is pointed at. `alike` is false if the new line has nothing in common with what it should be.
  * `newLineWorks` and `oldLineWorks` tell whether the step would be right with another line there.
+ *
+ * All of it together may take `steps`. If they run out, the step is still wrong, but less is said about it:
+ * `size` is left out unless a small fix was already found, because `big` would claim that there is none. The reason is
+ * `other` if there were signs left to try.
  */
-export function explain({ work, general }, step, { newLineWorks, oldLineWorks }) {
+export function explain(decision, step, tests, steps = mostSteps) {
+  const cause = attempt(() => findCause(decision, step, tests), steps);
+  // It gave up at a place that has no answer of its own. That says nothing about the slip.
+  if (cause.problem) {
+    return { reason: 'other', parts: [], alike: false };
+  }
+  return cause;
+}
+
+function findCause({ work, general }, step, { newLineWorks, oldLineWorks }) {
   const { from, to } = work;
   const inNew = ({ at }) => ({ line: step.to.line, at });
   const inOld = ({ at }) => ({ line: step.from[0].line, at });
   let left = mostTries;
-  const works = (test, latex) => Boolean(latex) && left-- > 0 && test(latex);
+  const works = (test, latex) => Boolean(latex) && left-- > 0 && !isOutOfSteps() && test(latex);
+
+  // This comes first, because whether the lines are alike can decide if the step is marked at all.
+  // So trying signs must not use up the steps for it.
+  const compared = attempt(() => compare(work, general)) ?? {};
 
   const turned = turnedAround(to);
   if (turned && works(newLineWorks, turned.latex)) return { reason: 'inequality-direction', size: 'tiny', parts: [inNew(turned)], fix: turned.latex, alike: true };
@@ -40,22 +59,43 @@ export function explain({ work, general }, step, { newLineWorks, oldLineWorks })
   const lost = attempt(() => lostSolution(work, general));
   if (lost && !lost.problem) return { reason: 'lost-solution', size: 'big', parts: [], ...tidyFix(lost.latex, step, newLineWorks), alike: true };
 
-  const compared = attempt(() => compare(work, general)) ?? {};
   const { wrong = [], latex, oneTerm = false, sameKinds = false, alike = false } = compared;
   const fix = tidyFix(latex, step, newLineWorks);
+  // If in doubt, it isn't alike, because then a step with several letters stays unmarked.
+  const seemsAlike = alike && !(isOutOfSteps() && maybeOnlySignsDiffer(to, step));
 
   const old = from[0].every || !isPlainArithmetic([from[0]]) ? null : signInOldLine(from[0], to, (other) => works(oldLineWorks, other));
   // 3-x>5, then x>2, also points the wrong way, so one sign isn't enough there.
   if (old) {
-    const size = !isInequality(to) || oneNumberMends(from, to, newLineWorks) ? 'tiny' : 'big';
+    const size = sizeOf(!isInequality(to) || oneNumberMends(from, to, newLineWorks));
     return { reason: old.moved ? 'moved-term' : 'sign', size, parts: [inOld(old.term.node)], ...fix, alike: true };
   }
+
+  // With signs left to try, one of them may have been the slip, so don't name another cause.
+  const triedSigns = !isOutOfSteps();
 
   // P=2(l+w), then P=2l+w, needs a 2 where there was no number.
   const isTiny = (oneTerm && newLineWorks(latex)) || (fix.fix && differsInOneNumber(fix.fix, to.latex)) || oneNumberMends(from, to, newLineWorks);
   const expanded = to.relations.length === 1 && leftOutBrackets(from, to);
   const added = sameKinds && isPlainArithmetic([...from, to]) && (to.continued || fix.fix);
-  return { reason: expanded ? 'expansion' : added ? 'arithmetic' : 'other', size: isTiny ? 'tiny' : 'big', parts: wrong.map(inNew), ...fix, alike };
+  let reason = 'other';
+  if (triedSigns && expanded) {
+    reason = 'expansion';
+  } else if (triedSigns && added) {
+    reason = 'arithmetic';
+  }
+  return { reason, size: sizeOf(isTiny), parts: wrong.map(inNew), ...fix, alike: seemsAlike };
+}
+
+/** `tiny` has been proven by a small fix. `big` means that none of the usual tries was enough, so without steps left for them nobody knows. */
+function sizeOf(isTiny) {
+  if (isTiny) {
+    return 'tiny';
+  }
+  if (isOutOfSteps()) {
+    return undefined;
+  }
+  return 'big';
 }
 
 const sameText = (a, b) => a.replace(/\s/g, '') === b.replace(/\s/g, '');
@@ -105,10 +145,12 @@ function flip(latex, { node, negative, operator }) {
   return /[+-]\s*[+-]|\\(?:cdot|div)\s*[+-]/.test(turned) ? null : turned;
 }
 
-/** One or two signs in the new line that make it right when turned around: { reason, terms, fix, alike }. */
-function signInNewLine(from, to, works) {
+/** Every way to turn one or two signs around in the new line, the likeliest first: { terms, fix, alike }. The fix is null if it can't be written neatly. */
+function* signChanges(to) {
   // In x+3=6\lor x-2=6 the idea is wrong, not a sign.
-  if (to.relations.length > 1 && to.relations.some(({ sides }) => sides[0]?.type !== 'letter')) return null;
+  if (to.relations.length > 1 && to.relations.some(({ sides }) => sides[0]?.type !== 'letter')) {
+    return;
+  }
   const all = sidesOf(to).flatMap((side) => {
     const terms = everyTerm(side, to.latex);
     // For x=4 that should be x=-4, the sign belongs with the 4. -x=4 is right too, but nobody writes that.
@@ -118,8 +160,7 @@ function signInNewLine(from, to, works) {
   // Signs that were written come first, because that is where the writer went wrong.
   const terms = [...all.filter((term) => term.operator !== null), ...all.filter((term) => term.operator === null)];
   for (const term of terms) {
-    const fix = flip(to.latex, term);
-    if (works(fix)) return { reason: crossed(from, to, term) ? 'moved-term' : 'sign', terms: [term], fix, alike: !term.whole };
+    yield { terms: [term], fix: flip(to.latex, term), alike: !term.whole };
   }
   // -(x-7) written as -x-7 has one sign wrong, but -(-x+7) written as -x+7 has two.
   for (const [i, first] of terms.entries()) {
@@ -127,11 +168,39 @@ function signInNewLine(from, to, works) {
       // The later one first, so that the earlier one's place doesn't change.
       const [early, late] = [first, second].sort((a, b) => a.node.at[0] - b.node.at[0]);
       const once = flip(to.latex, late);
-      const fix = once && flip(once, early);
-      if (works(fix)) return { reason: 'sign', terms: [early, late], fix, alike: true };
+      yield { terms: [early, late], fix: once && flip(once, early), alike: true };
+    }
+  }
+}
+
+/** One or two signs in the new line that make it right when turned around: { reason, terms, fix, alike }. */
+function signInNewLine(from, to, works) {
+  for (const change of signChanges(to)) {
+    if (works(change.fix)) {
+      let reason = 'sign';
+      if (change.terms.length === 1 && crossed(from, to, change.terms[0])) {
+        reason = 'moved-term';
+      }
+      return { ...change, reason };
     }
   }
   return null;
+}
+
+/**
+ * Whether turning signs around could have shown that the new line is a new equation and no slip, as in F-mg=ma, then F+mg=ma.
+ * It only looks at how the lines are written, for when no steps are left to try them.
+ */
+function maybeOnlySignsDiffer(to, step) {
+  for (const { fix, alike } of signChanges(to)) {
+    if (fix) {
+      const isOldLine = step.from.some(({ latex }) => sameText(latex, fix));
+      if (isOldLine || !alike) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 const text = (node, latex) => latex.slice(...node.at).replace(/\s/g, '');

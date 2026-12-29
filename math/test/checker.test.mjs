@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { attempt } from '../src/attempt.mjs';
+import { attempt, isOutOfSteps } from '../src/attempt.mjs';
+import { spend } from '../src/rational.mjs';
 import { readLine } from '../src/checker/line.mjs';
 import { isApproximation } from '../src/checker/series.mjs';
 import { check as checkStep, checkLine as checkOnPage } from '../src/checker/check.mjs';
@@ -645,6 +646,204 @@ test('an earlier line and a neighbor can be part of the proof', () => {
 test('a hint gets the id it is given, for apps without a random id of their own', () => {
   const { hint } = check(stepOf('2x', '=3x'), { newId: () => 'mine' });
   assert.equal(hint.id, 'mine');
+});
+
+// ---- An iPad's JavaScript may have no crypto.randomUUID ----
+
+/** Runs some work the way it would go without a random source, and then puts the source back. */
+function withoutCrypto(work) {
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  Object.defineProperty(globalThis, 'crypto', { value: undefined, configurable: true, writable: true });
+  try {
+    return work();
+  } finally {
+    Object.defineProperty(globalThis, 'crypto', before);
+  }
+}
+
+test('without any way to make an id, every check fails loudly and at the start', () => {
+  const page = pageOf([['2(x-3)=10'], ['2x+6=10', [0]]]);
+  // The error must not go to onError, because an app may ignore that.
+  let reported = 0;
+  const options = { onError: () => (reported += 1) };
+  withoutCrypto(() => {
+    // A slip, a right step and a step that can't be read.
+    for (const [from, to] of [['2(x-3)=10', '2x+6=10'], ['2(x-3)=10', '2x-6=10'], ['2x', '=\\foo']]) {
+      assert.throws(() => checkStep(stepOf(from, to), options), { name: 'MissingIdError' });
+      assert.throws(() => checkStep(stepOf(from, to)), { name: 'MissingIdError' });
+    }
+    // Line 0 follows nothing, so nothing would be checked. The app should still hear about it.
+    for (const line of page.lines) assert.throws(() => checkOnPage(page, line.id, options), { name: 'MissingIdError' });
+    // Something that isn't a function can't make ids either.
+    assert.throws(() => checkStep(stepOf('2x', '=3x'), { newId: 'mine' }), { name: 'MissingIdError' });
+  });
+  assert.equal(reported, 0);
+});
+
+test('without crypto, the ids of the caller are enough', () => {
+  const page = pageOf([['2(x-3)=10'], ['2x+6=10', [0]]]);
+  withoutCrypto(() => {
+    assert.equal(checkStep(stepOf('2(x-3)=10', '2x+6=10'), { newId: () => 'mine' }).hint.id, 'mine');
+    assert.equal(checkOnPage(page, page.lines[1].id, { newId: () => 'mine' }).hint.id, 'mine');
+  });
+});
+
+test('a newId that repeats itself changes no verdict, and its ids are passed on as they are', () => {
+  const newId = () => 'same';
+  const [first, second] = [check(stepOf('2x', '=3x'), { newId }), check(stepOf('5x', '=6x'), { newId })];
+  assert.deepEqual([first.verdict, second.verdict], ['slip', 'slip']);
+  assert.deepEqual([first.hint.id, second.hint.id], ['same', 'same']);
+});
+
+test('a newId that throws is heard, instead of hiding the slip', () => {
+  const newId = () => {
+    throw new Error('no more ids');
+  };
+  assert.throws(() => checkStep(stepOf('2x', '=3x'), { newId }), /no more ids/);
+  assert.equal(checkStep(stepOf('2x+x', '=3x'), { newId }).verdict, 'holds');
+});
+
+test('a newId that gives no usable id is heard at once, and is asked only once', () => {
+  for (const [bad, message] of [
+    [undefined, /type undefined/],
+    [null, /type object/],
+    ['', /empty text/],
+    [7, /type number/],
+    [Promise.resolve('mine'), /a promise/],
+  ]) {
+    let calls = 0;
+    let reported = 0;
+    const newId = () => {
+      calls += 1;
+      return bad;
+    };
+    const options = { newId, onError: () => (reported += 1) };
+    assert.throws(() => checkStep(stepOf('2x', '=3x'), options), { name: 'InvalidIdError', message });
+    assert.deepEqual([calls, reported], [1, 0]);
+    // Without a slip there is no hint, so no id is asked for.
+    assert.equal(checkStep(stepOf('2x+x', '=3x'), options).verdict, 'holds');
+    assert.equal(calls, 1);
+  }
+});
+
+test('an error thrown by onError reaches the caller', () => {
+  const loud = () => {
+    throw new Error('from onError');
+  };
+  assert.throws(() => checkStep({ from: [quote('x')], to: {} }, { onError: loud }), /from onError/);
+});
+
+// ---- One limit for the whole explanation ----
+
+// Every number in these new lines is a power, and for an inequality each power it could have been
+// is tried in full. Before there was one limit, the first took 3 to 5 seconds.
+const slowToExplain = [
+  ['(a+b+c+d)^{3}<(a+b+c+d)^{2}', 'a^{3}+b^{3}+c^{3}+d^{3}>(a+b+c+d)^{2}'],
+  ['(x+y)^{8}<(x+y)^{7}', 'x^{8}+y^{8}>(x+y)^{7}'],
+  ['(x+y)^{10}<(x+y)^{9}', 'x^{10}+y^{10}>(x+y)^{9}'],
+];
+for (const [from, to] of slowToExplain) {
+  test(`marks a slip that is slow to explain, without a size it can't know: ${title(from, to)}`, () => {
+    const start = Date.now();
+    const { hint } = verdict(stepOf(from, to));
+    const time = Date.now() - start;
+    assert.equal(hint.fix, undefined);
+    assert.equal('size' in hint, false);
+    // About 0.5 seconds here. The rest is room for slower machines.
+    assert.ok(time < 3000, `${time} ms`);
+  });
+}
+test('the slowest explanation found stops in time, even where the answer is unsure', () => {
+  // It took 5 to 8 seconds before there was one limit.
+  const start = Date.now();
+  assert.equal(verdict(stepOf('(a+b+c+d)^{3}<(a+b+c+d)^{2}', 'a^{3}+b^{3}+c^{3}+d^{3}>a^{2}+b^{2}+c^{2}+d^{2}')).verdict, 'unsure');
+  assert.ok(Date.now() - start < 3000);
+});
+
+test('with fewer steps to explain it, a slip says less but nothing false', () => {
+  const step = stepOf('2(x-3)=10', '2x+6=10');
+  const full = check(step).hint;
+  assert.deepEqual([full.reason, full.size, full.fix], ['sign', 'tiny', '2x-6=10']);
+  const { hint } = check(step, { explainSteps: 0 });
+  assert.deepEqual([hint.reason, hint.parts, 'size' in hint, 'fix' in hint], ['other', [], false, false]);
+  // The proof doesn't depend on the explanation.
+  assert.deepEqual(hint.proof, full.proof);
+});
+
+// Steps with several letters that are only quiet because the explanation finds nothing in common.
+// The other quiet steps never get as far as an explanation, so a limit on it can't change them.
+const quietAfterExplaining = [
+  ['N+mg=\\frac{mv^{2}}{r}', 'N-mg=\\frac{mv^{2}}{r}'],
+  ['F-mg=ma', 'F+mg=ma'],
+  ['v^{2}=u^{2}+2as', 'v^{2}=u^{2}-2as'],
+  ['y-3=2(x-1)', 'y-3=-2(x-1)'],
+  ['y=(x-2)^{2}+1', 'y=(x+2)^{2}+1'],
+  ['2(x+y)=10', '2(x-y)=10'],
+  ['x+5=2(y+5)', 'x-5=2(y-5)'],
+  ['|x-9|>y', 'x-9>y'],
+  ['y=\\frac{1}{x}', 'y=x'],
+  ['y=e^{x}', 'y=x'],
+  ['y=|x|', 'y=x+2'],
+  ['y=(x-1)^{2}', 'y=x+1'],
+  ['y=x(4-x)', 'y=x'],
+  ['x+y=5', 'y=2x-1'],
+  ['x+y=9', 'x=2y'],
+  ['a=2b+1', 'a+b=7'],
+  ['3x+2y=6', 'y=x-2'],
+  ['x^{2}+y^{2}=25', 'y=x+1'],
+  ['2(x+y)=20', 'xy=24'],
+  ['y-2=3(x-1)', 'y-2=-\\frac{1}{3}(x-1)'],
+];
+test('running out of steps to explain never adds a mark, and with one letter never takes one away', () => {
+  for (const [from, to] of quietAfterExplaining) {
+    for (const explainSteps of [0, 100]) {
+      assert.equal(check(stepOf(from, to), { explainSteps }).verdict, 'unsure', `${title(from, to)} with ${explainSteps}`);
+    }
+  }
+  // Every second slip is enough of a mix, and keeps this test short.
+  for (const [i, [from, to]] of slips.entries()) {
+    if (i % 2 === 1) {
+      continue;
+    }
+    const step = stepOf(from, to);
+    const full = check(step).hint;
+    for (const explainSteps of [0, 100]) {
+      const name = `${title(from, to)} with ${explainSteps}`;
+      const answer = check(step, { explainSteps });
+      if (installed) {
+        assert.deepEqual(checkProblems(answer), [], name);
+      }
+      if (readLine(to).letters.size < 2) {
+        assert.equal(answer.verdict, 'slip', name);
+      }
+      if (answer.verdict === 'slip') {
+        // What it does say is what it would have said, or that it doesn't know.
+        assert.ok([full.reason, 'other'].includes(answer.hint.reason), name);
+        assert.ok([full.size, undefined].includes(answer.hint.size), name);
+        // Without any steps it can't know. If each try had steps of its own, it would.
+        if (explainSteps === 0) {
+          assert.deepEqual([answer.hint.reason, answer.hint.size, answer.hint.fix], ['other', undefined, undefined], name);
+        }
+      }
+    }
+  }
+});
+
+test('an attempt inside another one takes its steps from the outer one', () => {
+  const spendAll = () => attempt(() => spend(1000), 40);
+  let rounds = 0;
+  const result = attempt(() => {
+    while (!isOutOfSteps()) {
+      spendAll();
+      rounds += 1;
+      assert.ok(rounds < 100);
+    }
+    return 'done';
+  }, 100);
+  assert.deepEqual([result, rounds], ['done', 3]);
+  // The next attempt starts afresh, also after an error that isn't about the math.
+  assert.throws(() => attempt(() => attempt(() => null.x, 5), 5), TypeError);
+  assert.equal(attempt(() => spend(90) ?? 'fine', 100), 'fine');
 });
 
 test('gives up quickly on huge work', () => {
