@@ -12,6 +12,7 @@ const PDF: &[u8] = b"%PDF-1.7\nnot a whole PDF, but the core only looks at the s
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nthe rest of the image";
 const JPEG: &[u8] = b"\xff\xd8\xff\xe0the rest of the photo";
 const SIZE: &str = r#"{"width":61200,"height":79200}"#;
+const PAPER: &str = r##"{"kind":"plain","color":"#ffffffff","pattern":"blank"}"##;
 
 fn library() -> (tempfile::TempDir, Library) {
     let folder = tempfile::tempdir().unwrap();
@@ -126,7 +127,7 @@ fn ink_is_saved_while_a_slow_file_is_being_added() {
         }
     }
     let (_folder, library) = library();
-    let page = Page::blank("null", "{}").unwrap();
+    let page = Page::blank("null", PAPER).unwrap();
     library.new_notebook("Test", None, None, std::slice::from_ref(&page)).unwrap();
     library.add_file(Slow(&library, &page, PDF)).unwrap();
 }

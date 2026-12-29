@@ -32,7 +32,7 @@ The whole explanation has one limit on its work, as big as the one for the verdi
 - `reason` is `other` if there were signs left to try.
 - With several letters in an equation, step 7 also helps to tell a slip from a new equation. If it runs out before it can tell, the answer is `unsure`.
 
-`page.mjs` finds the step on a page. It also looks at the rest of the page before it marks anything: a condition such as x > 0, a value worked out elsewhere, or the other answer written further down.
+`page.mjs` finds the step on a page. It also looks at the rest of the page before it marks anything: a condition such as x > 0, a value worked out elsewhere, or the other answer written further down. All these other readings share one limit, again as big as the one for the verdict, so a long page can't add up to a long wait. If it runs out before every reading is checked, the answer is `unsure`, because the reading that explains the step may be among the rest.
 
 [Decision 7](../../../docs/adr/0007-the-checker-stays-quiet-about-habits.md) explains steps 4 and 6 with examples.
 

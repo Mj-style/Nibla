@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 
-use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
 use uuid::Uuid;
@@ -46,8 +45,10 @@ pub struct Stroke {
     pub id: Uuid,
     pub tool: String,
     pub color: String,
+    #[serde(deserialize_with = "whole_number")]
     pub width: i64,
     pub dash: String,
+    #[serde(deserialize_with = "whole_number")]
     pub start: u64,
     #[serde(deserialize_with = "known_channels")]
     pub points: BTreeMap<Channel, Vec<i64>>,
@@ -147,7 +148,38 @@ fn channel(name: &str) -> Option<Channel> {
 
 /// Skips channels from a newer Nibla, so its strokes can still be drawn.
 fn known_channels<'de, D: Deserializer<'de>>(json: D) -> std::result::Result<BTreeMap<Channel, Vec<i64>>, D::Error> {
-    let all = page::fields(<&RawValue>::deserialize(json)?.get()).map_err(D::Error::custom)?;
+    let all = page::fields(<&RawValue>::deserialize(json)?.get()).map_err(reason)?;
     let known = all.into_iter().filter_map(|(name, values)| Some((channel(&name)?, values)));
-    known.map(|(channel, values)| Ok((channel, serde_json::from_str(&values).map_err(D::Error::custom)?))).collect()
+    known.map(|(channel, values)| Ok((channel, whole_numbers(&values).map_err(reason)?))).collect()
+}
+
+/// Passes an error on through serde. Only the reason, because the whole error is wrapped
+/// again later, and would say twice that the page isn't valid.
+fn reason<E: serde::de::Error>(error: Error) -> E {
+    match error {
+        Error::Broken(why) => E::custom(why),
+        other => E::custom(other),
+    }
+}
+
+/// Reads a number such as 140, 140.0 or 1.4e2.
+fn whole_number<'de, D: Deserializer<'de>, N: TryFrom<i128>>(json: D) -> std::result::Result<N, D::Error> {
+    parse_whole(<&RawValue>::deserialize(json)?.get()).map_err(reason)
+}
+
+fn parse_whole<N: TryFrom<i128>>(json: &str) -> Result<N> {
+    let number = page::whole(json).and_then(|number| N::try_from(number).ok());
+    number.ok_or_else(|| Error::Broken(format!("{json} is not a whole number in range")))
+}
+
+fn whole_numbers(json: &str) -> Result<Vec<i64>> {
+    // Nibla writes plain numbers, and this reads those fastest.
+    if let Ok(plain) = serde_json::from_str::<Vec<i64>>(json) {
+        return Ok(plain);
+    }
+    let mut numbers = vec![];
+    for number in serde_json::from_str::<Vec<&RawValue>>(json)? {
+        numbers.push(parse_whole(number.get())?);
+    }
+    Ok(numbers)
 }

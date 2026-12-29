@@ -52,7 +52,6 @@
 - Twelve fresh reviewers found about 30 kinds of false alarm that the test sets don't have. Nearly all are fixed and in the tests. Still marked: (1+x)² = 1+2x, which could be a rough value for small x but is usually a lost term, estimates to the nearest 5000, such as 12·2000 = 25000, and 2e = 3.2·10^-19 with e as a charge. Real homework will hold more.
 - Two kinds still get a mark on purpose: a small c moved without any minus sign (y+c = x², then y = x²+c), and one kept term in one letter (x/(x+1) = x), which is nearly always wrong cancelling. Add each false alarm to `quiet` in `math/test/checker.test.mjs`, then a rule to `quiet.mjs`.
 - Logarithms, sines, derivatives and integrals are `unsure`, because it reads without `calculus`.
-- `formats/proof.mjs` turns down a hint when its engine cancels a letter, as in x/x. This is rare.
 - `\times` is always `unsure`. `formats/proof.mjs` turns it down, because it could be a cross product.
 - [Decision 7](../docs/adr/0007-the-checker-stays-quiet-about-habits.md) lists what it misses on purpose.
 - It trusts `follows`. If the app links two separate problems, it can mark correct work.
