@@ -2,7 +2,7 @@
 
 What Nibla's versions are tested on. Each `.jsonl` file holds one JSON record per line, and all the math is LaTeX in the [shared line format](../formats/README.md).
 
-A program made everything here, so it only has the kinds of mistake we thought of. It doesn't replace real homework (version 14) or real handwriting (versions 13, 26 and 48).
+A program made everything here except `student-habits`, so it only has the kinds of mistake we thought of. It doesn't replace real homework (version 14) or real handwriting (versions 13, 26 and 48).
 
 ## Steps
 
@@ -18,7 +18,11 @@ For the step checker. Each record has a `step`, in the shared format, and the ri
 | `odes` | 36 | 200 | 150 |
 | `units` | 37 | 60 | 60 |
 
-Two more files test when Nibla should say nothing: `stay-quiet` has 600 lines where a mark is always wrong (versions 16, 17 and 19), and `may-miss` has 60 real slips the checker may let go.
+Three more files:
+
+- `stay-quiet` has 600 lines where a mark is always wrong (versions 16, 17 and 19).
+- `may-miss` has 60 real slips the checker may let go.
+- `student-habits` has 500 correct steps written the way students write them (mostly versions 16 to 25).
 
 ### Scoring a checker
 
@@ -47,6 +51,15 @@ Two more files test when Nibla should say nothing: `stay-quiet` has 600 lines wh
 - **`looked-up-value`** lines use a value set further up the page. The step leaves that line out on purpose, and `higher_on_the_page` has it.
 
 `looks_like` is what a checker that sees only the text would say.
+
+### In `student-habits`
+
+An AI agent wrote these steps one by one, from general knowledge of how students write. They aren't copied from real homework. `tools/student_habits.py` proves each one with SymPy, and has a note on where the idea for each `habit` comes from.
+
+- **`holds`** steps are proven as they stand.
+- **`unsure`** steps are right only by convention, such as an equals sign before a rounded decimal. `why` gives the reason. SymPy proves what the writer meant, given by `meant` (the full line), `when` (what the writer takes for granted) or `constant` (what the new C stands for). A line such as `\text{let }u=x+1` has the rule `definition`, so there is nothing to prove.
+- **`about`** is the part of the line above that some side work is about.
+- **`put_in`** is the number put in for a letter, as in f(8) after f(x).
 
 ## Problems
 

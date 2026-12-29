@@ -95,6 +95,11 @@ CASES = {
     "reason for a miss": (("steps/may-miss", {}), put("reason", "other")),
     "few points": (("problems/graphs", {}), lambda r: r.__setitem__("points", r["points"][:3])),
     "torque without a vector": (("problems/physics", {"topic": "vectors", "unit": "N m"}), lambda r: r.pop("vector")),
+    "habit that is a slip": (("steps/student-habits", {"habit": "one-jump"}), lambda r: r["step"]["to"].__setitem__("latex", "=x^{2}+49")),
+    "habit without a reason": (("steps/student-habits", {"verdict": "unsure"}), lambda r: r.pop("why")),
+    "habit called proven": (("steps/student-habits", {"verdict": "unsure"}), put("verdict", "holds")),
+    "habit with the wrong meaning": (("steps/student-habits", {"habit": "constant-c", "verdict": "unsure"}), put("constant", ["5C"])),
+    "habit that loses a solution": (("steps/student-habits", {"topic": "absolute-values", "habit": "short-solutions"}), lambda r: r["step"].pop("beside")),
     "misread": (("steps/stay-quiet", {"topic": "misread"}), lambda r: r["symbol"].__setitem__("written", "?")),
 }
 

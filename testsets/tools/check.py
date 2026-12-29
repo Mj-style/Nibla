@@ -20,12 +20,13 @@ from make_steps import CONTINUES, REASONS, SETS, proof_of
 from physics import CONSTANTS
 from prover import holds, judge, reversible, solutions
 from reader import read, read_line, symbol
+from student_habits import TOPICS, prove
 
 ROOT = pathlib.Path(__file__).parent.parent
 EXPECTED = {
     "steps/algebra-signs": (500, 300), "steps/algebra-equations": (500, 300), "steps/derivatives": (300, 200),
     "steps/integrals": (300, 200), "steps/row-operations": (300, 200), "steps/odes": (200, 150), "steps/units": (60, 60),
-    "steps/stay-quiet": 600, "steps/may-miss": 60, "problems/arithmetic-and-systems": 100, "problems/matrices": 100,
+    "steps/stay-quiet": 600, "steps/student-habits": 500, "steps/may-miss": 60, "problems/arithmetic-and-systems": 100, "problems/matrices": 100,
     "problems/derivatives-and-integrals": 200, "problems/graphs": 50, "problems/limits-series-eigen": 100,
     "problems/calculus-3": 100, "problems/odes": 100, "problems/physics": 100,
 }
@@ -507,7 +508,8 @@ VERSIONS = {name: version for name, version, *_ in SETS} | {"half-written": 17, 
 
 def check_label(s):
     """The fields every step has, whatever it is about."""
-    need(s["version"] == VERSIONS.get(s["id"].rsplit("-", 1)[0], 16), "wrong version")
+    want = TOPICS[s["topic"]] if "habit" in s else VERSIONS.get(s["id"].rsplit("-", 1)[0], 16)
+    need(s["version"] == want, "wrong version")
     if "step" in s:
         need(s["verdict"] in ("holds", "slip", "unsure"), "no such verdict")
         step = s["step"]
@@ -526,7 +528,9 @@ def check_step(s):
     texts = json.dumps({k: v for k, v in s.items() if k != "id"})
     need(texts.isascii(), "LaTeX must be plain ASCII")
     topic = s["topic"]
-    if topic == "new-problem":
+    if "habit" in s:
+        prove(s)
+    elif topic == "new-problem":
         need(s["expect"] == "no-step" and len(s["lines"]) == 2, "wrong label")
         for line in s["lines"]:
             read_line(line)
