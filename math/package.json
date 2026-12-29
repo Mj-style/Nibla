@@ -9,7 +9,7 @@
   },
   "scripts": {
     "test": "node --test --test-concurrency=1",
-    "test:bundles": "node --import ./tools/use-bundles.mjs --test --test-concurrency=1 test/calculate.test.mjs test/calculus.test.mjs test/checker.test.mjs test/matrices.test.mjs",
+    "test:bundles": "node tools/test-bundles.mjs",
     "bundle": "node tools/bundle.mjs"
   },
   "dependencies": {

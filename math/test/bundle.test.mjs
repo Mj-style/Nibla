@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { calculate } from '../src/calculate.mjs';
 import { check, checkLine } from '../src/checker/check.mjs';
-import { calculator, checker, makeBundle } from '../tools/bundle.mjs';
+import { calculator, checker, makeBundle, portedNotices } from '../tools/bundle.mjs';
 import { bareContext, runIn } from '../tools/bare-context.mjs';
 
 const testsets = new URL('../../testsets/', import.meta.url);
@@ -26,6 +26,15 @@ function load(bundle, ask) {
   runIn(context, bundle.code);
   runIn(context, `let count = 0; const newId = () => 'id-' + (++count); const ask = (text) => { const question = JSON.parse(text); return JSON.stringify(${ask}); };`);
   return runIn(context, 'ask');
+}
+
+/** Like load, but with a fetch that writes down where it was asked to go. */
+function loadWatched(bundle, ask) {
+  const context = bareContext();
+  runIn(context, 'globalThis.visits = []; globalThis.fetch = (address) => { visits.push(String(address)); throw new Error("no network"); };');
+  runIn(context, bundle.code);
+  runIn(context, `const ask = (text) => { const question = JSON.parse(text); return JSON.stringify(${ask}); };`);
+  return { ask: runIn(context, 'ask'), visits: runIn(context, 'visits'), fetch: runIn(context, 'fetch') };
 }
 
 /** The same kind of ids as in the context, so that hints can be compared too. */
@@ -119,6 +128,10 @@ function requests() {
     all.push({ lines: [latex], asked: 'differentiate' });
     all.push({ lines: [latex], asked: 'integrate' });
   }
+  // Equations with powers, and some that have no exact answer or no real one.
+  for (const latex of ['x^{2}-5x+6=0', 'x^{2}=2', '2x^{2}+3x-7=0', 'x^{2}+1=0', 'x^{2}+2x+1=0', 'x^{3}-6x^{2}+11x-6=0', 'x^{3}=5', 'x^{3}-3x+1=0', 'x^{4}-5x^{2}+4=0', 'x^{4}-10x^{2}+1=0', 'x^{5}-x-1=0', 'ax^{2}+bx+c=0', 'x^{2}-kx=0', '\\frac{1}{x}=x+1', '\\frac{x^{2}-1}{x-1}=2', 'x^{2}=x^{2}', '(x-1)^{2}(x+3)=0']) {
+    all.push({ lines: [latex], asked: 'solve' });
+  }
   for (const latex of ['6/2(1+2)', '2+', '\\frac{1}{0}', '9^{9^{9}}', '\\sqrt{-4}', '\\foo', '', '\\int_{-1}^{1}\\frac{1}{x}\\,dx', '\\int e^{\\sqrt{x}}\\,dx']) {
     all.push({ lines: [latex], asked: 'simplify' });
   }
@@ -147,6 +160,18 @@ test('the calculator bundle gives the same answers, with calculus', (t) => {
   assert.ok(calculus > 200);
 });
 
+test('the calculator never uses the network', () => {
+  // Compute Engine can look up number sequences at oeis.org. Our code must never set that off.
+  const { ask, visits, fetch } = loadWatched(calculatorBundle, 'NiblaCalculator.calculate(question)');
+  for (const request of requests()) {
+    ask(JSON.stringify(request));
+  }
+  assert.equal(visits.length, 0, `it asked for ${visits[0]}`);
+  // The watching itself works.
+  assert.throws(() => fetch('https://example.com'), /no network/);
+  assert.equal(visits.length, 1);
+});
+
 test('Compute Engine in the checker bundle stops the build', async () => {
   const source = `${checker.source} export { calculate } from './src/calculate.mjs';`;
   await assert.rejects(makeBundle({ ...checker, source }), /compute-engine must not be in nibla-checker/);
@@ -163,4 +188,26 @@ test('the license notices are beside the bundles', () => {
   assert.match(calculatorBundle.licenses, /@arnog\/colors [\d.]+: MIT/);
   assert.match(calculatorBundle.licenses, /esbuild [\d.]+: MIT[^]*Evan Wallace/);
   assert.ok(!checkerBundle.licenses.includes('CortexJS'));
+});
+
+test('the notices name every project that was rewritten inside Compute Engine', () => {
+  // Written out again here on purpose, so that a line that disappears from the list is noticed.
+  const lines = [
+    'Copyright (c) 2006-2023 SymPy Development Team',
+    'Neither the name of SymPy nor the names of its contributors',
+    'Copyright (c) 2019 Fredrik Johansson',
+    'Copyright (c) 2020: Steven G. Johnson',
+    'Copyright (C) 2026 enumeratio',
+    'Copyright (c) 2026 opensymbolicrules-ts contributors. MIT License.',
+    'Jarzynski & Olano',
+    'Coefficients from Cephes',
+  ];
+  for (const line of lines) {
+    assert.ok(calculatorBundle.licenses.includes(line), line);
+    assert.ok(!checkerBundle.licenses.includes(line), line);
+  }
+});
+
+test('a new version of Compute Engine stops the build until its source has been read again', () => {
+  assert.throws(() => portedNotices('@cortex-js/compute-engine', '0.239.0'), /Look in its source/);
 });

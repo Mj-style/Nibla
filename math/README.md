@@ -43,11 +43,30 @@ To test it: `npm test`. It runs one test file at a time, so that the speed tests
 
 The times are from five runs in Node 24 on a laptop, 2026-12-28.
 
+Load a script once, then call its global. Questions and answers are plain data:
+
+```js
+// nibla-checker.js. `makeId` and `log` are functions that the app provides.
+const options = { newId: () => makeId(), onError: (error) => log(error.message) };
+NiblaChecker.check({ from: [{ line: 'a', latex: '2(x-3)=10' }], to: { line: 'b', latex: '2x+6=10' } }, options);
+// { verdict: 'slip', hint: { id: '…', reason: 'sign', fix: '2x-6=10', … } }
+
+// nibla-calculator.js
+NiblaCalculator.calculate({ lines: ['\\frac{1}{4}+\\frac{1}{8}'], asked: 'simplify' });
+// { latex: '=\\frac{3}{8}', decimal: '=0.375', assuming: [] }
+NiblaCalculator.calculate({ lines: ['\\frac{1}{0}'], asked: 'simplify' });
+// { problem: 'undefined', at: [0, 11], line: 0 }
+```
+
+When there is no answer, look at `problem`. `calculate` doesn't throw for bad math. If the checker itself has a bug, the answer is `{ verdict: 'unsure' }` and `onError` gets the error, so always pass `onError`.
+
 - **Pass `newId`** to the checker, because JavaScriptCore has no `crypto.randomUUID`. Without it, you get a `MissingIdError`.
 - **Show the notices** in the `.licenses.txt` file beside each bundle.
+- **No network.** Compute Engine can look up number sequences at oeis.org, but our code never calls that, and a test fails if it ever does.
+- A new version of Compute Engine stops the build until someone has read its source for code from other projects. `portedInto` in `tools/bundle.mjs` lists what was found.
 - The build stops if Compute Engine, or any other package we didn't expect, gets into the checker bundle.
 
-The tests run both bundles with nothing but the JavaScript language: no Node, browser, timers, `crypto`, `console` or `Intl`, and without some newer functions that older iPads lack. The answers must equal those of the source files. `npm run test:bundles` also runs the ordinary tests on the bundles. All of that uses Chrome's JavaScript engine. **Nobody has run them in Apple's JavaScriptCore yet**, so speed, memory and how deep the math can go there are unknown.
+The tests run both bundles with nothing but the JavaScript language: no Node, browser, timers, `crypto`, `console` or `Intl`, and without some newer functions that older iPads lack. The answers must equal those of the source files. `npm run test:bundles` also runs every other test file in `test/` on the bundles. All of that uses Chrome's JavaScript engine. **Nobody has run them in Apple's JavaScriptCore yet**, so speed, memory and how deep the math can go there are unknown.
 
 ## What you get back
 

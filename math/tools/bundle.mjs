@@ -32,6 +32,26 @@ export const calculator = {
 // These come without a license text. docs/licenses.md says what we know about each of them.
 const withoutLicenseText = ['@arnog/colors'];
 
+/**
+ * Code from other projects that was rewritten inside a package. The package doesn't list these as
+ * things it needs, so nothing here can find them by itself. Somebody has to read the package's
+ * source again for every new version, and a new version stops the build until then.
+ * The texts are in docs/licenses/.
+ */
+export const portedInto = {
+  '@cortex-js/compute-engine': {
+    version: '0.238.0',
+    projects: [
+      { name: 'SymPy 1.14.0', license: 'BSD-3-Clause', used: 'solving equations in whole numbers', file: 'sympy.txt' },
+      { name: 'Fungrim', license: 'MIT', used: 'facts about functions', file: 'fungrim.txt' },
+      { name: 'Richardson.jl', license: 'MIT', used: 'finding limits with numbers', file: 'richardson-jl.txt' },
+      { name: 'enumeratio', license: 'WTFPL', used: 'the Hurwitz zeta and Lerch functions', file: 'enumeratio.txt' },
+      { name: 'opensymbolicrules-ts', license: 'MIT, text not found', used: 'splitting whole numbers into primes', file: 'opensymbolicrules-ts.txt' },
+      { name: 'PCG3D and Cephes', license: 'not confirmed', used: 'random numbers and Fresnel integrals', file: 'compute-engine-unconfirmed.txt' },
+    ],
+  },
+};
+
 /** Makes one bundle in memory. Gives its code and its license notices. */
 export async function makeBundle({ name, globalName, source, packages }) {
   const result = await esbuild.build({
@@ -100,9 +120,30 @@ function licensesOf(name, packages) {
     const folder = join(mathFolder, 'node_modules', packageName);
     const about = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8'));
     text += `\n${'-'.repeat(70)}\n${packageName} ${about.version}: ${about.license}\n\n${licenseText(packageName, folder)}\n`;
+    text += portedNotices(packageName, about.version);
     // Compute Engine's files already have other packages mixed into them, which esbuild can't
     // see. So everything it says it needs gets a notice too.
     waiting.push(...Object.keys(about.dependencies ?? {}));
+  }
+  return text;
+}
+
+/** The notices for code that was rewritten inside a package. */
+export function portedNotices(packageName, version) {
+  const ported = portedInto[packageName];
+  if (!ported) {
+    return '';
+  }
+  if (ported.version !== version) {
+    throw new Error(`${packageName} is now ${version}. Look in its source for code from other projects, then update portedInto.`);
+  }
+  let text = '';
+  for (const { name, license, used, file } of ported.projects) {
+    const notice = readFileSync(join(mathFolder, '..', 'docs', 'licenses', file), 'utf8').trim();
+    if (notice === '') {
+      throw new Error(`docs/licenses/${file} is empty`);
+    }
+    text += `\n${'-'.repeat(70)}\n${name}, rewritten inside ${packageName} for ${used}: ${license}\n\n${notice}\n`;
   }
   return text;
 }
