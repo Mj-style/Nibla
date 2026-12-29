@@ -997,6 +997,49 @@ test('survives lines that follow each other in a circle', () => {
   assert.equal(checkLine(page, page.lines[1].id).verdict, 'unsure');
 });
 
+// Each condition on a page gives another reading of the step, and for this step each one is a lot of work.
+const heavyStep = [['(a+b+c+d)^{3}<(a+b+c+d)^{2}'], ['a^{3}+b^{3}+c^{3}+d^{3}>(a+b+c+d)^{2}', [0]]];
+function heavyPage(conditions) {
+  const lines = [...heavyStep];
+  for (let i = 0; i < conditions; i++) {
+    lines.push([`a<${9 + i}`]);
+  }
+  return lines;
+}
+test('all readings of a page share one limit, and without an answer from each there is no mark', () => {
+  assert.equal(onPage(heavyPage(0), 1), 'slip');
+  assert.equal(onPage(heavyPage(1), 1), 'slip');
+  for (const conditions of [8, 40]) {
+    const start = Date.now();
+    assert.equal(onPage(heavyPage(conditions), 1), 'unsure');
+    const time = Date.now() - start;
+    // About 0.5 seconds. With 8 conditions it took 2.6 before, and with 40 it took 12.
+    assert.ok(time < 1000, `${conditions} conditions: ${time} ms`);
+  }
+});
+test('a page full of answers to other problems does not use up the limit', () => {
+  const lines = [['2(x+3)'], ['=2x+3', [0]]];
+  for (let i = 0; i < 50; i++) {
+    lines.push([`2x=${40 + 2 * i}`]);
+    lines.push([`x=${20 + i}`, [lines.length - 1]]);
+  }
+  assert.equal(onPage(lines, 1), 'slip');
+  // The last line on the page still counts. It explains why x=-3 is left out.
+  const square = [['x^{2}=9'], ['x=3', [0]]];
+  assert.equal(onPage(square, 1), 'slip');
+  assert.equal(onPage([...square, ...lines.slice(2), ['x>0']], 1), 'unsure');
+});
+test('a page asks for one id for each hint, however many readings it has', () => {
+  const page = pageOf([['2(x+3)'], ['=2x+3', [0]], ['x<20'], ['x>1']]);
+  let calls = 0;
+  const newId = () => {
+    calls += 1;
+    return `mine ${calls}`;
+  };
+  assert.equal(checkOnPage(page, page.lines[1].id, { newId }).hint.id, 'mine 1');
+  assert.equal(calls, 1);
+});
+
 // ---- The test sets ----
 
 const steps = (name) => readFileSync(new URL(`../../testsets/steps/${name}.jsonl`, import.meta.url), 'utf8').trim().split('\n').map(JSON.parse);
