@@ -499,3 +499,337 @@ fn a_damaged_page_from_a_newer_nibla_gives_an_error() {
         assert_eq!(head(&db), bad);
     }
 }
+
+/// Runs SQL with the tables' type checks off, because damage can also change the few bits
+/// that say what kind of value a column holds.
+fn without_type_checks(folder: &Path, sql: &str) {
+    let swap = |from: &str, to: &str| {
+        let db = open_db(folder);
+        db.pragma_update(None, "writable_schema", true).unwrap();
+        db.execute("UPDATE sqlite_schema SET sql = replace(sql, ?1, ?2) WHERE type = 'table'", [from, to]).unwrap();
+    };
+    swap(") STRICT", ") /*loose*/");
+    let changed = open_db(folder).execute(sql, []).unwrap();
+    assert_eq!(changed, 1, "{sql}");
+    swap(") /*loose*/", ") STRICT");
+    let db = open_db(folder);
+    let refused = db.execute("UPDATE shelf SET created = x'00'", []);
+    assert!(refused.is_err(), "the checks are on again");
+}
+
+/// Sends every change by itself, saves them in one go, and expects that none is stuck.
+fn send_all(library: &Library, page: &Page, changes: Vec<Change>) -> Vec<Error> {
+    for change in changes {
+        library.change(page.id(), vec![change]);
+    }
+    library.save().expect("nothing may wait because of damage");
+    assert_eq!(library.trouble(), None);
+    let mut reasons = vec![];
+    for rejected in library.take_rejected() {
+        reasons.push(rejected.why);
+    }
+    reasons
+}
+
+/// The ids in one list, as someone who opens the page sees them.
+fn shown(library: &Library, page: &Page, list: List) -> Vec<Uuid> {
+    let mut ids = vec![];
+    for entry in library.page(page.id()).unwrap().list(list) {
+        ids.push(entry.id().unwrap());
+    }
+    ids
+}
+
+/// Closes a library so that everything is in its one file, and gives back what is in it.
+fn close(library: Library, folder: &Path) -> Vec<u8> {
+    drop(library);
+    open_db(folder).pragma_update(None, "journal_mode", "delete").unwrap();
+    std::fs::read(folder.join("library.sqlite")).unwrap()
+}
+
+#[test]
+fn a_head_that_is_not_text_only_refuses_changes_to_the_head() {
+    let mut setup = Setup::new();
+    let db = setup.db();
+    let mut bad = head(&db);
+    bad[5] = 0xff;
+    for stored in [b"\xff".to_vec(), bad] {
+        set_head(&db, &stored);
+        let before = setup.open().list(List::Items).len();
+        let set = Change::Set { field: "bookmark".into(), json: Some("true".into()) };
+        let rejected = send_all(&setup.library, &setup.page, vec![set, new_ink(), new_ink(), new_ink()]);
+        assert!(matches!(rejected[..], [Error::Damaged(_)]), "{rejected:?}");
+        let folder = setup.folder.path().to_owned();
+        drop(setup.library);
+        setup.library = Library::open(&folder).unwrap();
+        assert_eq!(setup.open().list(List::Items).len(), before + 3);
+        assert_eq!(head(&db), stored);
+    }
+}
+
+#[test]
+fn a_head_with_the_wrong_type_still_takes_ink() {
+    let good = "CAST(head AS BLOB)";
+    for (value, is_good) in
+        [(good, true), ("x'ff7b'", false), ("x'7b2200227d'", false), ("12345", false), ("1.50", false)]
+    {
+        let setup = Setup::new();
+        let db = setup.db();
+        without_type_checks(setup.folder.path(), &format!("UPDATE page SET head = {value}"));
+        // The kind of value may change from bytes to text, but the bytes may not.
+        let stored = |db: &Connection| -> (bool, Vec<u8>, i64) {
+            db.query_row("SELECT typeof(head) IN ('text', 'blob'), CAST(head AS BLOB), changed FROM page", [], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .unwrap()
+        };
+        let before = stored(&db);
+        // If everything in it can be read, nothing is lost, so there is nothing to report.
+        assert_eq!(setup.open().damaged_head().is_none(), is_good, "{value}");
+        assert_eq!(send_all(&setup.library, &setup.page, vec![new_ink(), new_ink()]), []);
+        assert_eq!(setup.open().list(List::Items).len(), 5);
+        let after = stored(&db);
+        assert_eq!((after.0, &after.1), (before.0, &before.1), "{value}");
+        if before.0 {
+            assert!(after.2 > before.2, "{value}: the app must see that the page changed");
+        }
+        let set = Change::Set { field: "bookmark".into(), json: Some("true".into()) };
+        assert_eq!(setup.change(vec![set]).is_none(), is_good, "{value}");
+    }
+}
+
+/// Another number in the page's own row can have the wrong type too. `changed` can't be
+/// raised then, but the ink counts more.
+#[test]
+fn a_page_row_that_cannot_be_written_still_takes_ink() {
+    let setup = Setup::new();
+    without_type_checks(setup.folder.path(), "UPDATE page SET deleted = 'x'");
+    assert_eq!(send_all(&setup.library, &setup.page, vec![new_ink(), new_ink()]), []);
+    assert_eq!(setup.open().list(List::Items).len(), 5);
+}
+
+/// The index that finds a row by its entry's id also has a copy of the row's number.
+#[test]
+fn an_index_that_leads_to_another_row_never_changes_that_row() {
+    // The first time the other row holds another item. The second time it holds the typed
+    // line that the item draws, which has the same id.
+    for other_list in [List::Items, List::Lines] {
+        let folder = tempfile::tempdir().unwrap();
+        let library = Library::open(folder.path()).unwrap();
+        let page = Page::blank("null", PAPER).unwrap();
+        library.new_notebook("Test", None, None, std::slice::from_ref(&page)).unwrap();
+        let id = Uuid::new_v4();
+        let mut other = entry(Uuid::new_v4(), "other");
+        let mut target = entry(id, "target");
+        let mut new = entry(id, "new");
+        if other_list == List::Lines {
+            other = entry(id, "typed");
+            target = Entry::parse(&format!(r#"{{"kind":"line","line":"{id}"}}"#)).unwrap();
+            new = Entry::parse(&format!(r#"{{"kind":"line","line":"{id}","x":1}}"#)).unwrap();
+        }
+        let changes = vec![new_ink(), add(other_list, other.clone(), Place::End), add(List::Items, target, Place::End)];
+        assert_eq!(send_all(&library, &page, changes), []);
+        let mut bytes = close(library, folder.path());
+        // Row 3 has this id, and in the index the row's number comes right after it.
+        let mut key = id.as_bytes().to_vec();
+        key.push(3);
+        let at = bytes.windows(17).position(|part| part == key).unwrap();
+        bytes[at + 16] = 2;
+        std::fs::write(folder.path().join("library.sqlite"), &bytes).unwrap();
+
+        let library = Library::open(folder.path()).unwrap();
+        let before = library.page(page.id()).unwrap();
+        let changes = vec![
+            Change::Replace { list: List::Items, entry: new },
+            Change::Remove { list: List::Items, id },
+            new_ink(),
+        ];
+        let rejected = send_all(&library, &page, changes);
+        assert!(matches!(rejected[..], [Error::Damaged(_), Error::Damaged(_)]), "{rejected:?}");
+        let after = library.page(page.id()).unwrap();
+        assert!(after.list(other_list).contains(&other));
+        assert_eq!(after.list(List::Items)[..before.list(List::Items).len()], *before.list(List::Items));
+        assert_eq!(after.list(List::Items).len(), before.list(List::Items).len() + 1);
+    }
+}
+
+/// Adds so much ink in the same spots that the numbers between the rows run out, next to
+/// the damaged second item, and checks that all of it is on the disk.
+fn fill_the_gaps(library: &Library, page: &Page, name: &str) {
+    let first = shown(library, page, List::Items)[0];
+    let healthy = Page::blank("null", PAPER).unwrap();
+    library.new_notebook("Healthy", None, None, std::slice::from_ref(&healthy)).unwrap();
+    let start = Uuid::new_v4();
+    library.change(healthy.id(), vec![add(List::Items, stroke(start, 5), Place::End)]);
+    let mut expected = vec![];
+    let mut changes = vec![];
+    for i in 0..120 {
+        let id = Uuid::new_v4();
+        expected.push(id);
+        let place = match i % 3 {
+            0 => Place::After(first),
+            1 => Place::Start,
+            _ => Place::End,
+        };
+        changes.push(add(List::Items, stroke(id, 5), place));
+        // The same on a healthy page that is saved in the same go.
+        library.change(healthy.id(), vec![add(List::Items, stroke(id, 5), Place::After(start))]);
+    }
+    assert_eq!(send_all(library, page, changes), [], "{name}");
+    let after = shown(library, page, List::Items);
+    for id in &expected {
+        assert!(after.contains(id), "{name}: ink is missing");
+    }
+    // Damage on one page doesn't put ink on another page in the wrong order.
+    expected.push(start);
+    expected.rotate_right(1);
+    expected[1..].reverse();
+    assert_eq!(shown(library, &healthy, List::Items), expected, "{name}");
+}
+
+#[test]
+fn ink_is_saved_when_a_damaged_row_cannot_be_moved() {
+    for sql in [
+        "body = CAST(substr(body, 1, 9) AS TEXT)",
+        "body = CAST(body AS TEXT)",
+        "body = 7",
+        "id = CAST(id AS TEXT)",
+        "place = 'abc'",
+        "place = x'00'",
+        "place = 9223372036854775807",
+        "place = -9223372036854775807 - 1",
+        "place = -4294967296",
+    ] {
+        let setup = Setup::new();
+        let db = setup.db();
+        let second = setup.id(List::Items, 1);
+        let row = row_of(&db, List::Items, second);
+        without_type_checks(setup.folder.path(), &format!("UPDATE entry SET {sql} WHERE rowid = {row}"));
+        let stored = |db: &Connection| -> (Vec<u8>, Vec<u8>, String) {
+            db.query_row(
+                "SELECT CAST(id AS BLOB), CAST(body AS BLOB), typeof(body) FROM entry WHERE rowid = ?1",
+                [row],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap()
+        };
+        let before = stored(&db);
+        let page = setup.open();
+        assert_eq!(page.list(List::Items).len() + page.damaged().len(), 3, "{sql}");
+        fill_the_gaps(&setup.library, &setup.page, sql);
+        // Ink that belongs right after the damaged row is saved too, or handed back.
+        let id = Uuid::new_v4();
+        let after = add(List::Items, stroke(id, 5), Place::After(second));
+        let rejected = send_all(&setup.library, &setup.page, vec![after]);
+        assert_ne!(rejected.is_empty(), !shown(&setup.library, &setup.page, List::Items).contains(&id), "{sql}");
+        assert_eq!(stored(&db), before, "{sql}");
+    }
+}
+
+#[test]
+fn ink_is_saved_when_sqlite_cannot_read_a_row_it_has_to_move() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let page = Page::blank("null", PAPER).unwrap();
+    library.new_notebook("Test", None, None, std::slice::from_ref(&page)).unwrap();
+    let mut noise = String::new();
+    for _ in 0..1000 {
+        noise.push_str(&Uuid::new_v4().to_string());
+    }
+    let id = Uuid::new_v4();
+    let changes = vec![new_ink(), add(List::Items, entry(id, &noise), Place::End), new_ink()];
+    assert_eq!(send_all(&library, &page, changes), []);
+    let db = open_db(folder.path());
+    let stored = body(&db, row_of(&db, List::Items, id));
+    drop(db);
+    let mut bytes = close(library, folder.path());
+    // A long row is a chain of blocks, and each starts with the number of the next.
+    let tail = &stored[stored.len() - 20..];
+    let at = bytes.windows(20).position(|part| part == tail).unwrap();
+    let last = (at / 4096 + 1) as u32;
+    let link = bytes.chunks(4096).position(|block| block[..4] == last.to_be_bytes()).unwrap() * 4096;
+    bytes[link] ^= 0x7f;
+    std::fs::write(folder.path().join("library.sqlite"), &bytes).unwrap();
+
+    let library = Library::open(folder.path()).unwrap();
+    assert_eq!(library.page(page.id()).unwrap().damaged().len(), 1);
+    fill_the_gaps(&library, &page, "a broken chain");
+    let shown = library.page(page.id()).unwrap();
+    assert_eq!((shown.list(List::Items).len(), shown.damaged().len()), (122, 1));
+    let after = close(library, folder.path());
+    let block = &bytes[link..link + 4096];
+    assert!(after.chunks(4096).any(|part| part == block), "the damaged bytes are still there");
+}
+
+/// Two kinds of damage at once: the last number is taken, and the rows can't be moved.
+#[test]
+fn ink_that_has_no_place_left_is_handed_back_at_once() {
+    let setup = Setup::new();
+    let db = setup.db();
+    let (last, second) = (setup.id(List::Items, 2), setup.id(List::Items, 1));
+    db.execute("UPDATE entry SET place = 9223372036854775807 WHERE id = ?1", [last]).unwrap();
+    let row = row_of(&db, List::Items, second);
+    without_type_checks(setup.folder.path(), &format!("UPDATE entry SET body = 'x' WHERE rowid = {row}"));
+    let line = add(List::Lines, entry(Uuid::new_v4(), "fine"), Place::End);
+    let rejected = send_all(&setup.library, &setup.page, vec![new_ink(), line]);
+    assert!(matches!(rejected[..], [Error::Damaged(_)]), "{rejected:?}");
+    let page = setup.open();
+    assert_eq!((page.list(List::Items).len(), page.list(List::Lines).len()), (2, 3));
+    // A place that names nothing is still the app's mistake, not damage.
+    let nowhere = Uuid::new_v4();
+    let lost = add(List::Items, stroke(Uuid::new_v4(), 5), Place::After(nowhere));
+    assert_eq!(send_all(&setup.library, &setup.page, vec![lost]), [Error::NoSuchEntry(nowhere)]);
+}
+
+#[test]
+fn a_row_whose_list_is_not_a_number_does_not_hide_the_page() {
+    for value in ["'abc'", "x'01'", "1.5"] {
+        let setup = Setup::new();
+        let db = setup.db();
+        let id = setup.id(List::Items, 1);
+        let row = row_of(&db, List::Items, id);
+        let bytes = body(&db, row);
+        without_type_checks(setup.folder.path(), &format!("UPDATE entry SET list = {value} WHERE rowid = {row}"));
+        let page = setup.open();
+        assert_eq!(page.list(List::Items).len(), 2, "{value}");
+        assert_eq!(page.list(List::Lines), setup.page.list(List::Lines));
+        assert_eq!(page.damaged().len(), 1);
+        assert_eq!((page.damaged()[0].list, page.damaged()[0].id), (None, Some(id)));
+        assert_eq!(send_all(&setup.library, &setup.page, vec![new_ink()]), []);
+        // Using its id again must not get stuck either.
+        send_all(&setup.library, &setup.page, vec![add(List::Items, stroke(id, 5), Place::End)]);
+        assert_eq!(body(&db, row), bytes);
+
+        let folder = tempfile::tempdir().unwrap();
+        let library = Library::open(folder.path()).unwrap();
+        library.new_notebook("Copy", None, None, std::slice::from_ref(&page)).unwrap();
+        let copy = library.page(page.id()).unwrap();
+        assert_eq!((copy.damaged().len(), copy.damaged()[0].id), (1, Some(id)));
+        let kept: i64 = open_db(folder.path())
+            .query_row("SELECT count(*) FROM entry WHERE body = ?1", [&bytes], |row| row.get(0))
+            .unwrap();
+        assert_eq!(kept, 1, "{value}");
+    }
+}
+
+#[test]
+fn a_copy_of_a_page_keeps_a_body_with_the_wrong_type() {
+    for (value, is_good) in [("CAST(body AS TEXT)", true), ("CAST(substr(body, 1, 30) AS TEXT)", false), ("7", false)] {
+        let setup = Setup::new();
+        let db = setup.db();
+        let id = setup.id(List::Items, 1);
+        let row = row_of(&db, List::Items, id);
+        without_type_checks(setup.folder.path(), &format!("UPDATE entry SET body = {value} WHERE rowid = {row}"));
+        let stored: Vec<u8> =
+            db.query_row("SELECT CAST(body AS BLOB) FROM entry WHERE rowid = ?1", [row], |row| row.get(0)).unwrap();
+        // The checksum proves when the bytes are all right, whatever type they claim to be.
+        let page = setup.open();
+        assert_eq!(page.damaged().len(), usize::from(!is_good), "{value}");
+        let folder = tempfile::tempdir().unwrap();
+        let library = Library::open(folder.path()).unwrap();
+        library.new_notebook("Copy", None, None, std::slice::from_ref(&page)).unwrap();
+        assert_eq!(library.page(page.id()).unwrap(), page);
+        let copy = open_db(folder.path());
+        assert_eq!(body(&copy, row_of(&copy, List::Items, id)), stored, "{value}");
+    }
+}

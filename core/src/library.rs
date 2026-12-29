@@ -538,10 +538,16 @@ mod tests {
         assert!(matches!(Library::open(folder.path()), Err(Error::NewerLibrary)));
         assert_eq!(std::fs::read(&file).unwrap(), before);
     }
-    /// Damages one page so that saving to it fails, as a bad spot on the disk would.
+    /// Makes every save to one page fail, as a bad spot on the disk would. The trigger gives
+    /// an error that doesn't look like damage, because damage no longer stops a save.
     fn damage(folder: &tempfile::TempDir, page: Uuid) {
         let db = rusqlite::Connection::open(folder.path().join("library.sqlite")).unwrap();
-        db.execute("UPDATE page SET head = CAST(x'ff' AS TEXT) WHERE id = ?1", [page]).unwrap();
+        let id = page.simple();
+        db.execute_batch(&format!(
+            "CREATE TRIGGER bad_{id} BEFORE UPDATE ON page WHEN OLD.id = x'{id}'
+             BEGIN SELECT abs(-9223372036854775807 - 1); END"
+        ))
+        .unwrap();
     }
 
     #[test]
