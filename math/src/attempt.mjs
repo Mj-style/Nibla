@@ -32,7 +32,8 @@ export function attempt(work, steps = 250000) {
   } finally {
     running = isInside;
     if (isInside) {
-      // Below zero means it gave up before doing the last piece of work, so that piece costs nothing.
+      // An attempt that gave up is charged everything it was given. It is never charged more, even
+      // though its steps went below zero, because the piece of work that was too much was not done.
       const used = mine - Math.max(stepsLeft(), 0);
       allow(outerSteps - used);
     }

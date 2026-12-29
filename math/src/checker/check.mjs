@@ -21,6 +21,20 @@ export class MissingIdError extends Error {
   }
 }
 
+/** Thrown when `newId` gives something that can't be an id. The hint would not be a valid one. */
+export class InvalidIdError extends Error {
+  constructor(id) {
+    let given = `a value of type ${typeof id}`;
+    if (id === '') {
+      given = 'an empty text';
+    } else if (typeof id?.then === 'function') {
+      given = 'a promise';
+    }
+    super(`newId must give an id as text, at once. It gave ${given}.`);
+    this.name = 'InvalidIdError';
+  }
+}
+
 /** The function that makes a hint's id: the caller's own, or else the random one that comes with JavaScript. */
 export function idMaker({ newId } = {}) {
   if (typeof newId === 'function') {
@@ -40,6 +54,7 @@ export function idMaker({ newId } = {}) {
  * would quietly turn into `unsure`, and nobody would notice.
  *
  * A bug in here must never stop the writer, so an unexpected error gives `unsure` and goes to `onError`.
+ * If `newId` gives anything but a text with something in it, this throws an InvalidIdError.
  * An error thrown by `newId` or `onError` is the caller's own, so it goes back to the caller.
  *
  * `explainSteps` limits the work spent on saying what went wrong.
@@ -54,23 +69,43 @@ export function check(step, options = {}) {
     onError(error);
     return { verdict: 'unsure' };
   }
-  if (answer.verdict !== 'slip') return answer;
-  return { verdict: 'slip', hint: { id: newId(), ...answer.hint } };
+  if (answer.verdict !== 'slip') {
+    return answer;
+  }
+  const id = newId();
+  if (typeof id !== 'string' || id === '') {
+    throw new InvalidIdError(id);
+  }
+  return { verdict: 'slip', hint: { id, ...answer.hint } };
 }
 
 /** The same answer as `check` gives, but a hint has no id yet. */
 function judge(step, explainSteps) {
   const decision = attempt(() => decide(step));
-  if (decision.verdict !== 'slip') return { verdict: decision.verdict ?? 'unsure' };
+  if (decision.verdict !== 'slip') {
+    // A line that can't be read, or too much work, gives a problem and no verdict.
+    return { verdict: decision.verdict ?? 'unsure' };
+  }
   const holds = (other) => attempt(() => decide(other, true), 40000).verdict === 'holds';
   const tests = {
     newLineWorks: (latex) => holds({ ...step, to: { ...step.to, latex } }),
     oldLineWorks: (latex) => holds({ ...step, from: [{ ...step.from[0], latex }] }),
   };
   const cause = explain(decision, step, tests, explainSteps);
-  if (looksNew(decision.work, cause)) return { verdict: 'unsure' };
-  const { reason, size, parts, fix } = cause;
-  return { verdict: 'slip', hint: { step, reason, ...(size && { size }), parts, proof: decision.proof, ...(fix && { fix }), checker } };
+  if (looksNew(decision.work, cause)) {
+    return { verdict: 'unsure' };
+  }
+  const hint = { step, reason: cause.reason };
+  if (cause.size) {
+    hint.size = cause.size;
+  }
+  hint.parts = cause.parts;
+  hint.proof = decision.proof;
+  if (cause.fix) {
+    hint.fix = cause.fix;
+  }
+  hint.checker = checker;
+  return { verdict: 'slip', hint };
 }
 
 function decide(step, onlyProveRight = false) {

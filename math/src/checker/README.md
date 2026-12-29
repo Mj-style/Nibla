@@ -14,7 +14,7 @@ checkLine(page, lineId); // finds the step on a page first
 
 Steps, pages and hints are in the [shared formats](../../../formats/README.md). The answer is `holds`, `unsure` or `slip`, and only a slip has a hint. An unexpected error inside the checker also gives `unsure`, so that a bug never stops the writer. Pass `{ onError }` to hear about it.
 
-An iPad's JavaScript may have no `crypto.randomUUID`, so pass `{ newId }` there, a function that gives a new id each time. Without either, `check` and `checkLine` throw a `MissingIdError` at once, for every step. They don't answer `unsure`, because then every slip would be missed and nobody would know. The checker doesn't look for repeated ids. An error thrown by your own `newId` or `onError` comes back to you.
+An iPad's JavaScript may have no `crypto.randomUUID`, so pass `{ newId }` there, a function that gives a new id each time. Without either, `check` and `checkLine` throw a `MissingIdError` at once, for every step. They don't answer `unsure`, because then every slip would be missed and nobody would know. If `newId` gives anything but a text with something in it, such as a promise, a slip throws an `InvalidIdError`. The checker doesn't look for repeated ids. An error thrown by your own `newId` or `onError` comes back to you.
 
 ## How it decides
 

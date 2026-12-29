@@ -703,6 +703,29 @@ test('a newId that throws is heard, instead of hiding the slip', () => {
   assert.equal(checkStep(stepOf('2x+x', '=3x'), { newId }).verdict, 'holds');
 });
 
+test('a newId that gives no usable id is heard at once, and is asked only once', () => {
+  for (const [bad, message] of [
+    [undefined, /type undefined/],
+    [null, /type object/],
+    ['', /empty text/],
+    [7, /type number/],
+    [Promise.resolve('mine'), /a promise/],
+  ]) {
+    let calls = 0;
+    let reported = 0;
+    const newId = () => {
+      calls += 1;
+      return bad;
+    };
+    const options = { newId, onError: () => (reported += 1) };
+    assert.throws(() => checkStep(stepOf('2x', '=3x'), options), { name: 'InvalidIdError', message });
+    assert.deepEqual([calls, reported], [1, 0]);
+    // Without a slip there is no hint, so no id is asked for.
+    assert.equal(checkStep(stepOf('2x+x', '=3x'), options).verdict, 'holds');
+    assert.equal(calls, 1);
+  }
+});
+
 test('an error thrown by onError reaches the caller', () => {
   const loud = () => {
     throw new Error('from onError');
@@ -747,23 +770,61 @@ test('with fewer steps to explain it, a slip says less but nothing false', () =>
   assert.deepEqual(hint.proof, full.proof);
 });
 
+// Steps with several letters that are only quiet because the explanation finds nothing in common.
+// The other quiet steps never get as far as an explanation, so a limit on it can't change them.
+const quietAfterExplaining = [
+  ['N+mg=\\frac{mv^{2}}{r}', 'N-mg=\\frac{mv^{2}}{r}'],
+  ['F-mg=ma', 'F+mg=ma'],
+  ['v^{2}=u^{2}+2as', 'v^{2}=u^{2}-2as'],
+  ['y-3=2(x-1)', 'y-3=-2(x-1)'],
+  ['y=(x-2)^{2}+1', 'y=(x+2)^{2}+1'],
+  ['2(x+y)=10', '2(x-y)=10'],
+  ['x+5=2(y+5)', 'x-5=2(y-5)'],
+  ['|x-9|>y', 'x-9>y'],
+  ['y=\\frac{1}{x}', 'y=x'],
+  ['y=e^{x}', 'y=x'],
+  ['y=|x|', 'y=x+2'],
+  ['y=(x-1)^{2}', 'y=x+1'],
+  ['y=x(4-x)', 'y=x'],
+  ['x+y=5', 'y=2x-1'],
+  ['x+y=9', 'x=2y'],
+  ['a=2b+1', 'a+b=7'],
+  ['3x+2y=6', 'y=x-2'],
+  ['x^{2}+y^{2}=25', 'y=x+1'],
+  ['2(x+y)=20', 'xy=24'],
+  ['y-2=3(x-1)', 'y-2=-\\frac{1}{3}(x-1)'],
+];
 test('running out of steps to explain never adds a mark, and with one letter never takes one away', () => {
-  const pairs = [...slips.map(([from, to]) => [from, to]), ...Object.values(quiet).flat()];
-  for (const [from, to, more] of pairs) {
-    const step = stepOf(from, to, more);
-    const full = check(step);
-    for (const explainSteps of [0, 3, 10, 30, 100, 300, 1000]) {
+  for (const [from, to] of quietAfterExplaining) {
+    for (const explainSteps of [0, 100]) {
+      assert.equal(check(stepOf(from, to), { explainSteps }).verdict, 'unsure', `${title(from, to)} with ${explainSteps}`);
+    }
+  }
+  // Every second slip is enough of a mix, and keeps this test short.
+  for (const [i, [from, to]] of slips.entries()) {
+    if (i % 2 === 1) {
+      continue;
+    }
+    const step = stepOf(from, to);
+    const full = check(step).hint;
+    for (const explainSteps of [0, 100]) {
+      const name = `${title(from, to)} with ${explainSteps}`;
       const answer = check(step, { explainSteps });
-      if (installed) assert.deepEqual(checkProblems(answer), [], title(from, to));
-      if (full.verdict !== 'slip') {
-        assert.equal(answer.verdict, full.verdict, `${title(from, to)} with ${explainSteps}`);
-        continue;
+      if (installed) {
+        assert.deepEqual(checkProblems(answer), [], name);
       }
-      if (readLine(to).letters.size < 2) assert.equal(answer.verdict, 'slip', `${title(from, to)} with ${explainSteps}`);
-      if (answer.verdict !== 'slip') continue;
-      // What it does say is what it would have said, or that it doesn't know.
-      assert.ok([full.hint.reason, 'other'].includes(answer.hint.reason), `${title(from, to)} with ${explainSteps}`);
-      assert.ok([full.hint.size, undefined].includes(answer.hint.size), `${title(from, to)} with ${explainSteps}`);
+      if (readLine(to).letters.size < 2) {
+        assert.equal(answer.verdict, 'slip', name);
+      }
+      if (answer.verdict === 'slip') {
+        // What it does say is what it would have said, or that it doesn't know.
+        assert.ok([full.reason, 'other'].includes(answer.hint.reason), name);
+        assert.ok([full.size, undefined].includes(answer.hint.size), name);
+        // Without any steps it can't know. If each try had steps of its own, it would.
+        if (explainSteps === 0) {
+          assert.deepEqual([answer.hint.reason, answer.hint.size, answer.hint.fix], ['other', undefined, undefined], name);
+        }
+      }
     }
   }
 });

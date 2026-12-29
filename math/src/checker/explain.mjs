@@ -31,7 +31,9 @@ const mostSteps = 250000;
 export function explain(decision, step, tests, steps = mostSteps) {
   const cause = attempt(() => findCause(decision, step, tests), steps);
   // It gave up at a place that has no answer of its own. That says nothing about the slip.
-  if (cause.problem) return { reason: 'other', parts: [], alike: false };
+  if (cause.problem) {
+    return { reason: 'other', parts: [], alike: false };
+  }
   return cause;
 }
 
@@ -146,7 +148,9 @@ function flip(latex, { node, negative, operator }) {
 /** Every way to turn one or two signs around in the new line, the likeliest first: { terms, fix, alike }. The fix is null if it can't be written neatly. */
 function* signChanges(to) {
   // In x+3=6\lor x-2=6 the idea is wrong, not a sign.
-  if (to.relations.length > 1 && to.relations.some(({ sides }) => sides[0]?.type !== 'letter')) return;
+  if (to.relations.length > 1 && to.relations.some(({ sides }) => sides[0]?.type !== 'letter')) {
+    return;
+  }
   const all = sidesOf(to).flatMap((side) => {
     const terms = everyTerm(side, to.latex);
     // For x=4 that should be x=-4, the sign belongs with the 4. -x=4 is right too, but nobody writes that.
@@ -172,9 +176,13 @@ function* signChanges(to) {
 /** One or two signs in the new line that make it right when turned around: { reason, terms, fix, alike }. */
 function signInNewLine(from, to, works) {
   for (const change of signChanges(to)) {
-    if (!works(change.fix)) continue;
-    const isMoved = change.terms.length === 1 && crossed(from, to, change.terms[0]);
-    return { ...change, reason: isMoved ? 'moved-term' : 'sign' };
+    if (works(change.fix)) {
+      let reason = 'sign';
+      if (change.terms.length === 1 && crossed(from, to, change.terms[0])) {
+        reason = 'moved-term';
+      }
+      return { ...change, reason };
+    }
   }
   return null;
 }
@@ -185,8 +193,12 @@ function signInNewLine(from, to, works) {
  */
 function maybeOnlySignsDiffer(to, step) {
   for (const { fix, alike } of signChanges(to)) {
-    if (!fix) continue;
-    if (!alike || step.from.some(({ latex }) => sameText(latex, fix))) return true;
+    if (fix) {
+      const isOldLine = step.from.some(({ latex }) => sameText(latex, fix));
+      if (isOldLine || !alike) {
+        return true;
+      }
+    }
   }
   return false;
 }
