@@ -4,7 +4,7 @@
 use std::io::{Read, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use flate2::Compression;
 use flate2::read::ZlibDecoder;
@@ -217,6 +217,29 @@ impl Store {
         }
         tx.commit()?;
         Ok(rejected)
+    }
+
+    /// The page as it will be once these edits are saved. The disk isn't touched.
+    ///
+    /// The edits are made in a small database in memory, by the same code that saves them.
+    /// So a page never shows something that the real save will do differently.
+    pub fn preview(page: &Page, edits: &[Arc<Edit>]) -> Result<Page> {
+        let db = Connection::open_in_memory()?;
+        for upgrade in UPGRADES {
+            db.execute_batch(upgrade)?;
+        }
+        // Every page needs a notebook, so make one up.
+        db.execute("INSERT INTO shelf (id, kind, name, created, changed) VALUES (?1, 1, '', 0, 0)", [Uuid::new_v4()])?;
+        insert_page(&db, db.last_insert_rowid(), GAP, page)?;
+        let mut store = Store {
+            db,
+            #[cfg(test)]
+            panic_next: false,
+        };
+        let rejected = store.apply(edits.iter().map(|edit| &**edit))?;
+        let mut preview = store.page(page.id())?;
+        preview.unsaved = rejected.len() < edits.len();
+        Ok(preview)
     }
 
     /// Makes the database refuse to grow, as if the device were full.

@@ -125,6 +125,8 @@ pub struct Page {
     /// too, because this version can't know how they work.
     pub(crate) head: Fields,
     pub(crate) lists: [Vec<Entry>; 3],
+    /// See [`Page::has_unsaved_changes`]. It's never written into the page itself.
+    pub(crate) unsaved: bool,
 }
 
 impl Page {
@@ -164,11 +166,11 @@ impl Page {
             }
             check_ids(id, &lists)?;
         }
-        Ok(Page { id, version, head, lists })
+        Ok(Page { id, version, head, lists, unsaved: false })
     }
 
     pub(crate) fn from_store(id: Uuid, version: u64, head: Fields, lists: [Vec<Entry>; 3]) -> Page {
-        Page { id, version, head, lists }
+        Page { id, version, head, lists, unsaved: false }
     }
 
     pub fn id(&self) -> Uuid {
@@ -182,6 +184,13 @@ impl Page {
     /// True if a newer Nibla made this page, so it can be shown but not changed.
     pub fn is_newer(&self) -> bool {
         self.version > VERSION
+    }
+
+    /// True if this copy shows changes that weren't on the disk yet when it was read,
+    /// for example because the device is full. It doesn't change by itself: once
+    /// [`Library::save`](crate::Library::save) works, read the page again.
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.unsaved
     }
 
     /// The entries of one list, in order. Empty for a page from a newer Nibla.

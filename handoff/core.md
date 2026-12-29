@@ -44,6 +44,8 @@
 - Call `save` when the app goes to the background, inside an iOS background task so that iOS doesn't pause it halfway.
 - Never save the path that `file` gives. iOS can move the app's folder between launches, so ask again each time.
 - Call everything except `change` off the main thread. Only `change` never waits for the disk.
+- Check `has_unsaved_changes` on every page that `page` gives back. If it's true, the device couldn't save, and some of the ink shown is only in memory. Say so on that page, and don't keep a picture of it, because its `changed` time isn't final. Once `save` works, read the page again.
+- Expect `page` to leave out a change that will be rejected. It comes back through `take_rejected` once the device can save.
 - Show `trouble` to the writer. It means changes are only in memory, for example because the iPad is full.
 - Check `take_rejected`. Anything in it is a bug in the app, and may hold ink.
 - After erasing or moving strokes, update the lines and hints that used them. The core doesn't check that.
