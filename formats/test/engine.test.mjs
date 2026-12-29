@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { ComputeEngine } from '@cortex-js/compute-engine';
 import { greek } from '../derivative.mjs';
 import { proofProblems } from '../proof.mjs';
+import { derivatives } from './derivatives.mjs';
 
 const read = (name) => JSON.parse(readFileSync(new URL(`../examples/${name}.json`, import.meta.url), 'utf8'));
 const engine = new ComputeEngine();
@@ -71,6 +72,12 @@ const realSlips = [
   [['f(x)=(x+1)^{2}'], '=x^{2}+1', { x: '1', 'f(x)': '4' }, [[['4', '4']]], [['4', '2']]],
   [['y=2(x+3)'], '=2x+5', { x: '1', y: '8' }, [[['8', '8']]], [['8', '7']]],
   [['(\\sqrt[3]{x})^{3}+1'], '=x+2', { x: '-8' }, [[['-7']]], [['-7', '-6']]],
+  // Roots and powers that are almost zero are still real numbers.
+  [['(10^{-16})^{2}\\cdot10^{20}'], '=10^{4}', {}, [[['\\frac{1}{10^{12}}']]], [['\\frac{1}{10^{12}}', '10^{4}']]],
+  [['2^{-120}\\cdot2^{121}'], '=4', {}, [[['2']]], [['2', '4']]],
+  [['10^{-31}\\cdot10^{31}x+x'], '=3x', { x: '1' }, [[['2']]], [['2', '3']]],
+  // Here d(t) is the name of a function, not a small change.
+  [['d(t)=2(t+3)'], '=2t+3', { t: '1', 'd(t)': '8' }, [[['8', '8']]], [['8', '5']]],
   [['y=2x+3'], 'x=\\frac{y+3}{2}', { x: '0', y: '3' }, [[['3', '3']]], [['0', '3']]],
 ];
 for (const [from, to, ...rest] of realSlips) {
@@ -143,22 +150,6 @@ for (const [what, from, to, values, fromWorked, toWorked, complaint] of badProof
 }
 
 // With every letter a number, these all look false. The numbers given are what the line would come to.
-const derivatives = [
-  '\\frac{d}{dx}x^{2}', '\\frac{d}{dx}\\left[x^{2}\\right]', '\\dfrac{d}{dx}x^{2}', '\\frac{ d }{ d x }x^{2}', '\\frac d{dx}x^{2}', '\\frac{dy}{dx}', '\\frac{d\\,y}{d\\,x}',
-  '\\frac{d^{2}y}{dx^{2}}', '\\frac{d^2}{dx^2}x', '\\frac{\\mathrm{d}}{\\mathrm{d}x}x', '\\frac{\\differentialD y}{\\differentialD x}', '\\frac{d}{d\\theta}x', '\\frac{d}{d\\lambda}x',
-  '\\frac{d\\lambda}{d\\mu}', '\\frac{d}{d(x^{2})}x', '\\frac{d\\left(x^{2}\\right)}{d\\left(x\\right)}', 'dy/dx', 'd/d\\lambda', 'd(x^{2}+1)/d\\lambda', 'x(d\\mu/d\\lambda+1)', '\\frac{dy}{y}', 'x\\,dx', 'x d x', '\\frac{1}{\\frac{d}{dx}x}', '\\frac{\\partial y}{\\partial x}',
-  // Braces, spaces, fonts, subscripts and other kinds of fraction change nothing.
-  '\\frac{d}{d{x}}x^{2}', '\\frac{{d}}{{d}x}x^{2}', '\\frac{d}{{dx}}x', '\\frac{d}{d{}x}x', '\\frac{d{y}}{d{x}}', '\\frac{d}{d~x}x', '\\frac{d}{d\\;x}x', '\\frac{d}{d\\quad x}x',
-  '\\frac{d}{d{\\epsilon}}x', '\\frac{d}{d\\,\\nu}x', '\\frac{\\mathrm d}{\\mathrm d x}x', '\\frac{\\mathrm{d}y}{\\mathrm{dx}}', '\\frac{\\text{d}}{\\text{d}\\eta}x',
-  '\\frac{d}{dx_{1}}x', '\\frac{d}{d\\epsilon_{1}}x', '\\frac{d}{d{x_{1}}}x', '\\dfrac{d}{d\\eta}x', '\\tfrac{d}{d\\nu}x', '\\cfrac{d}{d{\\nu}}x', '{d\\over d(x)}x',
-  '\\frac{d}{d\\sqrt{x}}x', '\\frac{d^{n}}{d\\left(x\\right)^{n}}x', '\\frac{(d)}{d(x)}x', '\\frac{d}{(d(x))}x', '\\frac{d(x)+1}{d(y)}', '\\frac{d}{d\\pi}x', 'd\\div d(x)', 'x\\,d\\Omega', 'x\\,d\\varepsilon',
-  '\\partial x', '\\dfrac{\\partial}{\\partial\\epsilon}x', '\\tfrac{\\partial}{\\partial x_{1}}x',
-  // A plain d beside a real dx.
-  '\\frac{d}{4}\\,dx', 'd+\\frac{dy}{dx}',
-  // Without a fraction: spaced out, in braces, or around one term, a power or a root.
-  '2x d x', '2x\\,d x', '2x\\, d\\, x', 'x^{2}{d}x', '2x{d}{x}', '2x\\mathrm{d} x', '2x\\,\\text{d} x', 't d t', '2x d(x)', '2x d\\left(x\\right)', '2x{d}(x)', '\\frac{3d}{dx}', '\\frac{2d}{d(x)}x^{2}',
-  'd(x^{2})', 'd(x^{2}+1)', 'd(3x)', 'd(-x)', 'd[x^{2}]', 'd(\\sqrt{x}+1)', '(d(x))^{-1}d(x^{2})', '\\int 2x d x', '\\sqrt{x}{d}x', '\\frac{1}{2}{d}x',
-];
 for (const latex of derivatives) {
   test(`${latex} is a derivative, not a product`, () => {
     const complaint = /unsure for now/;
@@ -199,6 +190,8 @@ const plainD = [
   [['2^{d}x'], '=2\\cdot2^{d}\\cdot x', { d: '1', x: '1' }, /^$/, [[['2']]], [['2', '4']]],
   [['v_{d}t+v_{d}t'], '=3v_{d}t', { 'v_{d}': '1', t: '1' }, /^$/, [[['2']]], [['2', '3']]],
   [['d(x+1)'], '=d\\cdot x+1', { d: '3', x: '1' }, /^$/, [[['6']]], [['6', '4']]],
+  [['d(d^{2}-1)'], '=d^{3}-1', { d: '2' }, /^$/, [[['6']]], [['6', '7']]],
+  [['d(2d)'], '=2d', { d: '2' }, /^$/, [[['8']]], [['8', '4']]],
   [['\\frac{x}{d}+\\frac{d}{x}'], '=\\frac{x+d}{d+x}', { d: '2', x: '1' }, /^$/, [[['\\frac{5}{2}']]], [['\\frac{5}{2}', '1']]],
 ];
 for (const [from, to, values, complaint, fromWorked = [[['3\\pi']]], toWorked = [['3\\pi', '2\\pi']]] of plainD) {

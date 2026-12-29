@@ -32,9 +32,17 @@ function plain(latex, calls) {
   );
 }
 
+/** What a line without letters comes to. Throws if that isn't a real number. */
+function realNumber(latex) {
+  const { re, im } = parse(latex).N();
+  if (!Number.isFinite(re) || im !== 0) {
+    throw new Error(`${latex} is not a real number`);
+  }
+  return re;
+}
+
 function difference(a, b) {
-  const { re, im } = parse(`(${a})-(${b})`).N();
-  if (!Number.isFinite(re) || im !== 0) throw new Error(`${a} or ${b} is not a real number`);
+  const re = realNumber(`(${a})-(${b})`);
   if (Math.abs(re) < 1e-50) return 0;
   if (Math.abs(re) < 1e-30) throw new Error(`${a} and ${b} are too close to tell apart`);
   return re;
@@ -58,8 +66,9 @@ const lettersAsWritten = (latex) =>
   asWritten(latex).unknowns.filter((letter) => !(functions.has(letter) && new RegExp(`(?<![a-zA-Z\\\\])${letter}\\s*\\(`).test(latex)));
 
 /**
- * Refuses numbers for which part of a line has no real value, even if the engine would cancel that part:
- * something below a fraction line that is zero, or a root such as the one in (\sqrt{x})^{2} at x=-1.
+ * Refuses numbers for which a fraction, a root or a power in a line has no real value, even if the engine would
+ * cancel that part: a zero below a fraction line, or the root in (\sqrt{x})^{2} at x=-1. It checks nothing else,
+ * so a logarithm that cancels still gets through.
  */
 function checkEveryPart(latex, values) {
   for (const part of partsOf(asWritten(latex))) {
@@ -69,8 +78,8 @@ function checkEveryPart(latex, values) {
         throw new Error(`${latex} is not a real number, because it divides by zero`);
       }
     } else if (/^(?:Sqrt|Root|Power)$/.test(part.operator)) {
-      // This throws if the part isn't a real number. An odd root of a negative number is real.
-      difference(part.canonical.subs(values).latex, '0');
+      // A tiny power such as 10^{-31} is fine. An odd root of a negative number is real too.
+      realNumber(part.canonical.subs(values).latex);
     }
   }
 }

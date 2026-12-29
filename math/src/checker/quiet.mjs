@@ -98,7 +98,7 @@ const habits = [
   /** x=\pi/4+2\pi n: each n is any whole number, not the same one all along. */
   ({ from, to }) => from.some((line) => line.relations.length > 1) && [...from, to].some((line) => /\\pi/.test(line.latex)) && ['n', 'k', 'm'].some((name) => to.letters.has(name)),
 
-  /** In y dy = x dx, the d isn't a number, however it is written. The proof checker has the same rule for every line in a hint. */
+  /** In y dy = x dx, the d isn't a number, however it is written. The proof checker shares this rule. \partial, \int, \over and y' never get here, because they can't be read. */
   ({ from, earlier, beside, to }) => [...from, ...earlier, ...beside, to].some((line) => hasDerivative(line.latex)),
 
   /** 2km+500m: the letters are units. */

@@ -1,4 +1,4 @@
-// Finds derivatives and small changes such as dx in a line of LaTeX, without doing any math.
+// Finds derivatives and small changes written with a d, such as dx, in a line of LaTeX, without doing any math.
 // The step checker and the proof checker share this rule, so they can't disagree about it.
 import { tokens } from './latex.mjs';
 
@@ -12,11 +12,34 @@ export const greek =
 const space = /^(?:\s|~|\\[,:;!> ]|\\(?:left|right|q?quad|(?:thin|med|thick)space|(?:display|text)style|[bB]igg?[lr]?))$/;
 const fonts = 'mathrm|mathit|mathbf|mathsf|mathnormal|text|textrm|textit|operatorname|boldsymbol|bm|rm|it';
 
-/** The symbols of a line, without spaces, fonts and \left and \right. \mathrm{d}, {d} and \differentialD are a d. */
+/** The symbols of a line, without spaces, fonts and \left and \right. \mathrm{d}, {d} and \differentialD are a d, and \{ is a bracket like any other. */
 function symbolsOf(latex) {
   const plainD = latex.replace(new RegExp(`\\\\(?:${fonts})\\s*\\{\\s*d\\s*\\}|\\\\differentialD(?![a-zA-Z])`, 'g'), ' d ');
   const plainText = plainD.replace(new RegExp(`\\\\(?:${fonts})(?![a-zA-Z])`, 'g'), ' ');
-  return tokens(plainText).filter((token) => !space.test(token));
+  const roundBrackets = plainText.replace(/\\\{/g, '(').replace(/\\\}/g, ')');
+  return tokens(roundBrackets).filter((token) => !space.test(token));
+}
+
+const isLetter = (symbol) => /^[a-zA-Z]$/.test(symbol) || greek.test(symbol);
+
+/**
+ * Leaves out the d(t) at the start of d(t)=60t+20, which names a function, such as the distance after a time t.
+ * The checker reads it as a name too (`functionName` in math/src/checker/line.mjs).
+ *
+ * A function of t has a t on the right, or only numbers, as in d(t)=140. In d(u)=2x there is no u, so that is
+ * more likely a small change of u with its dx forgotten. The right side always stays: d(x)=2t\,d(t) has a change there.
+ */
+function withoutFunctionName(latex) {
+  const name = latex.match(/^\s*d\(([a-z])\)\s*(?==)/);
+  if (name === null) {
+    return latex;
+  }
+  const rest = latex.slice(name[0].length);
+  const letters = symbolsOf(rest).filter(isLetter);
+  if (letters.length === 0 || letters.includes(name[1])) {
+    return rest;
+  }
+  return latex;
 }
 
 /** The same symbols without braces, except those around a power or a subscript. */
@@ -56,7 +79,7 @@ function afterPower(symbols, at) {
  * braces. Any d counts, unless it ends there or a sign, a number, a subscript or another power comes after it.
  */
 function hasChange(symbols) {
-  const notChanged = /^(?:[-+*\/=<>,_^\d.)\]]|\\(?:cdot|div|pm|leq?|geq?|neq?|lor|\\|\}))$/;
+  const notChanged = /^(?:[-+*\/=<>,_^\d.)\]]|\\(?:cdot|div|pm|leq?|geq?|neq?|lor|\\))$/;
   for (let i = 0; i < symbols.length; i++) {
     if (symbols[i] === 'd') {
       const next = symbols[afterPower(symbols, i + 1)];
@@ -114,6 +137,7 @@ function besideSlash(symbols, slash, direction) {
  *
  * d(x+1) is a product, such as a distance times a sum. But nobody puts brackets around a single term to
  * multiply it, so d(x) and d(3x) are small changes. So is d(x^{2}+1), with a power or a root of a letter in it.
+ * Another d is no such letter: d(2d) and d(d^{2}-1) are products.
  */
 function isChangeOf(symbols, start) {
   let depth = 0;
@@ -126,7 +150,7 @@ function isChangeOf(symbols, start) {
       depth += 1;
     } else if (/^[)\]}]$/.test(symbol)) {
       depth -= 1;
-    } else if (/^[a-zA-Z]$/.test(symbol) || greek.test(symbol)) {
+    } else if (symbol !== 'd' && isLetter(symbol)) {
       hasLetter = true;
     } else if (symbol === '^' || symbol === '\\sqrt') {
       hasPower = true;
@@ -185,7 +209,7 @@ function isBeforeChange(symbols, index, starts) {
   if (/^[([]$/.test(symbol)) {
     return isChangeOf(symbols, next);
   }
-  return /^[a-zA-Z]$/.test(symbol) || greek.test(symbol);
+  return isLetter(symbol);
 }
 
 /**
@@ -195,9 +219,12 @@ function isBeforeChange(symbols, index, starts) {
  * as a small change everywhere, however it is spaced. d(x+1) and d^{2}x are products. Those are a derivative
  * only in a fraction with a d first or a small change above, and a small change below, as in \frac{d}{d(x+1)}.
  * If in doubt the answer is yes: a good hint that is refused does no harm, but a false one that passes does.
+ *
+ * This looks only for a d. The proof checker's own list has \partial, \int, \over and y', and the math reader
+ * of the step checker can't read those, so a line with one is never judged.
  */
 export function hasDerivative(latex) {
-  const symbols = symbolsOf(latex);
+  const symbols = symbolsOf(withoutFunctionName(latex));
   const starts = argumentStarts(symbols);
   for (let i = 0; i < symbols.length; i++) {
     if (symbols[i] === 'd' && isBeforeChange(symbols, i, starts)) {
