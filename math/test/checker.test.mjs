@@ -2,8 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { attempt, isOutOfSteps } from '../src/attempt.mjs';
-import { spend } from '../src/rational.mjs';
+import { add as addPolynomials, term } from '../src/polynomial.mjs';
+import { rational, spend } from '../src/rational.mjs';
+import { asRational } from '../src/value.mjs';
 import { readLine } from '../src/checker/line.mjs';
+import { rootsOf } from '../src/checker/solve.mjs';
 import { isApproximation } from '../src/checker/series.mjs';
 import { check as checkStep, checkLine as checkOnPage } from '../src/checker/check.mjs';
 
@@ -850,6 +853,47 @@ test('gives up quickly on huge work', () => {
   const start = Date.now();
   assert.equal(verdict(stepOf('(a+b+c+d+g)^{60}', '=(a+b+c+d+g)^{59}')).verdict, 'unsure');
   assert.ok(Date.now() - start < 3000);
+});
+
+// ---- Trying factors ----
+
+/** The roots of a polynomial in x, given as { power: coefficient }, or the problem if it runs out of steps. */
+const rootsWithin = (coefficients, steps) =>
+  attempt(() => {
+    let polynomial = new Map();
+    for (const [power, c] of Object.entries(coefficients)) {
+      polynomial = addPolynomials(polynomial, term(rational(BigInt(c)), power === '0' ? [] : [['x', rational(BigInt(power))]]));
+    }
+    const { roots, complete } = rootsOf(polynomial, 'x');
+    return { complete, roots: roots.map((root) => asRational(root)).map((root) => root && `${root.n}/${root.d}`) };
+  }, steps);
+
+test('tries the factors of two numbers with many divisors in good time', () => {
+  for (const line of ['83160x^{4}+x^{3}+x^{2}+x+83160=0', '83160x^{4}+x^{3}+x+1=0', 'x^{4}+x^{3}+x+83160=0']) {
+    const start = Date.now();
+    assert.equal(verdict(stepOf(line, 'x=2')).verdict, 'unsure');
+    const time = Date.now() - start;
+    // The first took 0.2 to 1.7 seconds before, and about 0.02 now.
+    assert.ok(time < 300, `${line}: ${time} ms`);
+  }
+});
+test('trying factors stops when the steps run out, and never calls half an answer complete', () => {
+  // (x-2)(x-3)(83160x^2+x+1).
+  const work = { 4: 83160, 3: -415799, 2: 498956, 1: 1, 0: 6 };
+  assert.deepEqual(rootsWithin(work, 250000), { complete: true, roots: ['3/1', '2/1'] });
+  for (const steps of [1, 5, 10, 15]) {
+    assert.deepEqual(rootsWithin(work, steps), { problem: 'too-big' });
+  }
+  assert.deepEqual(rootsWithin({ 4: 83160, 3: 1, 2: 1, 1: 1, 0: 83160 }, 1000), { problem: 'too-big' });
+});
+test('finds every fraction that is a root, also 1, -1 and 0', () => {
+  // (x-1)(x+1)(2x-3)(3x+2), then the same times x.
+  const roots = ['1/1', '-1/1', '-2/3', '3/2'];
+  assert.deepEqual(new Set(rootsWithin({ 4: 6, 3: -5, 2: -12, 1: 5, 0: 6 }).roots), new Set(roots));
+  assert.deepEqual(new Set(rootsWithin({ 5: 6, 4: -5, 3: -12, 2: 5, 1: 6 }).roots), new Set([...roots, '0/1']));
+  // (x-2)^3, and x^4+x+3, which has no roots at all, but that isn't known.
+  assert.deepEqual(rootsWithin({ 3: 1, 2: -6, 1: 12, 0: -8 }), { complete: true, roots: ['2/1'] });
+  assert.deepEqual(rootsWithin({ 4: 1, 1: 1, 0: 3 }), { complete: false, roots: [] });
 });
 
 // ---- Whole pages ----
