@@ -6,6 +6,7 @@ import { attempt } from '../src/attempt.mjs';
 import { evaluate } from '../src/evaluate.mjs';
 import { read } from '../src/read.mjs';
 import { equal, fromNumber, isZero } from '../src/value.mjs';
+import { staysFast } from './work.mjs';
 
 const simplify = (latex) => calculate({ lines: [latex], asked: 'simplify' });
 const solve = (lines, variable) => calculate({ lines: [lines].flat(), asked: 'solve', variable });
@@ -237,27 +238,25 @@ test('answers hold for every number that `assuming` allows', () => {
   }
 });
 
+// Each entry is [the math, how many functions it usually runs, how many steps it usually spends,
+// and the most seconds of processor time it may take].
 const hostile = [
-  '(a+b+c+d+x+y+z+w)^{60}',
-  '\\sqrt{1000003\\cdot1000033\\cdot1000037}',
-  '(2^{9000})(3^{4000})',
-  '\\sqrt[100]{\\sqrt[100]{2}}',
-  '\\sqrt[97]{2}\\cdot\\sqrt[89]{2}',
-  '\\sqrt[97]{2}+\\sqrt[89]{3}',
-  '\\frac{1}{3^{9999}}+\\frac{1}{5^{9999}}+\\frac{1}{7^{9999}}+\\frac{1}{11^{9999}}',
-  Array.from({ length: 20 }, (_, i) => `\\frac{1}{${1000 - i}!+1}`).join('+'),
-  '\\begin{pmatrix}9^{10000}\\end{pmatrix}^{1000}',
-  '\\begin{pmatrix}\\sqrt{2}&\\sqrt{3}&\\sqrt{5}&1\\\\\\sqrt{7}&\\sqrt{11}&2&\\sqrt{13}\\\\3&\\sqrt{17}&\\sqrt{6}&\\sqrt{10}\\\\\\sqrt{14}&1&\\sqrt{15}&\\sqrt{2}\\end{pmatrix}^{-1}',
-  'a'.repeat(5000),
-  '1+'.repeat(2499) + '1',
-  '-'.repeat(4000) + '1',
+  ['(a+b+c+d+x+y+z+w)^{60}', 10900000, 250000, 2.5],
+  ['\\sqrt{1000003\\cdot1000033\\cdot1000037}', 51000, 16, 1],
+  ['(2^{9000})(3^{4000})', 5000, 101000, 1],
+  ['\\sqrt[100]{\\sqrt[100]{2}}', 1300, 6900, 1],
+  ['\\sqrt[97]{2}\\cdot\\sqrt[89]{2}', 1500, 25, 1],
+  ['\\sqrt[97]{2}+\\sqrt[89]{3}', 1900, 12000, 1],
+  ['\\frac{1}{3^{9999}}+\\frac{1}{5^{9999}}+\\frac{1}{7^{9999}}+\\frac{1}{11^{9999}}', 7200, 250000, 1],
+  [Array.from({ length: 20 }, (_, i) => `\\frac{1}{${1000 - i}!+1}`).join('+'), 18500, 250000, 1],
+  ['\\begin{pmatrix}9^{10000}\\end{pmatrix}^{1000}', 2600, 250000, 1],
+  ['\\begin{pmatrix}\\sqrt{2}&\\sqrt{3}&\\sqrt{5}&1\\\\\\sqrt{7}&\\sqrt{11}&2&\\sqrt{13}\\\\3&\\sqrt{17}&\\sqrt{6}&\\sqrt{10}\\\\\\sqrt{14}&1&\\sqrt{15}&\\sqrt{2}\\end{pmatrix}^{-1}', 13600000, 250000, 5.5],
+  ['a'.repeat(5000), 5800000, 0, 1.5],
+  ['1+'.repeat(2499) + '1', 6400000, 0, 1.5],
+  ['-'.repeat(4000) + '1', 24000, 0, 1],
 ];
-for (const latex of hostile) {
-  test(`stays fast on ${latex.slice(0, 40)}`, () => {
-    const start = Date.now();
-    simplify(latex);
-    assert.ok(Date.now() - start < 3000, `${Date.now() - start} ms`);
-  });
+for (const [latex, calls, steps, seconds] of hostile) {
+  test(`stays fast on ${latex.slice(0, 40)}`, () => staysFast(() => simplify(latex), { calls, steps, seconds }));
 }
 test('keeps an exact answer that has no decimal', () => {
   assert.deepEqual(simplify('\\pi^{2001}'), { latex: '=\\pi^{2001}', decimal: null, assuming: [] });
