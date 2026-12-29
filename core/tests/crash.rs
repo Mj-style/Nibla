@@ -129,7 +129,7 @@ fn importer() {
         let pdf = numbered_pdf(number);
         println!("\nadding {number}");
         let pdf = library.add_file(&pdf[..]).unwrap();
-        let page = Page::blank("null", &pdf.paper(1).unwrap()).unwrap();
+        let page = Page::blank(r#"{"width":61200,"height":79200}"#, &pdf.paper(1).unwrap()).unwrap();
         library.new_notebook(&number.to_string(), None, None, &[page]).unwrap();
         println!("\nadded {number}");
         number += 1;
