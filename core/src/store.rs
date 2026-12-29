@@ -2,7 +2,9 @@
 //! writes that row and the page's date, and never touches the rest of the page.
 
 use std::io::{Read, Write};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
+use std::sync::OnceLock;
 
 use flate2::Compression;
 use flate2::read::ZlibDecoder;
@@ -60,12 +62,14 @@ pub(crate) struct Edit {
     pub number: u64,
     pub page: Uuid,
     pub changes: Vec<Change>,
-    /// Set if this edit does nothing but replace one entry, and that entry isn't broken.
+    /// Set if this edit does nothing but replace one entry.
     pub replaces: Option<Replaced>,
+    /// The answer of `is_sound`, once someone has asked.
+    sound: OnceLock<bool>,
 }
 
-/// Which entry an edit replaces. If two of these are equal, the database accepts both
-/// edits or rejects both, as long as nothing in between touches the entry.
+/// Which entry an edit replaces. If two of these are equal and both entries are sound,
+/// the database accepts both edits or rejects both, as long as nothing comes in between.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Replaced {
     pub list: List,
@@ -75,15 +79,43 @@ pub(crate) struct Replaced {
 }
 
 impl Edit {
-    pub fn new(number: u64, page: Uuid, changes: Vec<Change>) -> Edit {
-        let replaces = match changes.as_slice() {
-            [Change::Replace { list, entry }] => match (entry.id(), check_stroke(entry)) {
-                (Some(id), Ok(())) => Some(Replaced { list: *list, id, kind: entry.kind().map(str::to_owned) }),
-                _ => None,
-            },
-            _ => None,
+    /// The queue fills in the number.
+    pub fn new(page: Uuid, changes: Vec<Change>) -> Edit {
+        let mut replaces = None;
+        if let [Change::Replace { list, entry }] = changes.as_slice() {
+            let kind = entry.kind().map(str::to_owned);
+            replaces = entry.id().map(|id| Replaced { list: *list, id, kind });
+        }
+        Edit { number: 0, page, changes, replaces, sound: OnceLock::new() }
+    }
+
+    /// False if a stroke in this edit is broken. Slow for a long stroke the first time,
+    /// so never call it while holding the queue.
+    pub fn is_sound(&self) -> bool {
+        let check = || {
+            for change in &self.changes {
+                let fine = match change {
+                    Change::Add { entry, .. } | Change::Replace { entry, .. } => check_stroke(entry).is_ok(),
+                    Change::Remove { .. } | Change::Set { .. } => true,
+                };
+                if !fine {
+                    return false;
+                }
+            }
+            true
         };
-        Edit { number, page, changes, replaces }
+        // A bug that panics here must not lose the edit or end autosave.
+        *self.sound.get_or_init(|| catch_unwind(AssertUnwindSafe(check)).unwrap_or(false))
+    }
+
+    /// True if saving only this edit is as good as saving `older` and then this one.
+    /// It never checks a stroke itself: if nobody has asked `is_sound` yet, it says no.
+    pub fn may_take_over(&self, older: &Edit) -> bool {
+        self.page == older.page
+            && self.replaces.is_some()
+            && self.replaces == older.replaces
+            && self.sound.get() == Some(&true)
+            && older.sound.get() == Some(&true)
     }
 }
 
