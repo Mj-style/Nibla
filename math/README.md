@@ -75,17 +75,19 @@ An exact value is one sum divided by another, where each sum is made of letters,
 
 ## Polynomial equations
 
-`roots.mjs` solves one equation in one unknown. Only real solutions count.
+`roots.mjs` solves one equation in one unknown, with `whole.mjs` for polynomials in whole numbers. Only real solutions count.
 
 | Equation | Answer |
 | --- | --- |
 | Quadratic | Always exact. With letters, as in ax²+bx+c=0, `assuming` says what they need: `a\ne0` and `b^{2}-4ac\ge0` |
 | (x-h)ⁿ=k | One exact root, such as `x=1+\sqrt[3]{2}` |
 | Cubic with fractions as coefficients | Exact if it has a fraction as a solution, or if the cubic formula gives cube roots of fractions. Otherwise ten digits, marked `\approx` |
-| Higher powers with fractions as coefficients | Solved if they split into the kinds above, or if only every second (or third…) power is there, as in x⁴-10x²+1=0. Otherwise `unsupported` |
+| Higher powers with fractions as coefficients | Solved if they split into the kinds above, or if only every second (or third…) power is there, as in x⁴-10x²+1=0. A cubic along the way can make the answer `\approx`, as in x⁶-3x²+1=0. Otherwise `unsupported` |
 
 - Every exact solution is put back into the equation, and must make it exactly true.
 - Sturm's theorem counts the real solutions, so none can be missed. The same count proves every digit of a rounded solution.
+- Decimals have ten digits. Solutions that would look the same get more, up to 40. If that isn't enough, exact solutions have no `decimal`, and an equation that needs rounded ones is `too-big`.
+- With letters, solutions that look different can be the same number for some values. x²=a² gives `x=a\lor x=-a`, which is one solution when a is 0. `outcome` still says `several`.
 - Splitting a higher power uses ordinary decimals to guess a factor, but only exact division accepts it.
 
 Not there yet: an unknown under a division or in a root, letters in a cubic that isn't one of the easy kinds, other irrational coefficients in cubics, and polynomials of degree above 10 that need splitting.

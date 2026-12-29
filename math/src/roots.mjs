@@ -14,8 +14,9 @@
 import * as p from './polynomial.mjs';
 import * as q from './rational.mjs';
 import * as v from './value.mjs';
-import { decimal, fromFraction, signOf } from './decimal.mjs';
+import { approximate, decimal, fromFraction, signOf } from './decimal.mjs';
 import { Problem } from './problem.mjs';
+import { divideWhole, findFactor, fractionAt, narrow, separate, withoutCommon, withoutRepeatedFactors } from './whole.mjs';
 import { write } from './write.mjs';
 
 const nothing = () => {};
@@ -32,7 +33,10 @@ const standIn = '~';
  * Each solution is one of these:
  *   { value }                 an exact value
  *   { value, inside, index }  an exact value, where the stand-in is a root of `inside`
- *   { near }                  a decimal as LaTeX, rounded, because there is no simple exact form
+ *   { near }                  a range around a solution that has no simple exact form. Only its
+ *                             decimal can be shown
+ *
+ * Each also gets a `decimal`, like the ones from decimal() in decimal.mjs, or null if it has none.
  *
  * `assume` is told about values that must not be 0, and `require` about other conditions, as LaTeX.
  */
@@ -49,6 +53,7 @@ export function solvePolynomial(polynomial, letter, assume, require) {
       throw new Problem('unsupported', 'a solution that failed its check');
     }
   }
+  tellApart(solutions);
   return inOrder(solutions);
 }
 
@@ -335,8 +340,9 @@ function pullOut({ n, d }, index) {
   const root = q.wholeRoot(left, index);
   if (root ** power === left) {
     outside *= root;
+  } else {
+    inside *= left;
   }
-  else inside *= left;
   return { outside: q.rational(outside, d), inside };
 }
 
@@ -568,15 +574,42 @@ function withoutRepeats(solutions) {
 
 /** Smallest first, or as they are if one of them isn't a number. */
 function inOrder(solutions) {
-  const sizes = new Map();
+  const ranges = [];
   for (const solution of solutions) {
-    const size = solution.size ?? maybe(() => closeTo(solution));
+    if (solution.near) {
+      ranges.push({ solution, ...solution.near });
+      continue;
+    }
+    const size = maybe(() => closeTo(solution));
     if (!size) {
       return solutions;
     }
-    sizes.set(solution, size);
+    ranges.push({ solution, low: size, high: size });
   }
-  return [...solutions].sort((a, b) => q.compare(sizes.get(a), sizes.get(b)));
+  for (const range of ranges) {
+    for (const other of ranges) {
+      if (range !== other) {
+        pullApart(range, other);
+      }
+    }
+  }
+  ranges.sort((a, b) => q.compare(a.high, b.high));
+  const sorted = [];
+  for (const { solution } of ranges) {
+    sorted.push(solution);
+  }
+  return sorted;
+}
+
+/** Makes the ranges of two rounded solutions, or of a rounded and an exact one, smaller until they don't overlap. */
+function pullApart(a, b) {
+  while ((a.whole || b.whole) && q.compare(a.low, b.high) <= 0 && q.compare(b.low, a.high) <= 0) {
+    for (const range of [a, b]) {
+      if (range.whole) {
+        Object.assign(range, narrow(range.whole, range));
+      }
+    }
+  }
 }
 
 // ---- Writing solutions ----
@@ -597,9 +630,9 @@ function splitAtStandIn(polynomial) {
 }
 
 /** A solution as LaTeX, without x= in front. */
-export function writeSolution({ value, inside, index, near }) {
+export function writeSolution({ value, inside, index, near, decimal: close }) {
   if (near) {
-    return near;
+    return close.latex;
   }
   if (!inside) {
     return write(value);
@@ -645,90 +678,134 @@ export function writeSolution({ value, inside, index, near }) {
   return overBottom(front + root);
 }
 
-/** A solution as a decimal, like decimal() in decimal.mjs, or null if it has none. */
-export function decimalOf(solution) {
+const fewestDigits = 10;
+const mostDigits = 40;
+
+/**
+ * Gives every solution its decimal. They have ten digits, except where two solutions would look the
+ * same. Those get more digits, one at a time, until they differ. If 40 digits aren't enough, exact
+ * solutions get no decimal. A rounded solution is nothing but its decimal, so then there is no answer.
+ */
+function tellApart(solutions) {
+  for (const solution of solutions) {
+    solution.decimal = decimalOf(solution, fewestDigits);
+  }
+  let alike = lookingAlike(solutions);
+  for (let digits = fewestDigits + 1; digits <= mostDigits && alike.length; digits++) {
+    for (const solution of alike) {
+      if (!solution.decimal.exact) {
+        solution.decimal = decimalOf(solution, digits);
+      }
+    }
+    alike = lookingAlike(solutions);
+  }
+  for (const solution of alike) {
+    if (solution.near) {
+      throw new Problem('too-big', 'solutions too close together to write apart');
+    }
+    solution.decimal = null;
+  }
+}
+
+/** The solutions whose decimal is also the decimal of another one. */
+function lookingAlike(solutions) {
+  const alike = [];
+  for (const solution of solutions) {
+    for (const other of solutions) {
+      if (solution !== other && solution.decimal && other.decimal && solution.decimal.latex === other.decimal.latex) {
+        alike.push(solution);
+        break;
+      }
+    }
+  }
+  return alike;
+}
+
+/** A solution rounded to this many digits, or null if it has letters or can't be worked out. */
+function decimalOf(solution, digits) {
   if (solution.near) {
-    return { latex: solution.near, exact: false };
+    // When both ends round to the same digits, so does the solution between them.
+    while (fromFraction(solution.near.low, digits).latex !== fromFraction(solution.near.high, digits).latex) {
+      solution.near = { whole: solution.near.whole, ...narrow(solution.near.whole, solution.near) };
+    }
+    return { latex: fromFraction(solution.near.high, digits).latex, exact: false };
   }
   if (!solution.inside) {
-    return maybe(() => decimal(solution.value));
+    return maybe(() => decimal(solution.value, digits));
   }
   const close = maybe(() => closeTo(solution));
   if (!close) {
     return null;
   }
-  return { ...fromFraction(close), exact: false };
+  return { ...fromFraction(close, digits), exact: false };
 }
 
 const sizeOf = ({ n, d }) => ({ n: q.abs(n), d });
 
-/** A fraction that is within about one part in 10^15 of a solution. Null if it has letters. */
+// Enough for the 40 digits that a decimal can have, with some to spare.
+const rightDigits = 50n;
+
+/** A fraction that has about 50 right digits of a solution. Null if it has letters. */
 function closeTo({ value, inside, index }) {
   if (!inside) {
-    return closeToValue(value);
+    if (v.hasLetters(value)) {
+      return null;
+    }
+    return closeToValue(value, rightDigits);
   }
   if (v.hasLetters(inside)) {
     return null;
   }
-  const { before, times } = splitAtStandIn(value.top);
+  const parts = splitAtStandIn(value.top);
   const bottom = v.fromPolynomial(value.bottom);
-  const a = closeToValue(v.divide(v.fromPolynomial(before), bottom, nothing));
-  const b = closeToValue(v.divide(v.fromPolynomial(times), bottom, nothing));
-  const under = closeToValue(inside);
-  if (!a || !b || !under) {
-    return null;
+  const before = v.divide(v.fromPolynomial(parts.before), bottom, nothing);
+  const times = v.divide(v.fromPolynomial(parts.times), bottom, nothing);
+  if (index === 2 && signOf(before) * signOf(times) < 0) {
+    // 10 - sqrt(99) loses digits, because the two nearly cancel. It is also
+    // (10^2 - 99) / (10 + sqrt(99)), where the top is exact and nothing cancels below.
+    const top = v.subtract(v.multiply(before, before), v.multiply(v.multiply(times, times), inside));
+    const a = closeToValue(before, rightDigits);
+    const b = q.multiply(closeToValue(times, rightDigits), closeToRoot(inside, index, rightDigits));
+    return q.divide(closeToValue(top, rightDigits), q.add(a, q.negate(b)));
   }
-  let digits = 60;
-  let root = 0n;
-  while (root < 10n ** 45n) {
-    if (digits > 1000) {
-      return null;
+  // Higher roots have no such trick, so work with more digits until enough are left.
+  for (let digits = rightDigits; digits <= 1600n; digits *= 2n) {
+    const a = closeToValue(before, digits);
+    const b = q.multiply(closeToValue(times, digits), closeToRoot(inside, index, digits));
+    const sum = q.add(a, b);
+    let largest = sizeOf(a);
+    if (q.compare(sizeOf(b), largest) > 0) {
+      largest = sizeOf(b);
     }
-    root = q.wholeRoot((under.n * 10n ** BigInt(digits * index)) / under.d, index);
-    if (root < 10n ** 45n) {
-      digits *= 2;
+    const lost = q.multiply(largest, q.rational(1n, 10n ** (digits - rightDigits + 5n)));
+    if (q.compare(sizeOf(sum), lost) > 0) {
+      return sum;
     }
   }
-  const other = q.multiply(b, q.rational(root, 10n ** BigInt(digits)));
-  const sum = q.add(a, other);
-  // If the two parts nearly cancel, too few digits are left to trust.
-  let largest = sizeOf(a);
-  if (q.compare(sizeOf(other), largest) > 0) {
-    largest = sizeOf(other);
-  }
-  const smallest = q.multiply(largest, q.rational(1n, 10n ** 30n));
-  if (q.compare(sizeOf(sum), smallest) <= 0) {
-    return null;
-  }
-  return sum;
+  return null;
 }
 
-/** A fraction with about 50 right digits. Each round finds ten more, from what the last one missed. */
-function closeToValue(value) {
-  if (v.hasLetters(value)) {
-    return null;
+/** A fraction with this many right digits of the root of a value above 0. */
+function closeToRoot(value, index, digits) {
+  const { n, d } = closeToValue(value, digits);
+  const enough = 10n ** digits;
+  for (let places = digits; ; places *= 2n) {
+    const root = q.wholeRoot((n * 10n ** (places * BigInt(index))) / d, index);
+    if (root >= enough) {
+      return q.rational(root, 10n ** places);
+    }
   }
+}
+
+/** A fraction with this many right digits of a value without letters. */
+function closeToValue(value, digits) {
   const exact = v.asRational(value);
   if (exact) {
     return exact;
   }
-  let total = q.zero;
-  let left = value;
-  for (let round = 0; round < 5; round++) {
-    const [, digits, places = '', power = '0'] = decimal(left).latex.match(/^(-?\d+)(?:\.(\d+))?(?:\\cdot10\^\{(-?\d+)\})?$/);
-    const shift = BigInt(power) - BigInt(places.length);
-    // The digits are read as one long number, so -0.5 keeps its minus sign.
-    const long = BigInt(digits + places);
-    let part;
-    if (shift < 0n) {
-      part = q.rational(long, 10n ** -shift);
-    } else {
-      part = q.rational(long * 10n ** shift);
-    }
-    total = q.add(total, part);
-    left = v.subtract(left, v.fromRational(part));
-  }
-  return total;
+  const top = approximate(value.top, digits);
+  const bottom = approximate(value.bottom, digits);
+  return q.rational(top.value * 10n ** BigInt(bottom.digits), bottom.value * 10n ** BigInt(top.digits));
 }
 
 // ---- Equations in whole numbers ----
@@ -759,31 +836,6 @@ function valuesOf(whole) {
     values.push(v.fromRational(q.rational(c)));
   }
   return values;
-}
-
-/** Divides whole numbers by the biggest number that goes into all of them. */
-function withoutCommon(whole) {
-  let common = 0n;
-  for (const c of whole) {
-    common = q.gcd(common, c);
-  }
-  if (common <= 1n) {
-    return whole;
-  }
-  const smaller = [];
-  for (const c of whole) {
-    smaller.push(c / common);
-  }
-  return smaller;
-}
-
-/** Counts work on whole numbers, so that a huge problem is stopped. */
-function spendOn(whole) {
-  let length = 0;
-  for (const c of whole) {
-    length += q.bits(c);
-  }
-  q.spend(whole.length + length / 200);
 }
 
 /** An equation of degree 3 or more, where 0 isn't a solution. */
@@ -842,8 +894,18 @@ function solveRest(whole, notes) {
 }
 
 /**
- * The one real solution of a cubic, when the cubic formula (Cardano's) gives something short enough
- * to use, such as cbrt(2)+cbrt(4). Null when it doesn't, or when there are three real solutions.
+ * The one real solution of a cubic, when Cardano's formula gives something short enough to use.
+ * Null when it doesn't, or when there are three real solutions.
+ *
+ * Shift x so that the cubic is t^3 + bt + c = 0. Then look for t as a sum, t = u + w:
+ *   1. (u+w)^3 = u^3 + w^3 + 3uw(u+w), which is t^3 = 3uw t + (u^3 + w^3).
+ *   2. The cubic says t^3 = -bt - c. They match if uw = -b/3 and u^3 + w^3 = -c.
+ *   3. So the sum of u^3 and w^3 is known, and their product (-b/3)^3 is too. A quadratic
+ *      finds them: they are -c/2 plus and minus sqrt((c/2)^2 + (b/3)^3).
+ *
+ * Example: t^3 - 6t - 6 = 0 has -c/2 = 3 and b/3 = -2. The root is sqrt(9-8) = 1, so u^3 = 4
+ * and w^3 = 2, and t = cbrt(4) + cbrt(2). If that root isn't a fraction, there would be roots
+ * inside roots, and a decimal is more use.
  */
 function cubicFormula({ middle, moved }) {
   // t^3 + bt + c = 0, where x is t + middle.
@@ -868,323 +930,11 @@ function cubicFormula({ middle, moved }) {
   return { value: v.add(middle, v.add(first, second)) };
 }
 
-/** a / b for whole coefficients, or null if b doesn't go in evenly. */
-function divideWhole(a, b) {
-  const left = [...a];
-  const answer = [];
-  const last = b.at(-1);
-  for (let shift = a.length - b.length; shift >= 0; shift--) {
-    spendOn(left);
-    const top = left[shift + b.length - 1];
-    if (top % last !== 0n) {
-      return null;
-    }
-    const times = top / last;
-    answer.unshift(times);
-    for (let n = 0; n < b.length; n++) {
-      left[shift + n] -= times * b[n];
-    }
-  }
-  for (const c of left) {
-    if (c !== 0n) {
-      return null;
-    }
-  }
-  return answer;
-}
-
-/** What is left of a after taking out b, times some number above 0. An empty array is 0. */
-function remainder(a, b) {
-  let left = [...a];
-  const size = q.abs(b.at(-1));
-  let sign = 1n;
-  if (b.at(-1) < 0n) {
-    sign = -1n;
-  }
-  while (left.length >= b.length) {
-    spendOn(left);
-    const times = sign * left.at(-1);
-    const shift = left.length - b.length;
-    for (let n = 0; n < left.length; n++) {
-      left[n] *= size;
-    }
-    for (let n = 0; n < b.length; n++) {
-      left[shift + n] -= times * b[n];
-    }
-    while (left.length && left.at(-1) === 0n) {
-      left.pop();
-    }
-    left = withoutCommon(left);
-  }
-  return left;
-}
-
-function slopeOf(whole) {
-  const slope = [];
-  for (let n = 1; n < whole.length; n++) {
-    slope.push(whole[n] * BigInt(n));
-  }
-  return withoutCommon(slope);
-}
-
-/** (x-1)^2(x+3) becomes (x-1)(x+3), which has the same solutions. */
-function withoutRepeatedFactors(whole) {
-  // A factor that is there twice is also in the slope, so Euclid's method finds it.
-  let a = whole;
-  let b = slopeOf(whole);
-  while (b.length) {
-    [a, b] = [b, remainder(a, b)];
-  }
-  if (a.length === 1) {
-    return whole;
-  }
-  return withoutCommon(divideWhole(whole, withoutCommon(a)));
-}
-
-/** -1, 0 or 1 for the polynomial at the fraction n/d. */
-function signAt(whole, { n, d }) {
-  spendOn(whole);
-  q.spend((whole.length * whole.length * (q.bits(n) + q.bits(d))) / 2000);
-  let sum = 0n;
-  let scale = 1n;
-  for (let i = whole.length - 1; i >= 0; i--) {
-    sum = sum * n + whole[i] * scale;
-    scale *= d;
-  }
-  if (sum === 0n) {
-    return 0;
-  }
-  if (sum < 0n) {
-    return -1;
-  }
-  return 1;
-}
-
-const between = (a, b) => q.divide(q.add(a, b), q.rational(2n));
-
-/**
- * Finds a range for each real solution, with exactly one solution in each. Nothing can be missed:
- * Sturm's theorem (1829) counts the solutions between two numbers exactly. A range leaves
- * out its low end but not its high end. No solution may be there twice.
- */
-function separate(whole) {
-  const chain = [whole, slopeOf(whole)];
-  while (chain.at(-1).length > 1) {
-    const next = remainder(chain.at(-2), chain.at(-1));
-    if (!next.length) {
-      break;
-    }
-    for (let n = 0; n < next.length; n++) {
-      next[n] = -next[n];
-    }
-    chain.push(next);
-  }
-  const signChanges = (place) => {
-    let count = 0;
-    let before = 0;
-    for (const polynomial of chain) {
-      const sign = signAt(polynomial, place);
-      if (sign !== 0 && before !== 0 && sign !== before) {
-        count += 1;
-      }
-      if (sign !== 0) {
-        before = sign;
-      }
-    }
-    return count;
-  };
-  // No solution is further from 0 than this (Cauchy's bound).
-  let largest = 0n;
-  for (const c of whole) {
-    if (q.abs(c) > largest) {
-      largest = q.abs(c);
-    }
-  }
-  const end = 1n << BigInt((largest / q.abs(whole.at(-1)) + 2n).toString(2).length);
-  const [low, high] = [q.rational(-end), q.rational(end)];
-  const found = [];
-  const waiting = [{ low, high, before: signChanges(low), after: signChanges(high) }];
-  while (waiting.length) {
-    const range = waiting.pop();
-    const count = range.before - range.after;
-    if (count === 0) {
-      continue;
-    }
-    if (count === 1) {
-      found.push({ low: range.low, high: range.high });
-      continue;
-    }
-    const middle = between(range.low, range.high);
-    const changes = signChanges(middle);
-    // The lower half goes on last, so that it comes off first.
-    waiting.push({ ...range, low: middle, before: changes }, { ...range, high: middle, after: changes });
-  }
-  return found;
-}
-
-/** Halves a range with one solution in it. When the solution is found exactly, both ends become it. */
-function narrow(whole, { low, high }) {
-  if (q.compare(low, high) === 0) {
-    return { low, high };
-  }
-  const atHigh = signAt(whole, high);
-  if (atHigh === 0) {
-    return { low: high, high };
-  }
-  const middle = between(low, high);
-  const atMiddle = signAt(whole, middle);
-  if (atMiddle === 0) {
-    return { low: middle, high: middle };
-  }
-  // The sign changes only at the solution.
-  if (atMiddle === atHigh) {
-    return { low, high: middle };
-  }
-  return { low: middle, high };
-}
-
-/** The solution in this range if it is a fraction, and otherwise null. */
-function fractionAt(whole, place) {
-  // The bottom of the fraction goes into the first coefficient. So once the range is short enough,
-  // only one fraction is possible, and there is no need to try them all.
-  const first = q.abs(whole.at(-1));
-  const times = q.rational(first);
-  while (q.compare(q.multiply(q.add(place.high, q.negate(place.low)), times), q.one) >= 0) {
-    place = narrow(whole, place);
-  }
-  const { n, d } = q.multiply(place.high, times);
-  // The biggest whole number that isn't above n/d.
-  let down = n / d;
-  if (n < 0n && n % d !== 0n) {
-    down -= 1n;
-  }
-  const candidate = q.rational(down, first);
-  const isInside = q.compare(candidate, place.low) > 0 || q.compare(candidate, place.high) === 0;
-  if (isInside && signAt(whole, candidate) === 0) {
-    return candidate;
-  }
-  return null;
-}
-
-/** Every real solution as a decimal. */
+/** Every real solution as a range that has only that one in it. */
 function nearSolutions(whole) {
   const solutions = [];
-  for (let place of separate(whole)) {
-    // When both ends round to the same ten digits, so does the solution between them.
-    while (fromFraction(place.low).latex !== fromFraction(place.high).latex) {
-      place = narrow(whole, place);
-    }
-    solutions.push({ near: fromFraction(place.high).latex, size: place.high });
+  for (const { low, high } of separate(whole)) {
+    solutions.push({ near: { whole, low, high } });
   }
   return solutions;
-}
-
-// ---- Splitting into factors ----
-
-const mostToSplit = 10;
-
-/**
- * A factor with whole coefficients, or null if none is found. Ordinary decimals suggest it: they give
- * every solution, complex ones too, and a factor is a few of the solutions multiplied together.
- * Exact division then decides, so a bad guess can't cause a wrong answer.
- */
-function findFactor(whole) {
-  const degree = whole.length - 1;
-  if (degree > mostToSplit) {
-    return null;
-  }
-  const all = complexSolutions(whole.map(Number));
-  if (!all) {
-    return null;
-  }
-  const last = Number(whole.at(-1));
-
-  // `product` is the factor so far, as pairs of a real and an imaginary part.
-  const extend = (product, from, size) => {
-    if (size === 0) {
-      const guess = [];
-      for (const [real, imaginary] of product) {
-        const near = Math.round(real);
-        if (!Number.isFinite(real) || Math.abs(real - near) + Math.abs(imaginary) > 1e-3 + Math.abs(real) * 1e-9) {
-          return null;
-        }
-        guess.push(BigInt(near));
-      }
-      const factor = withoutCommon(guess);
-      if (divideWhole(whole, factor)) {
-        return factor;
-      }
-      return null;
-    }
-    for (let i = from; i <= all.length - size; i++) {
-      q.spend(product.length);
-      const [a, b] = all[i];
-      const longer = [];
-      for (let n = 0; n <= product.length; n++) {
-        const [real, imaginary] = product[n - 1] ?? [0, 0];
-        const [c, d] = product[n] ?? [0, 0];
-        longer.push([real - (c * a - d * b), imaginary - (c * b + d * a)]);
-      }
-      const factor = extend(longer, i + 1, size - 1);
-      if (factor) {
-        return factor;
-      }
-    }
-    return null;
-  };
-  for (let size = 2; size <= degree / 2; size++) {
-    const factor = extend([[last, 0]], 0, size);
-    if (factor) {
-      return factor;
-    }
-  }
-  return null;
-}
-
-/** Every solution as an ordinary decimal, real and imaginary part, with the Durand-Kerner method. Null if it fails. */
-function complexSolutions(numbers) {
-  const degree = numbers.length - 1;
-  const scaled = [];
-  for (const c of numbers) {
-    const number = c / numbers[degree];
-    if (!Number.isFinite(number)) {
-      return null;
-    }
-    scaled.push(number);
-  }
-  let radius = 0;
-  for (let n = 0; n < degree; n++) {
-    radius = Math.max(radius, Math.abs(scaled[n]) ** (1 / (degree - n)));
-  }
-  const found = [];
-  for (let i = 0; i < degree; i++) {
-    const angle = (2 * Math.PI * i) / degree + 0.4;
-    found.push([radius * Math.cos(angle), radius * Math.sin(angle)]);
-  }
-  for (let round = 0; round < 500; round++) {
-    q.spend(degree);
-    let moved = 0;
-    for (let i = 0; i < degree; i++) {
-      const [x, y] = found[i];
-      let [real, imaginary] = [1, 0];
-      for (let n = degree - 1; n >= 0; n--) {
-        [real, imaginary] = [real * x - imaginary * y + scaled[n], real * y + imaginary * x];
-      }
-      // Divide by the distance to every other guess, so that no two end up on the same solution.
-      for (let j = 0; j < degree; j++) {
-        if (j === i) {
-          continue;
-        }
-        const [a, b] = [x - found[j][0], y - found[j][1]];
-        const size = a * a + b * b;
-        [real, imaginary] = [(real * a + imaginary * b) / size, (imaginary * a - real * b) / size];
-      }
-      found[i] = [x - real, y - imaginary];
-      moved = Math.max(moved, Math.abs(real) + Math.abs(imaginary));
-    }
-    if (moved < radius * 1e-15) {
-      break;
-    }
-  }
-  return found;
 }

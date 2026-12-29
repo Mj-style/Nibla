@@ -144,6 +144,46 @@ test('very large numbers stay exact, and stay fast', () => {
   assert.equal(solve('x^{2}+123456789x+1=0').latex, 'x=\\frac{-123456789-31\\sqrt{15860123569397}}{2}\\lor x=\\frac{-123456789+31\\sqrt{15860123569397}}{2}');
   assert.ok(Date.now() - start < 3000, `${Date.now() - start} ms`);
 });
+test('a very small solution next to a very large one comes first, with its decimal', () => {
+  const cases = [
+    ['x^{2}-100000000000000000000x+1=0', 'x\\approx1\\cdot10^{-20}\\lor x\\approx1\\cdot10^{20}'],
+    ['900x^{2}-45000000000000000000000000x+90000000=0', 'x\\approx2\\cdot10^{-18}\\lor x\\approx5\\cdot10^{22}'],
+    ['x^{2}+100000000000000000000x+1=0', 'x\\approx-1\\cdot10^{20}\\lor x\\approx-1\\cdot10^{-20}'],
+    [`x^{2}-${10n ** 60n}\\pi x+1=0`, 'x\\approx3.183098862\\cdot10^{-61}\\lor x\\approx3.141592654\\cdot10^{60}'],
+    // The fourth roots nearly cancel too: (x-10^20)^4 = 10^80-1.
+    [`(x-${10n ** 20n})^{4}=${10n ** 80n - 1n}`, 'x\\approx2.5\\cdot10^{-61}\\lor x\\approx2\\cdot10^{20}'],
+  ];
+  for (const [latex, decimal] of cases) {
+    const result = solve(latex);
+    assert.equal(result.decimal, decimal, latex);
+    // The exact answers come in the same order.
+    assert.match(result.latex, latex.startsWith('(') ? /-\\sqrt.*\+\\sqrt/ : /-[^+]*\\sqrt.*\+[^+]*\\sqrt/);
+  }
+});
+test('different solutions never look the same', () => {
+  const close = solve('8t^{3}-72t^{2}+196t-161.9999999999999999999998=4t-2');
+  const shown = close.latex.split('\\lor ');
+  assert.equal(shown.length, 3);
+  assert.equal(new Set(shown).size, 3, close.latex);
+  // Solutions that are far from the others keep ten digits.
+  assert.equal(shown[2], 't\\approx5');
+
+  // The same goes for the decimals of exact solutions.
+  const exact = solve(`(x-1)^{2}=\\frac{2}{${10n ** 30n}}`);
+  assert.equal(exact.decimal, 'x\\approx0.999999999999999\\lor x\\approx1');
+  // And for an exact solution next to a rounded one.
+  const mixed = solve(`(x-2)((x-2)^{3}-3(x-2)+\\frac{1}{${10n ** 14n}})=0`);
+  assert.equal(new Set(mixed.latex.split('\\lor ').map((part) => part.replace(/x(?:=|\\approx)/, ''))).size, 4, mixed.latex);
+  assert.match(mixed.latex, /x=2\\lor x\\approx2\.0000/);
+});
+test('solutions that 40 digits can not tell apart are not shown as decimals', () => {
+  const exact = solve(`(x-1)^{2}=\\frac{2}{${10n ** 100n}}`);
+  assert.equal(exact.outcome, 'several');
+  assert.equal(exact.decimal, null);
+  // Here the decimals are the whole answer, so there is none.
+  assert.equal(solve(`x^{3}-3x+2=\\frac{1}{${10n ** 100n}}`).problem, 'too-big');
+});
+
 const hostile = [
   '(x+1)^{90}=x',
   `x^{3}+${'9'.repeat(3000)}x=1`,

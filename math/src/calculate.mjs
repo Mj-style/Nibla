@@ -9,7 +9,7 @@ import { evaluate } from './evaluate.mjs';
 import { write, writeMatrix } from './write.mjs';
 import { decimal } from './decimal.mjs';
 import { rowReduce } from './linear.mjs';
-import { decimalOf, highestPower, solvePolynomial, writeSolution } from './roots.mjs';
+import { highestPower, solvePolynomial, writeSolution } from './roots.mjs';
 import * as m from './matrix.mjs';
 import { hasCalculus, needsCalculus, pickVariable, workOutLine } from './calculus/calculus.mjs';
 
@@ -305,7 +305,7 @@ function presentSolutions(polynomial, unknown, assumptions) {
       sign = '\\approx';
     }
     lines.push(`${unknown}${sign}${writeSolution(solution)}`);
-    const close = decimalOf(solution);
+    const close = solution.decimal;
     if (!close) {
       allHaveDecimals = false;
     } else if (close.exact) {
