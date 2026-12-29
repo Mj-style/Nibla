@@ -10,6 +10,8 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    # It takes about 5 minutes. This stops work that never ends.
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: math

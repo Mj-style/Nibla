@@ -10,8 +10,6 @@ const source = new URL('../src/', import.meta.url).href;
 const plenty = 1e9;
 // Room for small changes to the code. Twice the work is still too much.
 const room = 1.5;
-// Only for work that can't be counted, such as copying text. It is long, because a busy computer is slow.
-const mostSeconds = 60;
 
 const session = new Session();
 session.connect();
@@ -38,8 +36,6 @@ export function countWork(work) {
   let finished = false;
   ask('Profiler.enable');
   ask('Profiler.startPreciseCoverage', { callCount: true, detailed: false });
-  const start = process.cpuUsage();
-  let used;
   let files;
   try {
     // An attempt inside another one also spends from the outer one's steps.
@@ -49,7 +45,6 @@ export function countWork(work) {
       steps = before - stepsLeft();
       finished = true;
     }, plenty);
-    used = process.cpuUsage(start);
     files = ask('Profiler.takePreciseCoverage').result;
   } finally {
     ask('Profiler.stopPreciseCoverage');
@@ -67,16 +62,36 @@ export function countWork(work) {
       }
     }
   }
-  return { calls, steps: Math.round(steps), seconds: (used.user + used.system) / 1000000 };
+  return { calls, steps: Math.round(steps) };
+}
+
+/**
+ * The seconds a processor spends on `work`, without counting, because that makes it slower.
+ * Waiting for a turn on a busy computer isn't included, but it still goes up to about twice as high there.
+ */
+function processorSeconds(work) {
+  const start = process.cpuUsage();
+  work();
+  const used = process.cpuUsage(start);
+  return (used.user + used.system) / 1000000;
 }
 
 /**
  * Fails if `work` takes much more than it did when `usual` was written down.
  * If a change is meant to need more work, check that it still feels fast, then write down the new numbers.
+ *
+ * `usual.seconds` is a limit on processor time, with room for a busy computer. It is for what the
+ * counts miss: loops, long numbers and copying inside one function. On the bundles it is the only
+ * limit that works, because their code isn't in src/.
  */
 export function staysFast(work, usual) {
-  const { calls, steps, seconds } = countWork(work);
+  let seconds = processorSeconds(work);
+  if (seconds > usual.seconds) {
+    // Slow by bad luck once is fine. Work that is really too much is slow again.
+    seconds = Math.min(seconds, processorSeconds(work));
+  }
+  assert.ok(seconds <= usual.seconds, `took ${seconds} s of processor time, at most ${usual.seconds}`);
+  const { calls, steps } = countWork(work);
   assert.ok(calls <= usual.calls * room, `ran ${calls} functions, usually ${usual.calls}`);
   assert.ok(steps <= usual.steps * room, `spent ${steps} steps, usually ${usual.steps}`);
-  assert.ok(seconds < mostSeconds, `${seconds} s`);
 }

@@ -109,12 +109,12 @@ test('still takes capitals from physics', () => {
 test('stays fast on big matrices', () => {
   const letters = [...'abcdkmnpqrstuvwxz'];
   const fourLetters = m(...[0, 1, 2, 3].map((i) => letters.slice(4 * i, 4 * i + 4).join(' ')));
-  staysFast(() => ask('determinant', fourLetters), { calls: 34500, steps: 760 });
+  staysFast(() => ask('determinant', fourLetters), { calls: 34500, steps: 760, seconds: 1 });
   const row = (i, n) => Array.from({ length: n }, (_, j) => ((i * 7 + j * j * 3 + i * j) % 19) - 9).join(' ');
   const tenNumbers = m(...Array.from({ length: 10 }, (_, i) => row(i, 10)));
-  staysFast(() => assert.ok(ask('inverse', tenNumbers)), { calls: 207000, steps: 13400 });
+  staysFast(() => assert.ok(ask('inverse', tenNumbers)), { calls: 207000, steps: 13400, seconds: 1 });
   const sixLetters = m(...Array.from({ length: 6 }, (_, i) => Array.from({ length: 6 }, (_, j) => `x_{${i}${j}}`).join(' ')));
-  staysFast(() => ask('inverse', sixLetters), { calls: 14400000, steps: 250000 });
+  staysFast(() => ask('inverse', sixLetters), { calls: 14400000, steps: 250000, seconds: 3 });
 });
 
 const bank = new URL('../../testsets/problems/matrices.jsonl', import.meta.url);
