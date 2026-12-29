@@ -26,6 +26,9 @@ jobs:
         working-directory: formats
       - run: npm ci
       - run: npm test
+      # The same tests again, on the two files that the iPad app loads.
+      - run: npm run bundle
+      - run: npm run test:bundles
       - run: pip install -r tools/requirements.txt
       - run: python tools/compare_with_sympy.py 3000
       - run: python tools/compare_calculus_with_sympy.py 600

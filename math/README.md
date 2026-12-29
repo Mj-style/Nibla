@@ -29,6 +29,23 @@ The [step checker](src/checker/README.md) is here too, because it uses the same 
 
 To test it: `npm test`. It runs one test file at a time, so that the speed tests aren't slowed down by the others. The checker's tests also need `npm ci` in `formats/`. To compare it with SymPy on random problems: `pip install -r tools/requirements.txt`, then `python tools/compare_with_sympy.py 3000` and `python tools/compare_calculus_with_sympy.py 600`.
 
+## Bundles for the iPad app
+
+`npm run bundle` puts the math into two plain scripts in `dist/`, which isn't committed. Each one makes one global object:
+
+| File | Global | Size | Compressed | To load | First answer |
+| --- | --- | --- | --- | --- | --- |
+| `nibla-checker.js` | `NiblaChecker`, with `check`, `checkLine`, `checker`, `MissingIdError` and `InvalidIdError` | 74 kB | 28 kB | 5 ms | 18 to 23 ms |
+| `nibla-calculator.js` | `NiblaCalculator`, with `calculate` | 7.4 MB | 2.3 MB | 0.34 to 0.38 s | 4 to 6 ms for 2+3, then 0.21 to 0.24 s for the first integral |
+
+The times are from five runs in Node 24 on a laptop, 2026-12-28.
+
+- **Pass `newId`** to the checker, because JavaScriptCore has no `crypto.randomUUID`. Without it, you get a `MissingIdError`.
+- **Show the notices** in the `.licenses.txt` file beside each bundle.
+- The build stops if Compute Engine, or any other package we didn't expect, gets into the checker bundle.
+
+The tests run both bundles with nothing but the JavaScript language: no Node, browser, timers, `crypto`, `console` or `Intl`, and without some newer functions that older iPads lack. The answers must equal those of the source files. `npm run test:bundles` also runs the ordinary tests on the bundles. All of that uses Chrome's JavaScript engine. **Nobody has run them in Apple's JavaScriptCore yet**, so speed, memory and how deep the math can go there are unknown.
+
 ## What you get back
 
 | Field | Meaning |
