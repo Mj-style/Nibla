@@ -9,6 +9,7 @@ use serde::de::{Deserialize, Deserializer, Error as _, MapAccess, Visitor};
 use serde_json::value::RawValue;
 use uuid::Uuid;
 
+use crate::ink::is_color;
 use crate::{Error, Result};
 
 /// The page version this code writes. Newer pages can be read, not changed.
@@ -130,8 +131,12 @@ pub struct Page {
 }
 
 impl Page {
-    /// An empty page. `size` and `paper` are JSON, as in the shared format.
+    /// An empty page. `size` and `paper` are JSON, as in the shared format, and must
+    /// follow its rules. [`Page::parse`] doesn't check them, so that old pages still open.
     pub fn blank(size: &str, paper: &str) -> Result<Page> {
+        check_size(size)?;
+        check_paper(paper)?;
+        check_fit(size, paper)?;
         let (id, now) = (Uuid::new_v4(), now());
         Page::parse(&format!(
             r#"{{"format":"nibla.page","version":1,"id":"{id}","created":{now},"changed":{now},"size":{},"paper":{},"items":[],"lines":[],"hints":[]}}"#,
@@ -268,15 +273,129 @@ pub(crate) fn may_share_id(one: (List, &Entry), other: (List, &Entry)) -> bool {
 }
 
 pub(crate) fn number(head: &Fields, field: &str) -> Result<u64> {
-    // JSON has one kind of number, so 1.0 is a whole number too.
-    let whole = head.get(field).map(|json| match json.split_once('.') {
-        Some((whole, zeros)) if zeros.chars().all(|digit| digit == '0') => whole,
-        _ => json,
-    });
-    whole
-        .and_then(|text| text.parse().ok())
-        .filter(|n| *n <= LARGEST_NUMBER)
-        .ok_or_else(|| Error::Broken(format!("{field} is not a whole number")))
+    let number = head.get(field).and_then(|json| whole(json)).and_then(|number| u64::try_from(number).ok());
+    number.filter(|n| *n <= LARGEST_NUMBER).ok_or_else(|| Error::Broken(format!("{field} is not a whole number")))
+}
+
+/// Reads a whole number from JSON, or gives `None`. JSON has one kind of number, so
+/// `140`, `140.0` and `1.4e2` are all the same whole number.
+///
+/// It works on the digits and never rounds. So 140.00000000000000000001 is not whole,
+/// though JavaScript would read it as 140. More than 38 digits is `None` too.
+pub(crate) fn whole(json: &str) -> Option<i128> {
+    let (negative, text) = match json.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, json),
+    };
+    let (text, exponent) = text.split_once(['e', 'E']).unwrap_or((text, "0"));
+    let (before, after) = text.split_once('.').unwrap_or((text, ""));
+    let digits = format!("{before}{after}");
+    if digits.is_empty() || !digits.chars().all(|digit| digit.is_ascii_digit()) {
+        return None;
+    }
+    let significant = digits.trim_end_matches('0');
+    if significant.is_empty() {
+        return Some(0); // Whatever the exponent is.
+    }
+    // How many zeros belong after the last digit that isn't 0. Below 0, there is a fraction.
+    let exponent: i32 = exponent.parse().ok()?;
+    let dropped = i64::try_from(digits.len() - significant.len()).ok()?;
+    let zeros = i64::from(exponent) + dropped - i64::try_from(after.len()).ok()?;
+    let zeros = u32::try_from(zeros).ok()?;
+    let size = significant.trim_start_matches('0').parse::<i128>().ok()?.checked_mul(10_i128.checked_pow(zeros)?)?;
+    if negative { Some(-size) } else { Some(size) }
+}
+
+/// A length that is more than 0, as the size of a page or the space between lines.
+fn length(fields: &Fields, name: &str) -> Result<i128> {
+    let length = fields.get(name).and_then(|json| whole(json));
+    match length {
+        Some(length) if (1..=1_000_000_000).contains(&length) => Ok(length),
+        _ => Err(Error::Broken(format!("{name} is not a whole number from 1 to 1000000000"))),
+    }
+}
+
+fn check_color(fields: &Fields, name: &str) -> Result<()> {
+    let color: Option<String> = fields.get(name).and_then(|json| serde_json::from_str(json).ok());
+    match color {
+        Some(color) if is_color(&color) => Ok(()),
+        _ => Err(Error::Broken(format!("{name} is not #rrggbbaa"))),
+    }
+}
+
+/// Checks a size by the rules of the shared format. Fields it doesn't know are fine.
+pub(crate) fn check_size(json: &str) -> Result<()> {
+    if json.trim() == "null" {
+        return Ok(());
+    }
+    let size = fields(json)?;
+    length(&size, "width")?;
+    length(&size, "height")?;
+    Ok(())
+}
+
+/// Checks a paper by the rules of the shared format. A kind it doesn't know comes from a
+/// newer Nibla, so that is kept as it is. So are fields it doesn't know.
+pub(crate) fn check_paper(json: &str) -> Result<()> {
+    let paper = fields(json)?;
+    let text = |name: &str| -> Option<String> { serde_json::from_str(paper.get(name)?).ok() };
+    let kind = text("kind").ok_or_else(|| Error::Broken("paper needs a kind".into()))?;
+    if kind == "file" {
+        let is_hex = |c: char| matches!(c, '0'..='9' | 'a'..='f');
+        let file = text("file").unwrap_or_default();
+        if file.len() != 64 || !file.chars().all(is_hex) {
+            return Err(Error::Broken("the paper's file is not a fingerprint".into()));
+        }
+        let page = paper.get("page").and_then(|json| whole(json)).unwrap_or(0);
+        if page < 1 {
+            return Err(Error::Broken("the paper's page is not a whole number from 1".into()));
+        }
+    }
+    if kind == "plain" {
+        check_color(&paper, "color")?;
+        let pattern = text("pattern").unwrap_or_default();
+        if pattern == "blank" {
+            if paper.contains_key("patternColor") || paper.contains_key("spacing") {
+                return Err(Error::Broken("blank paper has no patternColor or spacing".into()));
+            }
+        } else if ["lined", "grid", "dotted"].contains(&pattern.as_str()) {
+            check_color(&paper, "patternColor")?;
+            length(&paper, "spacing")?;
+        } else {
+            return Err(Error::Broken("the paper's pattern is not blank, lined, grid or dotted".into()));
+        }
+        if let Some(margin) = paper.get("margin") {
+            let margin = fields(margin)?;
+            length(&margin, "x")?;
+            check_color(&margin, "color")?;
+        }
+    }
+    Ok(())
+}
+
+/// Checks that a size and a paper can go together. If one of them is broken, that was
+/// stored by an older Nibla, and there is nothing to compare the other one with.
+pub(crate) fn check_fit(size: &str, paper: &str) -> Result<()> {
+    if check_size(size).is_err() || check_paper(paper).is_err() {
+        return Ok(());
+    }
+    let paper = fields(paper)?;
+    let kind = paper.get("kind").map(String::as_str);
+    let is_endless = size.trim() == "null";
+    if kind == Some("\"file\"") && is_endless {
+        return Err(Error::Broken("an endless page can't have a file as its paper".into()));
+    }
+    if kind == Some("\"plain\"")
+        && let Some(margin) = paper.get("margin")
+    {
+        if is_endless {
+            return Err(Error::Broken("an endless page can't have a margin line".into()));
+        }
+        if length(&fields(margin)?, "x")? >= length(&fields(size)?, "width")? {
+            return Err(Error::Broken("the margin line must be inside the page".into()));
+        }
+    }
+    Ok(())
 }
 
 /// Only the exact form the shared format allows, so that one id has one spelling.

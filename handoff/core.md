@@ -51,7 +51,7 @@
 - After erasing or moving strokes, update the lines and hints that used them. The core doesn't check that.
 - To change a saved stroke, use `Stroke::from_entry`, then `Stroke::update`. For a single field such as its color, use `Entry::with`. Both keep what a newer Nibla added.
 - Add or remove a typed line and the item that draws it in the same `change`.
-- Send a valid `size` and `paper`. The core checks strokes and ids, but not those.
+- Expect a wrong `size` or `paper` to be refused, in `Page::blank` and in `Set`. A whiteboard can't have a file or a margin line, so to turn one into a PDF page, set both in one `change`. When paper goes back to blank, take out `patternColor` and `spacing`. A page that already holds a wrong one still opens.
 
 **Broken or unsure**
 

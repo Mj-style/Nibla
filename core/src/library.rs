@@ -415,10 +415,12 @@ mod tests {
     use super::*;
     use crate::{Entry, List, Place};
 
+    const PAPER: &str = r##"{"kind":"plain","color":"#ffffffff","pattern":"blank"}"##;
+
     fn library_with_page() -> (tempfile::TempDir, Library, Uuid) {
         let folder = tempfile::tempdir().unwrap();
         let library = Library::open(folder.path()).unwrap();
-        let page = Page::blank("null", "{}").unwrap();
+        let page = Page::blank("null", PAPER).unwrap();
         library.new_notebook("Test", None, None, std::slice::from_ref(&page)).unwrap();
         (folder, library, page.id())
     }
@@ -437,7 +439,7 @@ mod tests {
     #[test]
     fn a_full_device_loses_nothing_and_recovers_by_itself() {
         let (folder, library, page) = library_with_page();
-        let other = Page::blank("null", "{}").unwrap();
+        let other = Page::blank("null", PAPER).unwrap();
         library.new_notebook("Test", None, None, std::slice::from_ref(&other)).unwrap();
         write_some(&library, page);
         library.save().unwrap();
@@ -528,7 +530,7 @@ mod tests {
     #[test]
     fn one_damaged_page_does_not_stop_the_others() {
         let (folder, library, bad) = library_with_page();
-        let good = Page::blank("null", "{}").unwrap();
+        let good = Page::blank("null", PAPER).unwrap();
         library.new_notebook("Test", None, None, std::slice::from_ref(&good)).unwrap();
         damage(&folder, bad);
         library.change(bad, vec![Change::Set { field: "bookmark".into(), json: None }]);
@@ -546,7 +548,7 @@ mod tests {
     #[test]
     fn ink_sent_during_a_failing_save_is_still_tried_when_closing() {
         let (folder, library, bad) = library_with_page();
-        let good = Page::blank("null", "{}").unwrap();
+        let good = Page::blank("null", PAPER).unwrap();
         library.new_notebook("Test", None, None, std::slice::from_ref(&good)).unwrap();
         damage(&folder, bad);
         // Holding the store stops the saver after it has taken its batch.
@@ -563,7 +565,7 @@ mod tests {
     #[test]
     fn save_tries_the_newest_ink_before_giving_an_error() {
         let (folder, library, bad) = library_with_page();
-        let good = Page::blank("null", "{}").unwrap();
+        let good = Page::blank("null", PAPER).unwrap();
         library.new_notebook("Test", None, None, std::slice::from_ref(&good)).unwrap();
         damage(&folder, bad);
         let store = library.shared.store();
@@ -582,7 +584,7 @@ mod tests {
     #[test]
     fn many_damaged_pages_do_not_stop_a_good_one() {
         let (folder, library, good) = library_with_page();
-        let bad: Vec<Page> = (0..GIVE_UP + 5).map(|_| Page::blank("null", "{}").unwrap()).collect();
+        let bad: Vec<Page> = (0..GIVE_UP + 5).map(|_| Page::blank("null", PAPER).unwrap()).collect();
         for page in &bad {
             library.new_notebook("Test", None, None, std::slice::from_ref(page)).unwrap();
             damage(&folder, page.id());
@@ -600,7 +602,7 @@ mod tests {
     #[test]
     fn a_locked_library_is_not_waited_for_once_per_page() {
         let (folder, library, _) = library_with_page();
-        let pages: Vec<Page> = (0..10).map(|_| Page::blank("null", "{}").unwrap()).collect();
+        let pages: Vec<Page> = (0..10).map(|_| Page::blank("null", PAPER).unwrap()).collect();
         for page in &pages {
             library.new_notebook("Test", None, None, std::slice::from_ref(page)).unwrap();
         }
@@ -683,7 +685,7 @@ mod tests {
     #[test]
     fn rewriting_a_stroke_on_a_full_device_keeps_one_waiting_copy() {
         let (_folder, library, page) = library_with_page();
-        let other = Page::blank("null", "{}").unwrap();
+        let other = Page::blank("null", PAPER).unwrap();
         library.new_notebook("Test", None, None, std::slice::from_ref(&other)).unwrap();
         // A stroke on each of two pages. Two on one page would each have to wait their turn.
         let strokes = [(page, Uuid::new_v4()), (other.id(), Uuid::new_v4())];
@@ -939,7 +941,7 @@ mod tests {
             let (_plain_folder, plain, first) = library_with_page();
             let (_folder, library, _) = library_with_page();
             let pages =
-                [Page::parse(&plain.page(first).unwrap().to_json()).unwrap(), Page::blank("null", "{}").unwrap()];
+                [Page::parse(&plain.page(first).unwrap().to_json()).unwrap(), Page::blank("null", PAPER).unwrap()];
             plain.new_notebook("Two", None, None, &pages[1..]).unwrap();
             library.new_notebook("Two", None, None, &pages).unwrap();
             let ids = [(); 3].map(|_| Uuid::new_v4());

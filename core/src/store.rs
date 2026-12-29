@@ -284,6 +284,7 @@ fn apply_edit(db: &Connection, edit: &Edit) -> Result<()> {
     for change in &edit.changes {
         apply_change(db, page, change)?;
     }
+    check_look(db, page, &edit.changes)?;
     // The device's clock may have been set back, but every edit must still raise
     // `changed`, because that is how the app knows a page's picture is out of date.
     // It stops at the largest number the format allows, which no real clock reaches.
@@ -329,7 +330,15 @@ fn apply_change(db: &Connection, page: i64, change: &Change) -> Result<()> {
             let head: String = db.query_row("SELECT head FROM page WHERE num = ?1", [page], |row| row.get(0))?;
             let mut head = page::fields(&head)?;
             match json {
-                Some(json) => head.insert(field.clone(), page::checked(json)?),
+                Some(json) => {
+                    if field == "size" {
+                        page::check_size(json)?;
+                    }
+                    if field == "paper" {
+                        page::check_paper(json)?;
+                    }
+                    head.insert(field.clone(), page::checked(json)?)
+                }
                 None if ["size", "paper"].contains(&field.as_str()) => {
                     return Err(Error::Broken(format!("a page needs its {field}")));
                 }
@@ -338,6 +347,22 @@ fn apply_change(db: &Connection, page: i64, change: &Change) -> Result<()> {
             db.execute("UPDATE page SET head = ?2 WHERE num = ?1", params![page, page::write(&head)])?;
             Ok(())
         }
+    }
+}
+
+/// After an edit that sets the size or paper, checks that the two still go together. Only
+/// the end result counts, so one edit can turn a whiteboard into a page of a PDF.
+fn check_look(db: &Connection, page: i64, changes: &[Change]) -> Result<()> {
+    let sets_look =
+        changes.iter().any(|change| matches!(change, Change::Set { field, .. } if field == "size" || field == "paper"));
+    if !sets_look {
+        return Ok(());
+    }
+    let head: String = db.query_row("SELECT head FROM page WHERE num = ?1", [page], |row| row.get(0))?;
+    let head = page::fields(&head)?;
+    match (head.get("size"), head.get("paper")) {
+        (Some(size), Some(paper)) => page::check_fit(size, paper),
+        _ => Ok(()),
     }
 }
 
@@ -396,6 +421,8 @@ mod tests {
     use super::*;
     use crate::Library;
 
+    const PAPER: &str = r##"{"kind":"plain","color":"#ffffffff","pattern":"blank"}"##;
+
     #[test]
     fn the_settings_that_keep_ink_safe_are_on() {
         let folder = tempfile::tempdir().unwrap();
@@ -415,7 +442,7 @@ mod tests {
     fn a_stored_page_whose_entries_share_an_id_still_opens() {
         let folder = tempfile::tempdir().unwrap();
         let library = Library::open(folder.path()).unwrap();
-        let mut page = Page::blank("null", "{}").unwrap();
+        let mut page = Page::blank("null", PAPER).unwrap();
         let id = Uuid::new_v4();
         for list in List::ALL {
             page.lists[list as usize].push(Entry::parse(&format!(r#"{{"id":"{id}"}}"#)).unwrap());
