@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { checkProblems, decode, pageProblems, rangeProblem } from '../validate.mjs';
+import { definition, lettersUsed } from '../latex.mjs';
 
 const read = (name) => JSON.parse(readFileSync(new URL(`../examples/${name}.json`, import.meta.url), 'utf8'));
 const otherId = '00000000-0000-4000-8000-000000009999';
@@ -74,7 +75,7 @@ for (const [name, what, change, complaint] of breaks) {
 }
 
 // Each case is a definition nobody linked, and a step that uses its letter.
-// The rule is the step checker's own (math/src/checker/page.mjs): the letter counts,
+// The step checker uses the same rule, from latex.mjs: the letter counts,
 // not the subscript, so y_{1}=5 also matters to a step about y.
 const unlinked = [
   ['y_{1}=5', '2y_{1}', '=10=11'],
@@ -98,6 +99,42 @@ const unlinked = [
   ['a=5', '\\int_{a}^{9}1dx', '=4=5'],
   ['a=5', '\\log_a(25)', '=2=3'],
   ['n=5', 'x_{n+1}', '=x_{7}'],
+  // The n may be a number that says which a this is.
+  ['n=3', '2a_{n}', '=10=11'],
+  ['n=3', '2a_n', '=10=11'],
+  ['k=3', '2a_{nk}', '=10=11'],
+  ['n_{1}=3', '2a_{n_{1}}', '=10=11'],
+  // Other ways to write a derivative, and functions of more than one letter.
+  ['f^{\\prime}(x)=x', '2f(2)', '=5'],
+  ['f^\\prime(x)=x', '2f(2)', '=5'],
+  ["f^{''}(x)=x", '2f(2)', '=5'],
+  ['f^{(3)}(x)=x', '2f(2)', '=5'],
+  ['f^{-1}(x)=x', '2f(2)', '=5'],
+  ["y_{1}'=5", '2y', '=10=11'],
+  ["y'_{1}=5", '2y', '=10=11'],
+  ['x^{*}=5', '2x', '=10=11'],
+  ['f(x,y)=x+y', '2f(2,3)', '=5'],
+  ['f(x_{1},x_{2})=x_{1}', '2f(2,3)', '=5'],
+  ['f\\left(x\\right)=x', '2f(2)', '=5'],
+  ['f\\,(x)=x', '2f(2)', '=5'],
+  ['y(0)=5', '2y', '=10=11'],
+  ['f(x+1)=x', '2f(2)', '=5'],
+  // Vectors and upright letters.
+  ['\\vec{v}=5', '2\\vec{v}', '=10=11'],
+  ['\\vec{v}=5', '2v', '=10=11'],
+  ['\\vec v=5', '2v', '=10=11'],
+  ['\\vec{v}_{1}=5', '2v_{1}', '=10=11'],
+  ['\\vec{v_{1}}=5', '2v_{1}', '=10=11'],
+  ['\\hat{\\theta}=5', '2\\theta', '=10=11'],
+  ['\\mathrm{v}=5', '2\\mathrm{v}', '=10=11'],
+  ['\\mathrm{v}=5', '2v', '=10=11'],
+  ['v_{\\text{max}}=5', '2v_{\\text{max}}', '=10=11'],
+  ['v_\\text{max}=5', '2v', '=10=11'],
+  ['v_{\\mathrm{max}}=5', '2v', '=10=11'],
+  ['\\hat{\\mathbf{v}}=5', '2v', '=10=11'],
+  ['{v}_{1}=5', '2v', '=10=11'],
+  ['\\text{Let }a=5', '2a', '=10=11'],
+  [' a = 5', '2a', '=10=11'],
 ];
 for (const [definition, before, after] of unlinked) {
   test(`catches ${before} when ${definition} is not linked`, () => {
@@ -120,12 +157,31 @@ const unrelated = [
   ['f_1=5', '2x\\text{ if }x>0'],
   ['f_1=5', '2x_{\\text{if}}'],
   ['f_1=5', '2\\omega_{f}'],
+  ['f_1=5', '2x_\\text{if}'],
+  ['f(x)=x', '2x_{if}'],
+  ["m'=5", '2v_{max}'],
+  // Equations to solve. They don't say what a letter is.
+  ['x^{2}=5', '2x'],
+  ['2x=5', '2x'],
+  ['x(x+1)=6', '2x'],
+  ['a(b+c)=6', '2a'],
+  ['x<5', '2x'],
+  ['a=5\\ne6', '2a'],
+  ['\\text{a}=5', '2a'],
 ];
 for (const [definition, before] of unrelated) {
   test(`${definition} does not matter to ${before}`, () => {
     assert.doesNotMatch(pageProblems(pageWith(definition, before, '=10=11')).join('\n'), /defines/);
   });
 }
+
+test('very long or half-written names are not a problem', () => {
+  const many = 20000;
+  for (const name of ['\\vec'.repeat(many), '\\vec{'.repeat(many), 'x_{'.repeat(2000), '{'.repeat(many), 'x_', 'x^', 'f(', 'f()', '\\vec', '}', '']) {
+    assert.doesNotThrow(() => definition(`${name}=5`));
+    assert.doesNotThrow(() => lettersUsed([name]));
+  }
+});
 
 /** The more-slips page, with its a=5 swapped for another definition that its step does not follow. */
 function pageWith(definition, before, after) {

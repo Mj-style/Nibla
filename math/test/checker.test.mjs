@@ -1084,6 +1084,89 @@ test('survives lines that follow each other in a circle', () => {
   assert.equal(checkLine(page, page.lines[1].id).verdict, 'unsure');
 });
 
+// A line of its own, and a slip that uses the same letter without following that line.
+const definitions = [
+  ['a=5', 'a^{2}+2a', '=a^{2}+3a'],
+  ["y'=5", '2(y+3)', '=2y+3'],
+  ['x_{n+1}=5', '2(x+3)', '=2x+3'],
+  ['\\Delta=5', '2(\\Delta+3)', '=2\\Delta+3'],
+  ['v_{\\max}=5', '2(v+3)', '=2v+3'],
+  ['v_{1,2}=5', '2(v+3)', '=2v+3'],
+  ['v_\\theta=5', '2(v+3)', '=2v+3'],
+  ['v_{\\text{max}}=5', '2(v+3)', '=2v+3'],
+  ['\\vec{v}=5', '2(v+3)', '=2v+3'],
+  ['\\mathrm{v}=5', '2(v+3)', '=2v+3'],
+  ['f(\\theta)=5', '2(f+3)', '=2f+3'],
+  ['f (x)=x', '2(f+3)', '=2f+3'],
+  ['f\\left(x\\right)=x', '2(f+3)', '=2f+3'],
+  ['f(x,y)=x', '2(f+3)', '=2f+3'],
+  ['f^{\\prime}(x)=x', '2(f+3)', '=2f+3'],
+  // Is this the third a, or the one called n? Nobody can tell.
+  ['n=3', '2(a_{n}+3)', '=2a_{n}+3'],
+  ['n=3', '2(a_n+3)', '=2a_n+3'],
+];
+for (const [definition, from, to] of definitions) {
+  test(`is quiet when ${definition} is on the page, for ${from}`, () => {
+    assert.equal(onPage([[from], [to, [0]]], 1), 'slip');
+    assert.equal(onPage([[definition], [from], [to, [1]]], 2), 'unsure');
+    // Where it is written makes no difference.
+    assert.equal(onPage([[from], [to, [0]], [definition]], 1), 'unsure');
+  });
+}
+
+// These say nothing about a letter in the step.
+const otherLines = [
+  ['f(x)=x', '2(x_{f}+3)', '=2x_{f}+3'],
+  ['f(x)=x', '2(x_f+3)', '=2x_f+3'],
+  ['f_{1}=5', '2(x_{f}+3)', '=2x_{f}+3'],
+  ['f(x)=x^{2}', '2(x+3)', '=2x+3'],
+  ['a_{n}=5', '2(n+3)', '=2n+3'],
+  ['\\sin(x)=1', '2(x+3)', '=2x+3'],
+  ['x^{2}=9', '2(x+3)', '=2x+3'],
+];
+for (const [other, from, to] of otherLines) {
+  test(`${other} on the page does not hide a slip in ${from}`, () => {
+    assert.equal(onPage([[other], [from], [to, [1]]], 2), 'slip');
+  });
+}
+
+test('on 2,000 made-up pages with definitions, the page format accepts every hint', () => {
+  // The same pages every time, so that a failure can be repeated.
+  let seed = 17;
+  const pick = (list) => {
+    seed = (seed * 48271) % 2147483647;
+    return list[seed % list.length];
+  };
+  const letters = ['x', 'f', 'n', '\\Delta'];
+  const below = ['', '', '_1', '_{1}', '_{n}', '_n', '_f', '_{f}', '_{12}', '_{max}', '_{na}'];
+  const moreBelow = [...below, '_{n+1}', '_{\\max}', '_{1,2}', '_\\theta', '_{\\text{if}}', '_{\\text{max}}'];
+  const dressed = [(l) => l, (l) => l, (l) => l, (l) => `\\vec{${l}}`, (l) => `\\mathrm{${l}}`, () => '\\sin', () => '2x', () => 'x^{2}'];
+  const after = ['', '', '', "'", '^{\\prime}', '(x)', ' (x)', '(\\theta)', "'(x)", '^{\\prime}(x)', '(x,y)', '\\left(x\\right)', '(2)', '(x+1)'];
+  const slipsIn = [
+    (l) => [`2(${l}+3)`, `=2${l}+3`],
+    (l) => [`2(${l}-3)=10`, `2${l}+6=10`],
+    (l) => [`3${l}-15=8`, `3${l}=8-15`],
+  ];
+  const seen = { slip: 0, unsure: 0 };
+  for (let i = 0; i < 2000; i++) {
+    const [from, to] = pick(slipsIn)(`${pick(letters)}${pick(below)}`);
+    const lines = [[from], [to, [0]]];
+    const count = pick([1, 1, 2, 3]);
+    for (let n = 0; n < count; n++) {
+      const name = `${pick(dressed)(pick(letters))}${pick(moreBelow)}${pick(after)}`;
+      lines.push([`${name}=${pick(['5', '5', '-2', 'x', '2x+1'])}`]);
+    }
+    const page = pageOf(lines);
+    const answer = checkLine(page, page.lines[1].id);
+    seen[answer.verdict] += 1;
+    if (installed && answer.hint) {
+      page.hints.push(answer.hint);
+      assert.deepEqual(pageProblems(page), [], JSON.stringify(lines));
+    }
+  }
+  assert.ok(seen.slip > 400 && seen.unsure > 400, JSON.stringify(seen));
+});
+
 // Each condition on a page gives another reading of the step, and for this step each one is a lot of work.
 const heavyStep = [['(a+b+c+d)^{3}<(a+b+c+d)^{2}'], ['a^{3}+b^{3}+c^{3}+d^{3}>(a+b+c+d)^{2}', [0]]];
 function heavyPage(conditions) {
