@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { calculate } from '../src/calculate.mjs';
+import { staysFast } from './work.mjs';
 
 const ask = (asked, latex) => calculate({ lines: [latex].flat(), asked });
 /** Writes a matrix, one string per row: m('1 2', '3 4'). */
@@ -106,13 +107,14 @@ test('still takes capitals from physics', () => {
 });
 
 test('stays fast on big matrices', () => {
-  const start = Date.now();
   const letters = [...'abcdkmnpqrstuvwxz'];
-  ask('determinant', m(...[0, 1, 2, 3].map((i) => letters.slice(4 * i, 4 * i + 4).join(' '))));
+  const fourLetters = m(...[0, 1, 2, 3].map((i) => letters.slice(4 * i, 4 * i + 4).join(' ')));
+  staysFast(() => ask('determinant', fourLetters), { calls: 34500, steps: 760 });
   const row = (i, n) => Array.from({ length: n }, (_, j) => ((i * 7 + j * j * 3 + i * j) % 19) - 9).join(' ');
-  assert.ok(ask('inverse', m(...Array.from({ length: 10 }, (_, i) => row(i, 10)))));
-  ask('inverse', m(...Array.from({ length: 6 }, (_, i) => Array.from({ length: 6 }, (_, j) => `x_{${i}${j}}`).join(' '))));
-  assert.ok(Date.now() - start < 8000, `${Date.now() - start} ms`);
+  const tenNumbers = m(...Array.from({ length: 10 }, (_, i) => row(i, 10)));
+  staysFast(() => assert.ok(ask('inverse', tenNumbers)), { calls: 207000, steps: 13400 });
+  const sixLetters = m(...Array.from({ length: 6 }, (_, i) => Array.from({ length: 6 }, (_, j) => `x_{${i}${j}}`).join(' ')));
+  staysFast(() => ask('inverse', sixLetters), { calls: 14400000, steps: 250000 });
 });
 
 const bank = new URL('../../testsets/problems/matrices.jsonl', import.meta.url);

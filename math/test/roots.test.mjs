@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { calculate } from '../src/calculate.mjs';
 import { check } from '../src/checker/check.mjs';
+import { staysFast } from './work.mjs';
 
 const solve = (lines, variable) => calculate({ lines: [lines].flat(), asked: 'solve', variable });
 
@@ -136,13 +137,17 @@ test('refuses systems with powers', () => {
 });
 
 test('very large numbers stay exact, and stay fast', () => {
-  const start = Date.now();
   const huge = `1${'0'.repeat(60)}`;
-  assert.equal(solve(`x^{2}=${huge}`).latex, `x=-1${'0'.repeat(30)}\\lor x=1${'0'.repeat(30)}`);
-  assert.equal(solve(`(x-${huge})(x-3)(x+7)=0`).latex, `x=-7\\lor x=3\\lor x=${huge}`);
+  staysFast(() => {
+    assert.equal(solve(`x^{2}=${huge}`).latex, `x=-1${'0'.repeat(30)}\\lor x=1${'0'.repeat(30)}`);
+  }, { calls: 3500, steps: 210 });
+  staysFast(() => {
+    assert.equal(solve(`(x-${huge})(x-3)(x+7)=0`).latex, `x=-7\\lor x=3\\lor x=${huge}`);
+  }, { calls: 34000, steps: 9600 });
   // The number under the root is too long to take apart completely, but the answer is still exact.
-  assert.equal(solve('x^{2}+123456789x+1=0').latex, 'x=\\frac{-123456789-31\\sqrt{15860123569397}}{2}\\lor x=\\frac{-123456789+31\\sqrt{15860123569397}}{2}');
-  assert.ok(Date.now() - start < 3000, `${Date.now() - start} ms`);
+  staysFast(() => {
+    assert.equal(solve('x^{2}+123456789x+1=0').latex, 'x=\\frac{-123456789-31\\sqrt{15860123569397}}{2}\\lor x=\\frac{-123456789+31\\sqrt{15860123569397}}{2}');
+  }, { calls: 112000, steps: 5800 });
 });
 test('a very small solution next to a very large one comes first, with its decimal', () => {
   const cases = [
@@ -184,21 +189,18 @@ test('solutions that 40 digits can not tell apart are not shown as decimals', ()
   assert.equal(solve(`x^{3}-3x+2=\\frac{1}{${10n ** 100n}}`).problem, 'too-big');
 });
 
+// Each entry is [the math, how many functions it usually runs, how many steps it usually spends].
 const hostile = [
-  '(x+1)^{90}=x',
-  `x^{3}+${'9'.repeat(3000)}x=1`,
-  `x^{2}+${'7'.repeat(5000)}x=1`,
-  '(x-1)(x-2)(x-3)(x-4)(x-5)(x-6)(x-7)(x-8)(x-9)(x-10)(x-11)(x-12)=1',
-  'x^{99}+x^{98}+x+1=0',
-  '(a+b+c+d)^{9}x^{2}+(a-b)^{9}x+c=0',
-  '(x^{3}+x+1)(x^{3}+x+3)(x^{3}+x+5)(x^{3}+x+7)=0',
+  ['(x+1)^{90}=x', 900000, 104000],
+  [`x^{3}+${'9'.repeat(3000)}x=1`, 4000, 250000],
+  [`x^{2}+${'7'.repeat(5000)}x=1`, 17, 0],
+  ['(x-1)(x-2)(x-3)(x-4)(x-5)(x-6)(x-7)(x-8)(x-9)(x-10)(x-11)(x-12)=1', 103000, 19000],
+  ['x^{99}+x^{98}+x+1=0', 960000, 250000],
+  ['(a+b+c+d)^{9}x^{2}+(a-b)^{9}x+c=0', 3050000, 250000],
+  ['(x^{3}+x+1)(x^{3}+x+3)(x^{3}+x+5)(x^{3}+x+7)=0', 20000, 3800],
 ];
-for (const latex of hostile) {
-  test(`stays fast on ${latex.slice(0, 40)}`, () => {
-    const start = Date.now();
-    solve(latex);
-    assert.ok(Date.now() - start < 3000, `${Date.now() - start} ms`);
-  });
+for (const [latex, calls, steps] of hostile) {
+  test(`stays fast on ${latex.slice(0, 40)}`, () => staysFast(() => solve(latex), { calls, steps }));
 }
 
 // The shared format's own checks need `npm ci` in ../formats.
