@@ -11,6 +11,9 @@ calculate({ lines: ['\\frac{1}{4}+\\frac{1}{8}'], asked: 'simplify' });
 calculate({ lines: ['x+y=3', 'x-y=1'], asked: 'solve' });
 // { outcome: 'one', latex: '\\begin{cases}x=2\\\\y=1\\end{cases}', decimal: null, free: [], unknowns: ['x', 'y'], assuming: [] }
 
+calculate({ lines: ['x^{2}=x+1'], asked: 'solve' });
+// { outcome: 'several', latex: 'x=\\frac{1-\\sqrt{5}}{2}\\lor x=\\frac{1+\\sqrt{5}}{2}', decimal: '…', free: [], unknowns: ['x'], assuming: [] }
+
 calculate({ lines: ['\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}'], asked: 'inverse' });
 // { latex: '\\begin{pmatrix}-2&1\\\\\\frac{3}{2}&-\\frac{1}{2}\\end{pmatrix}', decimal: '…', assuming: [] }
 
@@ -21,22 +24,23 @@ calculate({ lines: ['\\int x\\cos(2x)\\,dx'], asked: 'simplify' });
 | `asked` | What it does |
 | --- | --- |
 | `simplify` | Works out an expression, including sums, products, powers, `^{-1}`, `^{T}` and `\det` of matrices. Also derivatives and integrals that are written out, and functions such as `\sin` |
-| `solve` | Solves linear equations: one per line, in a `cases` block, or as one matrix equation |
+| `solve` | Solves linear equations: one per line, in a `cases` block, or as one matrix equation. Also one polynomial equation in one unknown, such as a quadratic or a cubic |
 | `determinant`, `inverse`, `row-reduce` | Works on a matrix, or on an expression that comes to one. `row-reduce` goes all the way, until each pivot is 1 and alone in its column |
 | `differentiate`, `integrate` | Works on an expression. `differentiate` also takes `y=…` and `f(x)=…`. `variable` says which letter to use. Without it, that is x, then t, then the only letter there is |
 
 The [step checker](src/checker/README.md) is here too, because it uses the same reader and exact values.
 
-To test it: `npm test`. It runs one test file at a time, so that the speed tests aren't slowed down by the others. The checker's tests also need `npm ci` in `formats/`. To compare it with SymPy on random problems: `pip install -r tools/requirements.txt`, then `python tools/compare_with_sympy.py 3000` and `python tools/compare_calculus_with_sympy.py 600`.
+To test it: `npm test`. It runs one test file at a time, so that the speed tests aren't slowed down by the others. The checker's tests also need `npm ci` in `formats/`. To compare it with SymPy on random problems: `pip install -r tools/requirements.txt`, then `python tools/compare_with_sympy.py 4000` and `python tools/compare_calculus_with_sympy.py 600`.
 
 ## What you get back
 
 | Field | Meaning |
 | --- | --- |
-| `latex` | The exact answer, ready to save as the `reading` of a calculated line. It starts with `=` only for `simplify`, because a matrix doesn't equal its determinant, and x² doesn't equal its derivative. It starts with `\approx` for an area that has a value but no exact form. `null` when there is nothing to write, such as no solution |
+| `latex` | The exact answer, ready to save as the `reading` of a calculated line. It starts with `=` only for `simplify`, because a matrix doesn't equal its determinant, and x² doesn't equal its derivative. It starts with `\approx` for an area that has a value but no exact form, and a solution without a usable exact form is written `x\approx…`. `null` when there is nothing to write, such as no solution |
 | `decimal` | What to show when the writer taps. Starts with `\approx` if rounded to ten digits. `null` if the answer is whole, has letters, or is too extreme to work out |
 | `assuming` | What must be true for the answer to hold, such as `x-1\ne0` after canceling x-1, or `x>0` for the derivative of ln(x). Leave it off the saved line when it's empty, because the line format rejects an empty list |
-| `outcome` | For `solve`: `one`, `none` or `infinite` |
+| `outcome` | For `solve`: `one`, `several`, `none` or `infinite`. Several solutions are written with `\lor` between them, smallest first if they are all numbers |
+| `reason` | Only there when `outcome` is `none` because no real number works, as in x²+1=0. Then it is `not-real`, and the app should say "no real solutions" |
 | `unknowns`, `free` | For `solve`: the letters solved for, and those that can be anything |
 
 `solve` picks the unknowns itself, because Nibla never asks the writer to define a letter. If any of u to z appear without being given a number, those are the unknowns and other letters are fixed numbers, as in kx+y=1. Otherwise every letter is an unknown. A line such as k=2, or b=k+1 after it, gives a letter its number for the other lines. For a single equation, `variable` overrides this.
@@ -47,12 +51,12 @@ When there is no answer, you get `problem`, the `line` it is on, and usually `at
 | --- | --- | --- |
 | `ambiguous` | People read this in two ways | `6/2(1+2)`, `2\frac{1}{2}`, `x^10`, `f(x)`, `2.5e-3`. Also `AB-BA` and solving `Ax=b`, which are different for matrices |
 | `unreadable` | Unfinished or misplaced symbols | `2+` |
-| `unsupported` | Real math that Nibla can't do yet | `\sqrt{x}`, `i`, or an integral it can't find or can't check |
+| `unsupported` | Real math that Nibla can't do yet | `\sqrt{x}`, `i`, `x^{5}-x-1=0`, or an integral it can't find or can't check |
 | `undefined` | It has no value | `\frac{1}{0}`, `0^{0}`, 1/x from -1 to 1 |
 | `not-real` | Only complex numbers would answer it | `\sqrt{-4}` |
 | `too-big` | Too large to write out or work through | `9^{9^{9}}` |
 | `not-an-expression`, `not-an-equation` | The wrong kind of line for what was asked | `simplify` on `x=2` |
-| `not-linear` | A system that isn't made of linear equations | `x^{2}=4` |
+| `not-linear` | A system that isn't made of linear equations, or an unknown under a division | `xy=1`, `\frac{2}{x}=4` |
 | `not-a-matrix` | A number where a matrix is needed | `determinant` on `3` |
 | `sizes` | The matrices don't fit together | A 2×2 plus a 1×2 |
 | `no-inverse` | The determinant is 0 | |
@@ -64,9 +68,27 @@ When there is no answer, you get `problem`, the `line` it is on, and usually `at
 1. `read.mjs` turns LaTeX into a tree, and refuses anything unclear.
 2. `evaluate.mjs` works the tree out exactly, using `value.mjs` for numbers and `matrix.mjs` for matrices.
 3. `linear.mjs` reduces systems and matrices row by row.
-4. `write.mjs` turns the result back into LaTeX, and `decimal.mjs` makes the decimal.
+4. `roots.mjs` solves polynomial equations.
+5. `write.mjs` turns the result back into LaTeX, and `decimal.mjs` makes the decimal.
 
 An exact value is one sum divided by another, where each sum is made of letters, π, e and roots such as √2. `polynomial.mjs` keeps every root in its simplest form. In that form a number is zero only if nothing is left of it, so the engine knows for certain whether a pivot is zero. The one thing it takes on trust is that π and e are unrelated, which nobody has proved.
+
+## Polynomial equations
+
+`roots.mjs` solves one equation in one unknown. Only real solutions count.
+
+| Equation | Answer |
+| --- | --- |
+| Quadratic | Always exact. With letters, as in ax²+bx+c=0, `assuming` says what they need: `a\ne0` and `b^{2}-4ac\ge0` |
+| (x-h)ⁿ=k | One exact root, such as `x=1+\sqrt[3]{2}` |
+| Cubic with fractions as coefficients | Exact if it has a fraction as a solution, or if the cubic formula gives cube roots of fractions. Otherwise ten digits, marked `\approx` |
+| Higher powers with fractions as coefficients | Solved if they split into the kinds above, or if only every second (or third…) power is there, as in x⁴-10x²+1=0. Otherwise `unsupported` |
+
+- Every exact solution is put back into the equation, and must make it exactly true.
+- Sturm's theorem counts the real solutions, so none can be missed. The same count proves every digit of a rounded solution.
+- Splitting a higher power uses ordinary decimals to guess a factor, but only exact division accepts it.
+
+Not there yet: an unknown under a division or in a root, letters in a cubic that isn't one of the easy kinds, other irrational coefficients in cubics, and polynomials of degree above 10 that need splitting.
 
 ## Calculus
 

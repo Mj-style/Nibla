@@ -146,7 +146,7 @@ test('treats other letters as fixed numbers, and says when that matters', () => 
   assert.deepEqual(solve(['I_1+I_2=3', 'I_1-I_2=1']).unknowns, ['I_{1}', 'I_{2}']);
 });
 test('refuses what is not linear', () => {
-  for (const latex of ['x^{2}=4', 'xy=1', '\\frac{2}{x}=4', '\\frac{x}{x}+y=2']) assert.equal(solve(latex).problem, 'not-linear', latex);
+  for (const latex of ['xy=1', '\\frac{2}{x}=4', '\\frac{x}{x}+y=2']) assert.equal(solve(latex).problem, 'not-linear', latex);
   assert.equal(solve(['x+y=1', 'x^{2}=1']).line, 1);
   assert.equal(solve('x<3').problem, 'unsupported');
   assert.equal(solve('2=2').problem, 'nothing-to-solve');
