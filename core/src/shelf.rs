@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::ink::is_color;
 use crate::order::Order;
-use crate::page::{Page, Place, now};
+use crate::page::{LARGEST_NUMBER, Page, Place, now};
 use crate::store::{Store, insert_page};
 use crate::{Error, Library, Result};
 
@@ -132,11 +132,18 @@ impl Library {
     }
 }
 
-const LISTING: &str = "
-    SELECT s.id, s.kind, s.name, s.color, p.id, s.created, s.deleted,
-        max(s.changed, coalesce((SELECT max(changed) FROM page WHERE notebook = s.num AND deleted IS NULL), 0)),
-        (SELECT count(*) FROM page WHERE notebook = s.num AND deleted IS NULL)
-    FROM shelf s LEFT JOIN shelf p ON p.num = s.parent";
+/// The value of `Listing::changed`, in a query that calls the shelf `s`.
+const SHOWN_CHANGED: &str =
+    "max(s.changed, coalesce((SELECT max(changed) FROM page WHERE notebook = s.num AND deleted IS NULL), 0))";
+
+/// The start of every query that reads listings.
+fn listing_sql() -> String {
+    format!(
+        "SELECT s.id, s.kind, s.name, s.color, p.id, s.created, s.deleted, {SHOWN_CHANGED},
+            (SELECT count(*) FROM page WHERE notebook = s.num AND deleted IS NULL)
+        FROM shelf s LEFT JOIN shelf p ON p.num = s.parent"
+    )
+}
 
 fn read_listing(row: &Row) -> rusqlite::Result<Listing> {
     let time = |i| row.get::<_, i64>(i).map(|time| time as u64);
@@ -161,20 +168,24 @@ impl Store {
     fn contents(&self, folder: Option<Uuid>) -> Result<Vec<Listing>> {
         let tx = self.db.unchecked_transaction()?;
         let folder = folder.map(|id| live(&tx, id, Some(Kind::Folder))).transpose()?;
-        let sql = format!("{LISTING} WHERE s.parent IS ?1 AND s.deleted IS NULL ORDER BY s.name COLLATE NOCASE, s.num");
+        let sql = format!(
+            "{} WHERE s.parent IS ?1 AND s.deleted IS NULL ORDER BY s.name COLLATE NOCASE, s.num",
+            listing_sql()
+        );
         let mut rows = tx.prepare_cached(&sql)?;
         Ok(rows.query_map([folder], read_listing)?.collect::<rusqlite::Result<_>>()?)
     }
 
     fn listing(&self, id: Uuid) -> Result<Listing> {
-        let mut find = self.db.prepare_cached(&format!("{LISTING} WHERE s.id = ?1"))?;
+        let mut find = self.db.prepare_cached(&format!("{} WHERE s.id = ?1", listing_sql()))?;
         find.query_row([id], read_listing).optional()?.ok_or(Error::NotInLibrary(id))
     }
 
     fn deleted(&self) -> Result<Vec<Listing>> {
-        let mut rows = self
-            .db
-            .prepare_cached(&format!("{LISTING} WHERE s.deleted IS NOT NULL ORDER BY s.deleted DESC, s.num DESC"))?;
+        let mut rows = self.db.prepare_cached(&format!(
+            "{} WHERE s.deleted IS NOT NULL ORDER BY s.deleted DESC, s.num DESC",
+            listing_sql()
+        ))?;
         Ok(rows.query_map([], read_listing)?.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -202,18 +213,25 @@ impl Store {
 
     fn rename(&mut self, id: Uuid, name: &str) -> Result<()> {
         check_name(name)?;
-        self.set(id, "UPDATE shelf SET name = ?2, changed = max(changed, ?3) WHERE num = ?1", Some(name))
+        self.set(id, "UPDATE shelf SET name = ?2 WHERE num = ?1", Some(name))
     }
 
     fn recolor(&mut self, id: Uuid, color: Option<&str>) -> Result<()> {
         check_color(color)?;
-        self.set(id, "UPDATE shelf SET color = ?2, changed = max(changed, ?3) WHERE num = ?1", color)
+        self.set(id, "UPDATE shelf SET color = ?2 WHERE num = ?1", color)
     }
 
     fn set(&mut self, id: Uuid, sql: &str, value: Option<&str>) -> Result<()> {
         let tx = self.begin()?;
         let num = live(&tx, id, None)?;
-        tx.execute(sql, params![num, value, now() as i64])?;
+        tx.execute(sql, params![num, value])?;
+        // The device's clock may have been set back, but the listing must still show a
+        // later time. It shows the newest page's time if that is larger, so go past both.
+        // It stops at the largest number the format allows, which no real clock reaches.
+        let shown: i64 =
+            tx.query_row(&format!("SELECT {SHOWN_CHANGED} FROM shelf s WHERE s.num = ?1"), [num], |row| row.get(0))?;
+        let changed = (shown + 1).max(now() as i64).min(LARGEST_NUMBER as i64);
+        tx.execute("UPDATE shelf SET changed = ?2 WHERE num = ?1", params![num, changed])?;
         Ok(tx.commit()?)
     }
 
