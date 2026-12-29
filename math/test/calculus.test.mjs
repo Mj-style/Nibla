@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { calculate } from '../src/calculate.mjs';
@@ -8,6 +8,8 @@ import { workOut } from '../src/calculus/numbers.mjs';
 import { differentiate } from '../src/calculus/differentiate.mjs';
 import { areaUnder } from '../src/calculus/quadrature.mjs';
 import { checkArea, checkEqual } from '../src/calculus/check.mjs';
+import * as clock from '../src/calculus/clock.mjs';
+import { write } from '../src/calculus/write.mjs';
 
 const ask = (latex, asked = 'simplify', variable) => calculate({ lines: [latex], asked, variable });
 const tree = (latex) => read(latex, { calculus: true })[0].sides[0];
@@ -272,6 +274,88 @@ test('gives a decimal only when it is sure of it', () => {
 test('leaves the new symbols to the calculator', () => {
   // The step checker reads this way, and must stay unsure about them.
   for (const latex of ['\\sin(x)', '\\int x\\,dx', '\\frac{d}{dx}x']) assert.equal(attempt(() => read(latex)).problem, 'unsupported', latex);
+});
+
+// ---- The time limit ----
+
+/** Something written inside itself: 1/(1+1/(1+x)) for \\frac{1}{1+@} two deep, where @ is the inside. */
+function nested(outer, depth) {
+  let latex = 'x';
+  for (let i = 0; i < depth; i++) {
+    latex = outer.replace('@', latex);
+  }
+  return latex;
+}
+/**
+ * Asks, and fails if neither an answer nor a problem comes in time. The limit is 5 seconds, and the rest is
+ * room for the last bit of work. It counts processor time, because waiting on a busy computer isn't our work.
+ */
+function answersInTime(latex, asked) {
+  const start = process.cpuUsage();
+  const result = ask(latex, asked);
+  const used = process.cpuUsage(start);
+  const seconds = (used.user + used.system) / 1000000;
+  assert.ok(result.latex || result.problem, latex);
+  assert.ok(seconds < 6.5, `took ${seconds} s of processor time`);
+  return result;
+}
+
+const fraction = '\\frac{1}{1+@}';
+const square = '(@+1)^2';
+for (const depth of [10, 30, 50, 200]) {
+  test(`stops on time: a derivative nested ${depth} deep`, () => {
+    const result = answersInTime(nested(fraction, depth), 'differentiate');
+    if (depth === 10) {
+      assert.equal(result.latex, '\\frac{1}{3025x^{2}+9790x+7921}');
+    }
+    if (depth === 200) {
+      assert.equal(result.problem, 'too-big');
+    }
+  });
+}
+const deep = nested(fraction, 50);
+for (const [title, latex, asked] of [
+  ['an integral', deep, 'integrate'],
+  ['an area', `\\int_0^1${deep}dx`, 'simplify'],
+  ['a derivative inside a line', `1+\\frac{d}{dx}${deep}`, 'simplify'],
+  ['the limit of an integral', `\\frac{d}{dx}\\int_0^{${deep}}\\cos(t)dt`, 'simplify'],
+  ['fractions inside a root', `\\sqrt{${deep}}`, 'differentiate'],
+  ['roots', nested('\\sqrt{1+@}', 50), 'differentiate'],
+]) {
+  test(`stops on time: ${title}, nested 50 deep`, () => {
+    answersInTime(latex, asked);
+  });
+}
+
+test('refuses squares that Compute Engine would work on for too long', () => {
+  for (const latex of [nested(square, 6), nested(square, 7), nested(square, 8), `\\frac{x}{${nested(square, 6)}}`, `\\sin(${nested(square, 7)})`, nested('(@+a)^2', 6)]) {
+    assert.equal(answersInTime(latex, 'differentiate').problem, 'too-big', latex);
+  }
+  assert.equal(answersInTime(`\\int_0^1${nested(square, 7)}dx`, 'simplify').problem, 'too-big');
+});
+test('still answers powers that are not too much', () => {
+  assert.match(ask(nested(square, 5), 'differentiate').latex, /^32x\^\{31\}\+992x/);
+  assert.equal(ask('(x+1)^{128}', 'differentiate').latex, '128(x+1)^{127}');
+  assert.equal(ask(nested('(@)^2', 7), 'differentiate').latex, '128x^{127}');
+  // Fractions and cubes aren't multiplied out, and neither is anything outside a derivative.
+  assert.ok(ask(nested('\\frac{1}{(@+1)^2}', 7), 'differentiate').latex);
+  assert.ok(ask(nested('(@+1)^3', 4), 'differentiate').latex);
+  assert.ok(ask(`${nested(square, 7)}+\\sin(x)`).latex);
+});
+
+test('writing an answer stops when the time is up', () => {
+  const answer = tree(nested(fraction, 5));
+  mock.timers.enable({ apis: ['Date'] });
+  try {
+    clock.start();
+    assert.ok(write(answer));
+    mock.timers.tick(5001);
+    assert.equal(attempt(() => write(answer)).problem, 'too-big');
+  } finally {
+    mock.timers.reset();
+    // The tests below do their own checking, and need time for it.
+    clock.start();
+  }
 });
 
 // ---- The parts that check, each tested on its own ----

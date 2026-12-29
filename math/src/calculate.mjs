@@ -11,6 +11,7 @@ import { decimal } from './decimal.mjs';
 import { rowReduce } from './linear.mjs';
 import { highestPower, solvePolynomial, writeSolution } from './roots.mjs';
 import * as m from './matrix.mjs';
+import { refuseDeepSquares } from './squares.mjs';
 import { hasCalculus, needsCalculus, pickVariable, workOutLine } from './calculus/calculus.mjs';
 
 /**
@@ -123,6 +124,7 @@ function simplify(parsed) {
 
 /** Answers a line with functions, derivatives or integrals. */
 function presentLine(tree, sign) {
+  refuseDeepSquares(tree);
   const { value, latex, approximate, decimal: close, assuming } = workOutLine(tree);
   if (value) return { ...present(value, sign, new Assumptions()), assuming };
   if (approximate) return { latex: `\\approx${approximate}`, decimal: null, assuming };
