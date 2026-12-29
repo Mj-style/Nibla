@@ -60,6 +60,31 @@ pub(crate) struct Edit {
     pub number: u64,
     pub page: Uuid,
     pub changes: Vec<Change>,
+    /// Set if this edit does nothing but replace one entry, and that entry isn't broken.
+    pub replaces: Option<Replaced>,
+}
+
+/// Which entry an edit replaces. If two of these are equal, the database accepts both
+/// edits or rejects both, as long as nothing in between touches the entry.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Replaced {
+    pub list: List,
+    pub id: Uuid,
+    /// The kind counts too, because only an item of the kind `line` may share its id.
+    pub kind: Option<String>,
+}
+
+impl Edit {
+    pub fn new(number: u64, page: Uuid, changes: Vec<Change>) -> Edit {
+        let replaces = match changes.as_slice() {
+            [Change::Replace { list, entry }] => match (entry.id(), check_stroke(entry)) {
+                (Some(id), Ok(())) => Some(Replaced { list: *list, id, kind: entry.kind().map(str::to_owned) }),
+                _ => None,
+            },
+            _ => None,
+        };
+        Edit { number, page, changes, replaces }
+    }
 }
 
 pub(crate) struct Store {
