@@ -251,6 +251,64 @@ fn broken_pages_are_refused() {
     }
 }
 
+/// Each case would open, but then every change to one of its entries would be rejected.
+#[test]
+fn a_page_whose_entries_share_an_id_is_refused() {
+    let page = blank();
+    let id = Uuid::new_v4();
+    let entry = format!(r#"{{"id":"{id}"}}"#);
+    let image = format!(r#"{{"kind":"image","id":"{id}"}}"#);
+    let drawn = format!(r#"{{"kind":"line","line":"{id}"}}"#);
+    let with = |items: &str, lines: &str, hints: &str| {
+        page.to_json()
+            .replace(r#""items":[]"#, &format!(r#""items":[{items}]"#))
+            .replace(r#""lines":[]"#, &format!(r#""lines":[{lines}]"#))
+            .replace(r#""hints":[]"#, &format!(r#""hints":[{hints}]"#))
+    };
+    for (items, lines, hints, why) in [
+        (image.as_str(), "", entry.as_str(), "items and hints"),
+        (image.as_str(), entry.as_str(), "", "items and lines"),
+        ("", entry.as_str(), entry.as_str(), "lines and hints"),
+        (image.as_str(), entry.as_str(), entry.as_str(), "items and lines"),
+        // A typed line may share its id with its line of math, but not with a hint.
+        (drawn.as_str(), "", entry.as_str(), "items and hints"),
+        (drawn.as_str(), entry.as_str(), entry.as_str(), "items and hints"),
+    ] {
+        let expected = Error::Broken(format!("{why} both hold {id}"));
+        assert_eq!(Page::parse(&with(items, lines, hints)), Err(expected));
+    }
+    let own = format!(r#"{{"id":"{}"}}"#, page.id());
+    for (items, lines, hints) in [(own.as_str(), "", ""), ("", own.as_str(), ""), ("", "", own.as_str())] {
+        let result = Page::parse(&with(items, lines, hints));
+        assert!(matches!(result, Err(Error::Broken(_))), "an entry may not have the page's own id");
+    }
+    Page::parse(&with(&drawn, &entry, "")).expect("a typed line and the item that draws it share an id");
+}
+
+#[test]
+fn every_entry_of_an_imported_page_can_be_replaced() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let examples = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../formats/examples");
+    let mut replaced = 0;
+    for file in std::fs::read_dir(examples).unwrap() {
+        let Ok(page) = Page::parse(&std::fs::read_to_string(file.unwrap().path()).unwrap()) else { continue };
+        keep(&library, &page).unwrap();
+        for list in [List::Items, List::Lines, List::Hints] {
+            for entry in page.list(list) {
+                if entry.id().is_some() {
+                    let entry = entry.with("seen", "true").unwrap();
+                    library.change(page.id(), vec![Change::Replace { list, entry }]);
+                    replaced += 1;
+                }
+            }
+        }
+    }
+    library.save().unwrap();
+    assert!(replaced >= 40, "only {replaced} entries were tried");
+    assert_eq!(library.take_rejected().len(), 0);
+}
+
 #[test]
 fn the_same_page_cannot_be_added_twice() {
     let folder = tempfile::tempdir().unwrap();

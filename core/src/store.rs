@@ -135,7 +135,7 @@ impl Store {
         let mut rows = rows.query([num])?;
         while let Some(row) = rows.next()? {
             let list: i64 = row.get(0)?;
-            let entries = lists.get_mut(list as usize).ok_or_else(|| Error::Damaged(format!("unknown list {list}")))?;
+            let entries = lists.get_mut(list as usize).ok_or_else(|| unknown_list(list))?;
             entries.push(Entry::parse(&unpack(row.get_ref(1)?.as_blob().map_err(rusqlite::Error::from)?)?)?);
         }
         Ok(Page::from_store(id, version, head, lists))
@@ -266,8 +266,8 @@ fn check_stroke(entry: &Entry) -> Result<()> {
     if entry.kind() == Some("stroke") { Stroke::from_entry(entry).map(|_| ()) } else { Ok(()) }
 }
 
-/// Looks for the id in the other lists. Nothing on a page shares an id, except a
-/// typed line and the item that draws it.
+/// Looks for the id in the other lists. `Page::parse` follows the same rule, so any
+/// page that can be imported can also be changed.
 fn check_id_is_free(db: &Connection, page: i64, list: List, entry: &Entry, id: Uuid) -> Result<()> {
     let page_id: Uuid = db.prepare_cached("SELECT id FROM page WHERE num = ?1")?.query_row([page], |row| row.get(0))?;
     if id == page_id {
@@ -276,19 +276,18 @@ fn check_id_is_free(db: &Connection, page: i64, list: List, entry: &Entry, id: U
     let mut find = db.prepare_cached("SELECT list, body FROM entry WHERE page = ?1 AND id = ?2 AND list <> ?3")?;
     let mut rows = find.query(params![page, id, list as i64])?;
     while let Some(row) = rows.next()? {
-        let other_list: i64 = row.get(0)?;
+        let number: i64 = row.get(0)?;
+        let other_list = List::ALL.get(number as usize).ok_or_else(|| unknown_list(number))?;
         let other = Entry::parse(&unpack(&row.get::<_, Vec<u8>>(1)?)?)?;
-        let pair = |item: &Entry, other: i64, wanted: List| item.kind() == Some("line") && other == wanted as i64;
-        let drawn = match list {
-            List::Items => pair(entry, other_list, List::Lines),
-            List::Lines => pair(&other, other_list, List::Items),
-            List::Hints => false,
-        };
-        if !drawn {
+        if !page::may_share_id((list, entry), (*other_list, &other)) {
             return Err(Error::EntryExists(id));
         }
     }
     Ok(())
+}
+
+fn unknown_list(number: i64) -> Error {
+    Error::Damaged(format!("unknown list {number}"))
 }
 
 fn insert(db: &Connection, page: i64, list: List, place: i64, entry: &Entry) -> Result<()> {
@@ -315,6 +314,7 @@ fn unpack(packed: &[u8]) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Library;
 
     #[test]
     fn the_settings_that_keep_ink_safe_are_on() {
@@ -328,6 +328,33 @@ mod tests {
         assert_eq!(number("auto_vacuum"), 2, "incremental");
         let journal: String = store.db.pragma_query_value(None, "journal_mode", |row| row.get(0)).unwrap();
         assert_eq!(journal, "wal");
+    }
+
+    /// Before `Page::parse` refused shared ids, such a page could be stored.
+    #[test]
+    fn a_stored_page_whose_entries_share_an_id_still_opens() {
+        let folder = tempfile::tempdir().unwrap();
+        let library = Library::open(folder.path()).unwrap();
+        let mut page = Page::blank("null", "{}").unwrap();
+        let id = Uuid::new_v4();
+        for list in List::ALL {
+            page.lists[list as usize].push(Entry::parse(&format!(r#"{{"id":"{id}"}}"#)).unwrap());
+        }
+        library.new_notebook("Old", None, None, std::slice::from_ref(&page)).unwrap();
+        drop(library);
+
+        let library = Library::open(folder.path()).unwrap();
+        assert_eq!(library.page(page.id()).unwrap(), page);
+        // Taking the extra entries away puts the page right.
+        for list in [List::Lines, List::Hints] {
+            library.change(page.id(), vec![Change::Remove { list, id }]);
+        }
+        let entry = Entry::parse(&format!(r#"{{"id":"{id}","new":true}}"#)).unwrap();
+        library.change(page.id(), vec![Change::Replace { list: List::Items, entry: entry.clone() }]);
+        let mended = library.page(page.id()).unwrap();
+        assert!(library.take_rejected().is_empty());
+        assert_eq!(mended.list(List::Items), [entry]);
+        Page::parse(&mended.to_json()).unwrap();
     }
 
     #[test]
