@@ -9,15 +9,45 @@ const engine = new ComputeEngine();
 engine.precision = 100;
 engine.tolerance = 1e-60;
 
-const notYet = /\\partial|\\int|\\iint|\\oint|\\lim|'|\\nabla|\\approx|\\times/;
+const notYet = /\\partial|\\over(?![a-zA-Z])|\\int|\\iint|\\oint|\\lim|'|\\nabla|\\approx|\\times/;
 const functions = new Set(['f', 'g', 'h', 'y', 'F', 'G', 'H']);
 
-const greek = /^\\(?:alpha|beta|gamma|delta|theta|lambda|mu|omega|rho|sigma|tau|phi|psi)$/;
+/**
+ * Every Greek letter the math reader knows (`greek` in math/src/read.mjs), and a few more. A test compares the
+ * two. \pi isn't here, because d\pi is a circle's edge.
+ */
+export const greek =
+  /^\\(?:var[a-zA-Z]+|alpha|beta|gamma|delta|epsilon|zeta|eta|theta|iota|kappa|lambda|mu|nu|xi|omicron|rho|sigma|tau|upsilon|phi|chi|psi|omega|Gamma|Delta|Theta|Lambda|Xi|Pi|Sigma|Upsilon|Phi|Psi|Omega|ell|hbar)$/;
 
-/** The symbols of a line, without spaces and \left and \right. \mathrm{d} and \differentialD are a d. */
+const space = /^(?:\s|~|\\[,:;!> ]|\\(?:left|right|q?quad|(?:thin|med|thick)space|(?:display|text)style|[bB]igg?[lr]?))$/;
+const fonts = 'mathrm|mathit|mathbf|mathsf|mathnormal|text|textrm|textit|operatorname|boldsymbol|bm|rm|it';
+
+/** The symbols of a line, without spaces, fonts and \left and \right. \mathrm{d}, {d} and \differentialD are a d. */
 function symbolsOf(latex) {
-  const plainD = latex.replace(/\\mathrm\s*\{\s*d\s*\}|\\differentialD(?![a-zA-Z])/g, ' d ');
-  return tokens(plainD).filter((token) => !/^(?:\s|\\[,:;! ]|\\left|\\right)$/.test(token));
+  const plainD = latex.replace(new RegExp(`\\\\(?:${fonts})\\s*\\{\\s*d\\s*\\}|\\\\differentialD(?![a-zA-Z])`, 'g'), ' d ');
+  const plainText = plainD.replace(new RegExp(`\\\\(?:${fonts})(?![a-zA-Z])`, 'g'), ' ');
+  return tokens(plainText).filter((token) => !space.test(token));
+}
+
+/** The same symbols without braces, except those around a power or a subscript. */
+function withoutBraces(symbols) {
+  const found = [];
+  const kept = [];
+  for (let i = 0; i < symbols.length; i++) {
+    if (symbols[i] === '{') {
+      kept.push(/^[_^]$/.test(symbols[i - 1] ?? ''));
+      if (kept.at(-1)) {
+        found.push('{');
+      }
+    } else if (symbols[i] === '}') {
+      if (kept.pop()) {
+        found.push('}');
+      }
+    } else {
+      found.push(symbols[i]);
+    }
+  }
+  return found;
 }
 
 /** Where the power after a d ends, so that d^{2}y is read like dy. Without a power, that is right after the d. */
@@ -31,12 +61,16 @@ function afterPower(symbols, at) {
   return at + 2;
 }
 
-/** Whether a small change, such as dx, d\lambda, d^{2}y or d(x^{2}), is somewhere in these symbols. */
+/**
+ * Whether a small change, such as dx, d\lambda, d^{2}y or d(x^{2}), is somewhere in these symbols, which have no
+ * braces. Any d counts, unless it ends there or a sign, a number, a subscript or another power comes after it.
+ */
 function hasChange(symbols) {
+  const notChanged = /^(?:[-+*\/=<>,_^\d.)\]]|\\(?:cdot|div|pm|leq?|geq?|neq?|lor|\\|\}))$/;
   for (let i = 0; i < symbols.length; i++) {
     if (symbols[i] === 'd') {
-      const next = symbols[afterPower(symbols, i + 1)] ?? '';
-      if (/^[a-zA-Z([]$/.test(next) || greek.test(next)) {
+      const next = symbols[afterPower(symbols, i + 1)];
+      if (next !== undefined && !notChanged.test(next)) {
         return true;
       }
     }
@@ -90,27 +124,35 @@ function besideSlash(symbols, slash, direction) {
  *
  * A d is often just a letter, for a distance or a difference: \frac{d}{4} is a quarter of it. The checker
  * reads dx as a small change everywhere, but d(x+1) and d^{2}x are products. Those are a derivative only
- * in a fraction with a d above and a small change below, as in \frac{d}{d(x^{2})}.
+ * in a fraction with a d first or a small change above, and a small change below, as in \frac{d}{d(x^{2})}.
+ * If in doubt the answer is yes: a good hint that is refused does no harm, but a false one that passes does.
  */
 function hasDerivative(latex) {
   const symbols = symbolsOf(latex);
   for (let i = 0; i < symbols.length; i++) {
-    if (symbols[i] === 'd' && /^(?:[a-zA-Z]|\\(?:theta|phi|rho|tau))$/.test(symbols[i + 1] ?? '')) {
-      return true;
+    if (symbols[i] === 'd') {
+      let next = i + 1;
+      // d{x} and d{}x are dx too.
+      while (symbols[next] === '{' || (symbols[next] === '}' && symbols[next - 1] === '{')) {
+        next += 1;
+      }
+      if (/^[a-zA-Z]$/.test(symbols[next] ?? '') || greek.test(symbols[next] ?? '')) {
+        return true;
+      }
     }
     let above = null;
     let below = null;
-    if (/^\\[dt]?frac$/.test(symbols[i])) {
+    if (/^\\[a-z]*frac$/.test(symbols[i])) {
       above = partFrom(symbols, i + 1);
       below = partFrom(symbols, i + 1 + above.length);
-    } else if (symbols[i] === '/') {
+    } else if (/^(?:\/|\\div)$/.test(symbols[i])) {
       above = besideSlash(symbols, i, -1);
       below = besideSlash(symbols, i, 1);
     }
-    if (above && hasChange(below)) {
-      // Nothing but a d, perhaps with a power.
-      const onlyD = /^\{?d(?:\^(?:\d|\{\d\}))?\}?$/.test(above.join(''));
-      if (onlyD || hasChange(above)) {
+    if (above && hasChange(withoutBraces(below))) {
+      const top = withoutBraces(above);
+      const startsWithD = /^[-+([]*d/.test(top.join(''));
+      if (startsWithD || hasChange(top)) {
         return true;
       }
     }

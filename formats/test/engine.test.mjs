@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { ComputeEngine } from '@cortex-js/compute-engine';
-import { proofProblems } from '../proof.mjs';
+import { greek, proofProblems } from '../proof.mjs';
 
 const read = (name) => JSON.parse(readFileSync(new URL(`../examples/${name}.json`, import.meta.url), 'utf8'));
 const engine = new ComputeEngine();
@@ -143,6 +143,12 @@ const derivatives = [
   '\\frac{d}{dx}x^{2}', '\\frac{d}{dx}\\left[x^{2}\\right]', '\\dfrac{d}{dx}x^{2}', '\\frac{ d }{ d x }x^{2}', '\\frac d{dx}x^{2}', '\\frac{dy}{dx}', '\\frac{d\\,y}{d\\,x}',
   '\\frac{d^{2}y}{dx^{2}}', '\\frac{d^2}{dx^2}x', '\\frac{\\mathrm{d}}{\\mathrm{d}x}x', '\\frac{\\differentialD y}{\\differentialD x}', '\\frac{d}{d\\theta}x', '\\frac{d}{d\\lambda}x',
   '\\frac{d\\lambda}{d\\mu}', '\\frac{d}{d(x^{2})}x', '\\frac{d\\left(x^{2}\\right)}{d\\left(x\\right)}', 'dy/dx', 'd/d\\lambda', 'd(x^{2}+1)/d\\lambda', 'x(d\\mu/d\\lambda+1)', '\\frac{dy}{y}', 'x\\,dx', 'x d x', '\\frac{1}{\\frac{d}{dx}x}', '\\frac{\\partial y}{\\partial x}',
+  // Braces, spaces, fonts, subscripts and other kinds of fraction change nothing.
+  '\\frac{d}{d{x}}x^{2}', '\\frac{{d}}{{d}x}x^{2}', '\\frac{d}{{dx}}x', '\\frac{d}{d{}x}x', '\\frac{d{y}}{d{x}}', '\\frac{d}{d~x}x', '\\frac{d}{d\\;x}x', '\\frac{d}{d\\quad x}x',
+  '\\frac{d}{d{\\epsilon}}x', '\\frac{d}{d\\,\\nu}x', '\\frac{\\mathrm d}{\\mathrm d x}x', '\\frac{\\mathrm{d}y}{\\mathrm{dx}}', '\\frac{\\text{d}}{\\text{d}\\eta}x',
+  '\\frac{d}{dx_{1}}x', '\\frac{d}{d\\epsilon_{1}}x', '\\frac{d}{d{x_{1}}}x', '\\dfrac{d}{d\\eta}x', '\\tfrac{d}{d\\nu}x', '\\cfrac{d}{d{\\nu}}x', '{d\\over d(x)}x',
+  '\\frac{d}{d\\sqrt{x}}x', '\\frac{d^{n}}{d\\left(x\\right)^{n}}x', '\\frac{(d)}{d(x)}x', '\\frac{d}{(d(x))}x', '\\frac{d(x)+1}{d(y)}', '\\frac{d}{d\\pi}x', 'd\\div d(x)', 'x\\,d\\Omega', 'x\\,d\\varepsilon',
+  '\\partial x', '\\dfrac{\\partial}{\\partial\\epsilon}x', '\\tfrac{\\partial}{\\partial x_{1}}x',
   // A plain d beside a real dx.
   '\\frac{d}{4}\\,dx', 'd+\\frac{dy}{dx}',
 ];
@@ -152,4 +158,35 @@ for (const latex of derivatives) {
     assert.match(replay([`x+y+d=${latex}`], 'x+y=d', { x: '1', y: '1', d: '1' }, [[['3', '3']]], [['2', '1']]), complaint);
     assert.match(replay(['x+y=d'], `x+y+d=${latex}`, { x: '1', y: '1', d: '2' }, [[['2', '2']]], [['4', '1']]), complaint);
   });
+}
+
+test('a derivative by any letter the math reader knows is refused, so the two lists cannot drift apart', () => {
+  const reader = readFileSync(new URL('../../math/src/read.mjs', import.meta.url), 'utf8');
+  const [, source] = reader.match(/const greek =\s*\/(.*)\/;/);
+  const readerGreek = new RegExp(source);
+  const names = [];
+  for (const word of source.match(/[a-zA-Z]+/g)) {
+    for (const name of [`\\${word}`, `\\var${word}`]) {
+      if (readerGreek.test(name)) {
+        names.push(name);
+      }
+    }
+  }
+  // Fails if the list in the reader is written in a way this test can't take apart.
+  assert.ok(names.length >= 30 && names.includes('\\epsilon') && names.includes('\\varepsilon') && names.includes('\\Omega'), names.join(' '));
+  for (const name of names) {
+    assert.match(name, greek);
+    assert.match(replay([`\\frac{d}{d${name}}${name}^{2}`], `=3${name}`, { [name]: '1', d: '1' }, [[['1']]], [['1', '3']]), /unsure for now/, name);
+    assert.match(replay([`x\\,d${name}`], '=x', { x: '1', d: '2', [name]: '1' }, [[['2']]], [['2', '1']]), /unsure for now/, name);
+  }
+});
+
+// Still products: the diameter times pi, and a d with only numbers or a times sign after it.
+const plainD = [
+  [['d\\pi'], '=2\\pi', { d: '3' }, /loses d/],
+  [['\\frac{2}{d}x'], '=2xd', { d: '2', x: '1' }, /^$/, [[['1']]], [['1', '4']]],
+  [['\\frac{x}{d}+\\frac{d}{x}'], '=\\frac{x+d}{d+x}', { d: '2', x: '1' }, /^$/, [[['\\frac{5}{2}']]], [['\\frac{5}{2}', '1']]],
+];
+for (const [from, to, values, complaint, fromWorked = [[['3\\pi']]], toWorked = [['3\\pi', '2\\pi']]] of plainD) {
+  test(`${from[0]} is a product`, () => assert.match(replay(from, to, values, fromWorked, toWorked), complaint));
 }
