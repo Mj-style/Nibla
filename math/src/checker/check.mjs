@@ -13,28 +13,64 @@ import { cannotJudge, looksDeliberate, looksNew, rightSomewhere } from './quiet.
 export { checkLine } from './page.mjs';
 export const checker = { name: 'nibla-steps', version: '1' };
 
+/** Thrown when a hint could never get an id. The app is set up wrongly, and must pass `newId`. */
+export class MissingIdError extends Error {
+  constructor() {
+    super('The step checker needs a way to make ids. There is no crypto.randomUUID here, so pass a function as newId.');
+    this.name = 'MissingIdError';
+  }
+}
+
+/** The function that makes a hint's id: the caller's own, or else the random one that comes with JavaScript. */
+export function idMaker({ newId } = {}) {
+  if (typeof newId === 'function') {
+    return newId;
+  }
+  if (newId === undefined && typeof globalThis.crypto?.randomUUID === 'function') {
+    return () => globalThis.crypto.randomUUID();
+  }
+  throw new MissingIdError();
+}
+
 /**
  * Checks a step in the shared format. Gives { verdict } or, for a slip, { verdict, hint }.
  *
  * `newId` makes the hint's id. Pass one where there is no crypto.randomUUID, as in an iPad's JavaScript.
+ * Without either, this throws a MissingIdError at once, whatever the step is. Otherwise every slip
+ * would quietly turn into `unsure`, and nobody would notice.
+ *
  * A bug in here must never stop the writer, so an unexpected error gives `unsure` and goes to `onError`.
+ * An error thrown by `newId` or `onError` is the caller's own, so it goes back to the caller.
+ *
+ * `explainSteps` limits the work spent on saying what went wrong.
  */
-export function check(step, { newId = () => globalThis.crypto.randomUUID(), onError = () => {} } = {}) {
+export function check(step, options = {}) {
+  const newId = idMaker(options);
+  const { onError = () => {}, explainSteps } = options;
+  let answer;
   try {
-    const decision = attempt(() => decide(step));
-    if (decision.verdict !== 'slip') return { verdict: decision.verdict ?? 'unsure' };
-    const holds = (other) => attempt(() => decide(other, true), 40000).verdict === 'holds';
-    const cause = explain(decision, step, {
-      newLineWorks: (latex) => holds({ ...step, to: { ...step.to, latex } }),
-      oldLineWorks: (latex) => holds({ ...step, from: [{ ...step.from[0], latex }] }),
-    });
-    if (looksNew(decision.work, cause)) return { verdict: 'unsure' };
-    const { reason, size, parts, fix } = cause;
-    return { verdict: 'slip', hint: { id: newId(), step, reason, size, parts, proof: decision.proof, ...(fix && { fix }), checker } };
+    answer = judge(step, explainSteps);
   } catch (error) {
     onError(error);
     return { verdict: 'unsure' };
   }
+  if (answer.verdict !== 'slip') return answer;
+  return { verdict: 'slip', hint: { id: newId(), ...answer.hint } };
+}
+
+/** The same answer as `check` gives, but a hint has no id yet. */
+function judge(step, explainSteps) {
+  const decision = attempt(() => decide(step));
+  if (decision.verdict !== 'slip') return { verdict: decision.verdict ?? 'unsure' };
+  const holds = (other) => attempt(() => decide(other, true), 40000).verdict === 'holds';
+  const tests = {
+    newLineWorks: (latex) => holds({ ...step, to: { ...step.to, latex } }),
+    oldLineWorks: (latex) => holds({ ...step, from: [{ ...step.from[0], latex }] }),
+  };
+  const cause = explain(decision, step, tests, explainSteps);
+  if (looksNew(decision.work, cause)) return { verdict: 'unsure' };
+  const { reason, size, parts, fix } = cause;
+  return { verdict: 'slip', hint: { step, reason, ...(size && { size }), parts, proof: decision.proof, ...(fix && { fix }), checker } };
 }
 
 function decide(step, onlyProveRight = false) {

@@ -15,6 +15,7 @@ export const bits = (n) => abs(n).toString(16).length * 4;
 // takes a few millionths of a second, and work on long numbers counts as many steps.
 let left = 0;
 export const allow = (steps) => (left = steps);
+export const stepsLeft = () => left;
 export function spend(steps) {
   left -= steps;
   if (left < 0) throw new Problem('too-big', 'too much work');

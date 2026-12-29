@@ -1,13 +1,15 @@
 // Finds the step that ends at one line of a page, and checks it.
 import { definedName, isStatement, tokens } from '../../../formats/latex.mjs';
 import { attempt } from '../attempt.mjs';
-import { check } from './check.mjs';
+import { check, idMaker } from './check.mjs';
 import { readLine } from './line.mjs';
 
 const unsure = { verdict: 'unsure' };
 
 /** Checks one line of a page in the shared format against the lines it follows. */
 export function checkLine(page, id, options) {
+  // Without a way to make ids this throws, even if there is nothing to check at this line.
+  idMaker(options);
   const step = stepTo(page, id);
   if (!step) return unsure;
   const answer = check(step, options);
