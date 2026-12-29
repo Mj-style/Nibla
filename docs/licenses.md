@@ -22,6 +22,8 @@ Check and record a license here before adding any code, model or dataset.
 | Handy | Ideas for lecture recording, no code used yet | MIT | Checked in its repository, 2026-12-27 |
 | MathWriting | Not used | Non-commercial | Ruled out |
 | CROHME | Not used | CC BY-NC-SA 3.0 | Ruled out |
+| [UJI Pen Characters, version 2](https://archive.ics.uci.edu/dataset/177), by F. Prat, M. Castro, D. Llorens, A. Marzal and J. Vilar | Training our own handwriting reader: 11,640 letters, digits and signs | CC BY 4.0 | Checked on its page, 2026-12-29. The app must credit it and link the license. Never committed |
+| [HWRT database of handwritten symbols](https://zenodo.org/records/50022), by Martin Thoma | Training our own handwriting reader: 168,233 drawings of 369 symbols. About 91% come from [Detexify](https://github.com/kirel/detexify-data) | ODbL 1.0 | Checked on its page, 2026-12-29. Commercial use is allowed. The app must say where the data came from. **Not settled:** whether the rule to share changed data under the same license reaches a reader trained on it. Ask a lawyer before the app ships. Never committed |
 | ajv 8.21.0 | Checks the shared formats in tests only | MIT, with one BSD-3-Clause part (fast-uri) | Checked in the installed packages, 2026-12-27 |
 | rusqlite 0.44.0, with libsqlite3-sys 0.41.0 | Talks to the database | MIT | Checked in the crates, 2026-12-27 |
 | SQLite (inside libsqlite3-sys) | The database | Public domain | Stated in its source code, 2026-12-27 |

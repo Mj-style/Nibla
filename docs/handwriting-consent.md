@@ -1,5 +1,7 @@
 # Nibla handwriting consent form
 
+> **Draft. Not yet checked by a lawyer.**
+
 Nibla is a free, open-source math notes app run by MananJ, a student. We need real handwriting to test and improve how well it reads math. Taking part is your choice, and nothing happens if you say no or stop.
 
 ## What we keep
