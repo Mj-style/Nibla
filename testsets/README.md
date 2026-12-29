@@ -2,7 +2,7 @@
 
 What Nibla's versions are tested on. Each `.jsonl` file holds one JSON record per line, and all the math is LaTeX in the [shared line format](../formats/README.md).
 
-A program made everything here except `student-habits`, so it only has the kinds of mistake we thought of. It doesn't replace real homework (version 14) or real handwriting (versions 13, 26 and 48).
+A program made everything here except `student-habits`, which an AI agent wrote. So it only has the kinds of mistake we thought of and the habits an AI knows of. It doesn't replace real homework (version 14) or real handwriting (versions 13, 26 and 48).
 
 ## Steps
 
@@ -38,7 +38,7 @@ Three more files:
 - **`reason`** is the code from the shared hint format. **`mistake`** says more exactly what went wrong.
 - **`proof`** is numbers that show the slip, in the shared format. Other numbers can be just as good. `formats/proof.mjs` turns down derivatives and integrals for now, so versions 33 and 34 have to extend it. Some calculus, matrix and unit slips can't be shown that way, so they have `evidence` instead, such as two slopes that differ or a missing + C.
 - **`fix`** is one right version of the line.
-- **`rule`** says what "correct" means for that step. `tools/prover.py` has the exact test for each rule.
+- **`rule`** says what "correct" means for that step. `tools/prover.py` has the exact test for each rule, and `tools/student_habits.py` has those for `student-habits`.
 - **`note`** is the row operation written beside the matrix.
 - **`adds_solutions`** marks correct steps whose second line has solutions the first doesn't, such as after squaring both sides.
 
@@ -54,11 +54,15 @@ Three more files:
 
 ### In `student-habits`
 
-An AI agent wrote these steps one by one, from general knowledge of how students write. They aren't copied from real homework. `tools/student_habits.py` proves each one with SymPy, and has a note on where the idea for each `habit` comes from.
+An AI agent wrote these steps one by one, from general knowledge of how students write. They aren't copied from real homework. `tools/student_habits.py` proves each one with SymPy, except the 5 that only give a new letter a meaning, and has a note on where the idea for each `habit` comes from. Words in a line aren't checked.
 
 - **`holds`** steps are proven as they stand.
-- **`unsure`** steps are right only by convention, such as an equals sign before a rounded decimal. `why` gives the reason. SymPy proves what the writer meant, given by `meant` (the full line), `when` (what the writer takes for granted) or `constant` (what the new C stands for). A line such as `\text{let }u=x+1` has the rule `definition`, so there is nothing to prove.
-- **`about`** is the part of the line above that some side work is about.
+- **`unsure`** steps are right only by convention, such as an equals sign before a rounded decimal. `why` gives the reason, and one of these says how to read the step:
+  - **`meant`** is how to read the second line: `rounded`, a missing `bracket`, a comma for `or`, `running` on, or `coefficients` named by letter. The proof works out the reading from the line itself.
+  - **`when`** is what the writer takes for granted.
+  - **`constant`** is what each new constant stands for.
+  - The rule `definition` is for a line such as `\text{let }u=x+1`. The proof only checks that the letter is new and stands for a part of the line above.
+- **`about`** is something that both the side work and the line above contain.
 - **`put_in`** is the number put in for a letter, as in f(8) after f(x).
 
 ## Problems

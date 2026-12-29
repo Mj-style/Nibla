@@ -2,9 +2,11 @@
 import copy
 import json
 import pathlib
+import re
 
 import pytest
 from check import check_record
+from student_habits import NOTATION
 
 ROOT = pathlib.Path(__file__).parent.parent
 
@@ -30,6 +32,16 @@ def spoiled(record, change):
 
 def put(key, value):
     return lambda r: r.__setitem__(key, value)
+
+
+def habit(number, to=None, **fields):
+    """A student-habits step with another second line, or with other fields. None takes a field out."""
+    def change(r):
+        r["step"]["to"]["latex"] = to or r["step"]["to"]["latex"]
+        r.update(fields)
+        for key in [k for k, v in fields.items() if v is None]:
+            del r[key]
+    return ("steps/student-habits", {"id": f"student-habits-{number:03}"}), change
 
 
 CASES = {
@@ -98,8 +110,25 @@ CASES = {
     "habit that is a slip": (("steps/student-habits", {"habit": "one-jump"}), lambda r: r["step"]["to"].__setitem__("latex", "=x^{2}+49")),
     "habit without a reason": (("steps/student-habits", {"verdict": "unsure"}), lambda r: r.pop("why")),
     "habit called proven": (("steps/student-habits", {"verdict": "unsure"}), put("verdict", "holds")),
-    "habit with the wrong meaning": (("steps/student-habits", {"habit": "constant-c", "verdict": "unsure"}), put("constant", ["5C"])),
+    "habit with the wrong meaning": (("steps/student-habits", {"habit": "constant-c", "verdict": "unsure"}), put("constant", {"C": ["5C"]})),
     "habit that loses a solution": (("steps/student-habits", {"topic": "absolute-values", "habit": "short-solutions"}), lambda r: r["step"].pop("beside")),
+    "habit with an unknown name": habit(307, habit="banana"),
+    "habit for the wrong version": habit(307, version=17),
+    "habit, side work": habit(307, r"12\cdot2=25"),
+    "habit, side work with an inequality": habit(317, "2^{2}-4(1)(7)=-24>0"),
+    "habit, running on from another number": habit(280, r"=4\cdot5=21+2=23"),
+    "habit, side work about nothing above": habit(307, about="99"),
+    "habit, side work about nothing in it": habit(307, about="7"),
+    "habit, antiderivative": habit(181, r"=\int u^{5}\,du"),
+    "habit, antiderivative without + C": habit(254, r"=\frac{(x+1)^{3}}{3}"),
+    "habit, derivative": habit(224, r"y'=(\cos(3x))(2)"),
+    "habit, rounding": habit(123, "x=2.34"),
+    "habit, new letter that isn't new": habit(148, r"\text{let }x=x^{2}"),
+    "habit, new letter for nothing above": habit(148, r"\text{let }u=x^{2}+7"),
+    "habit, case that isn't a solution": habit(484, r"x=0\lor x=5"),
+    "habit, gains a solution": habit(161, adds_solutions=None),
+    "habit, constant with an x in it": habit(225, "y=x+C", constant={"C": ["2C+x"]}),
+    "habit, condition that isn't on the page": habit(27, "x=7", when=["x>4"], why="It counts.", verdict="unsure"),
     "misread": (("steps/stay-quiet", {"topic": "misread"}), lambda r: r["symbol"].__setitem__("written", "?")),
 }
 
@@ -110,3 +139,14 @@ def test_a_wrong_record_is_reported(case):
     record = first(name, **match)
     assert complaint(record) is None
     assert complaint(spoiled(record, change))
+
+
+def test_a_habit_line_is_read_from_the_line_itself():
+    """These lines are proven through another way to write them, so changing their first number must still be noticed."""
+    steps = [r for r in load("steps/student-habits").values()
+             if "meant" in r or any(re.search(old, r["step"]["to"]["latex"]) for old, _ in NOTATION)]
+    assert len(steps) > 20
+    for record in steps:
+        latex = record["step"]["to"]["latex"]
+        raised = re.sub(r"\d+", lambda m: str(int(m[0]) + 1), latex, count=1)
+        assert complaint(spoiled(record, lambda r: r["step"]["to"].__setitem__("latex", raised))), raised

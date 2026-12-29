@@ -1,13 +1,15 @@
 """Proves the steps in steps/student-habits.jsonl with SymPy. It shares only the LaTeX reader with the other sets.
 
 Every step must be proven, or it raises Unproven. A step that is only right by convention has a
-`why`, and one of these, which is proven in place of the bare text:
+`why`, and one of these:
 
-- `meant`: the lines as the writer meant them, such as \\approx for an equals sign.
+- `meant`: which of the MEANT habits to read the second line with. The reading is always worked out
+  from the line itself, so a changed line can't pass.
 - `when`: what the writer takes for granted, such as v>0 for a speed.
-- `constant`: what the new C stands for, written with the old one.
-- `put_in`: the number put in for a letter without saying so. After f(x)=..., a line starting f(2)= does say so.
+- `constant`: what each new constant stands for, written with the old one.
 - `rule` "definition": a new letter is given a meaning, so there is nothing to prove.
+
+`put_in` is the number put in for a letter, as in f(2)= after f(x)=.
 """
 import itertools
 import random
@@ -18,8 +20,28 @@ import sympy as sp
 from reader import read, split_top, symbol
 
 RELATION = re.compile(r"=|<|>|\\leq?(?![a-zA-Z])|\\geq?(?![a-zA-Z])|\\ne(?![a-zA-Z])|\\approx(?![a-zA-Z])")
-SETS = {"<": sp.StrictLessThan, ">": sp.StrictGreaterThan, r"\le": sp.LessThan, r"\ge": sp.GreaterThan, r"\ne": sp.Ne}
-X, C = symbol("x"), symbol("C")
+COMPARE = {"<": sp.StrictLessThan, ">": sp.StrictGreaterThan, r"\le": sp.LessThan, r"\ge": sp.GreaterThan}
+X = symbol("x")
+CONSTANTS = {read(c) for c in ("C", "c", "C_{1}", "C_{2}")}
+
+# Other ways to write the same math, which the LaTeX reader doesn't know.
+NOTATION = [
+    (r"([\d.]+)\\%", r"\\frac{\1}{100}"),
+    (r"\\text\{ of \}", r"\\cdot "),
+    (r"(\d+)(\\frac\{\d+\}\{\d+\})", r"(\1+\2)"),
+    (r"\\text\{ or \}", r"\\lor "),
+    (r"\(x,y\)=\((.+),(.+)\)", r"x=\1,\\ y=\2"),
+    (r"\\in\((.+),\\infty\)", r">\1"),
+    (r"\\text\{ \(check: \}", r",\\ "),
+    (r"\\text\{ since \}.*", ""),
+]
+
+# What a line means when it is false as it stands. "running" and "coefficients" are worked out in `prove`.
+MEANT = {
+    "rounded": (r"=(?=-?[\d.]+$)", r"\\approx "),
+    "bracket": (r"-(\d+)\^", r"(-\1)^"),
+    "or": (r",\\ (?:x=)?(?=-?\d+$)", r"\\lor x="),
+}
 
 # The version each kind of math is for.
 TOPICS = {
@@ -58,6 +80,8 @@ def need(ok, message):
 
 def plain(latex):
     """Words say nothing the math doesn't, and crossed-out math still counts."""
+    for old, new in NOTATION:
+        latex = re.sub(old, new, latex)
     latex = re.sub(r"\\text\{[^}]*\}", "", latex)
     return re.sub(r"(?<![\d.])\.(\d)", r"0.\1", latex.replace(r"\cancel{", "{")).strip()
 
@@ -123,8 +147,6 @@ def signed(options):
 def zero(e):
     e = sp.sympify(e).doit()
     if e.has(sp.Abs, sp.sign):
-        if sp.simplify(e) == 0:
-            return True
         return all(zero(o[0][1]) for (o,) in signed([[("=", e, sp.S.Zero)]]))
     return any(f(e) == 0 for f in (sp.expand, sp.simplify, sp.radsimp, lambda t: sp.simplify(sp.expand_log(t, force=False)),
                                    lambda t: sp.simplify(sp.expand(t, func=True)), sp.factor))
@@ -162,18 +184,20 @@ def rounded(exact, shown, text):
     need(abs(sp.N(exact - shown, 40)) <= sp.Rational(1, 2 * 10 ** len(digits[1] or "")), f"{exact} doesn't round to {text}")
 
 
-def same_value(before, after, texts, swap):
+def same_value(before, after, line, swap):
     """An expression, carried on. More lines in `before` give letters their values."""
     a = before[0][0][-1][2]
     given = {}
-    for line in before[1:]:
-        [[(sign, name, v)]] = line
+    for value_line in before[1:]:
+        [[(sign, name, v)]] = value_line
         need(sign == "=" and name.is_Symbol, "a given value must look like a=5")
         given[name] = v
     a = a.subs(given)
     need(len(after) == 1, "more than one alternative")
-    pieces = RELATION.split(plain(texts[-1]))
-    last = a
+    pieces = RELATION.split(plain(line))
+    last, start = a, after[0][0][1]
+    if start is not None and start != before[0][0][0][1]:
+        equal(a, start)
     for k, (sign, _, b) in enumerate(after[0]):
         need(sign in (None, "=", r"\approx"), "not carried on with an equals sign")
         shown = b.subs(given)
@@ -191,17 +215,15 @@ def region(options, letter):
         part = sp.S.Reals
         for sign, a, b in option:
             if not (a - b).free_symbols:
-                truth = zero(a - b) if sign == "=" else bool(SETS[sign](a, b))
+                truth = zero(a - b) if sign == "=" else bool(COMPARE[sign](a, b))
                 part = part if truth else sp.S.EmptySet
             elif sign == "=":
                 found = sp.solveset(a - b, letter, sp.S.Reals)
                 if isinstance(found, sp.FiniteSet):  # solveset may keep a root where one side has no real value
                     found = sp.FiniteSet(*(r for r in found if None not in (value(a, {letter: r}), value(b, {letter: r}))))
                 part = part & found
-            elif sign == r"\ne":
-                part = part - sp.solveset(a - b, letter, sp.S.Reals)
             else:
-                part = part & sp.solveset(SETS[sign](a, b), letter, sp.S.Reals)
+                part = part & sp.solveset(COMPARE[sign](a, b), letter, sp.S.Reals)
         out = out | part
     return out
 
@@ -241,10 +263,7 @@ def implied(before, after, swap):
         need(all(s == "=" for s, _, _ in equations), "an inequality with several letters")
         gaps = [a - b for _, a, b in equations]
         for unknowns in itertools.combinations(sorted(letters, key=str), min(len(gaps), len(letters))):
-            try:
-                found = sp.solve(gaps, unknowns, dict=True)
-            except NotImplementedError:
-                continue
+            found = sp.solve(gaps, unknowns, dict=True)
             if not found or not all(all(zero(g.subs(f)) for g in gaps) for f in found):
                 continue
             if not all(true_at(after, f) for f in found):
@@ -269,7 +288,7 @@ def implied(before, after, swap):
 
 
 def antiderivative(before, after, swap):
-    """The slopes agree. Every + C is still there. A second line may say what u is."""
+    """The slopes agree, and there is a constant. A second line may say what u is."""
     a, u = before[0][0][-1][2], {}
     for line in before[1:]:
         [[(_, name, v)]] = line
@@ -285,7 +304,7 @@ def antiderivative(before, after, swap):
         return total + sp.diff(rest.subs(u), X)
 
     for _, _, b in after[0]:
-        need(b.has(sp.Integral) or C in b.free_symbols, "the + C is missing")
+        need(b.has(sp.Integral) or CONSTANTS & b.free_symbols, "the + C is missing")
         need(zero(slope(a) - slope(b)), "the slopes differ")
 
 
@@ -299,55 +318,83 @@ def derivative_of(before, after, swap):
 def always_true(after):
     """Side work must be true on its own."""
     for sign, a, b in after[0]:
-        need(sign == "=", "not an equation")
-        equal(a, b)
+        if sign == "=":
+            equal(a, b)
+        else:
+            need(bool(COMPARE[sign](a, b)), f"{a} {sign} {b} is false")
+
+
+def running_on(before, text):
+    """The last value of 12*2=24+1=25, if each part equals the one before it or carries on from its value."""
+    parts = text.split("=")[1:]
+    need(parts[0] in before, "it doesn't start with a part of the line above")
+    for a, b in zip(parts, parts[1:]):
+        need(read(a) == read(b) or str(read(a)) in re.findall(r"\d+", b), f"{b} doesn't carry on from {a}")
+    return "=" + parts[-1]
+
+
+def coefficients(line):
+    """a, b and c for ax^2+bx+c=0, or m and b for y=mx+b."""
+    [[(_, left, right)]] = line
+    found = sp.Poly(left if right == 0 else right, X).all_coeffs()
+    return dict(zip(map(symbol, "abc" if len(found) == 3 else "mb"), found, strict=True))
 
 
 def prove(s):
     """Raises Unproven unless the step is right."""
-    step, meant = s["step"], s.get("meant", {})
+    step, rule, meant, put_in = s["step"], s["rule"], s.get("meant"), s.get("put_in", {})
     need(s["habit"] in HABITS, "no such habit")
-    put_in = s.get("put_in", {})
-    special = ["put_in"] if put_in and "f(" not in step["to"]["latex"] else []
-    special += [k for k in ("meant", "when", "constant") if k in s] + (["definition"] if s["rule"] == "definition" else [])
-    need(bool(special) == ("why" in s) and s["verdict"] == ("unsure" if "why" in s else "holds"), "the label doesn't fit the proof")
-    texts = meant.get("from", [q["latex"] for q in step["from"]]) + [meant.get("to", step["to"]["latex"])]
-    need(not meant or texts != [q["latex"] for q in step["from"]] + [step["to"]["latex"]], "meant repeats the step")
+    special = rule == "definition" or any(k in s for k in ("meant", "when", "constant"))
+    need(special == ("why" in s) and s["verdict"] == ("unsure" if special else "holds"), "the label doesn't fit the proof")
+    *above, line = [q["latex"] for q in step["from"]] + [step["to"]["latex"]]
+    if meant == "running":
+        line = running_on(above[0], line)
+    elif meant in MEANT:
+        line, count = re.subn(*MEANT[meant], line)
+        need(count, "nothing to read another way")
+    else:
+        need(meant in (None, "coefficients"), "no such meaning")
     for k, v in put_in.items():
-        texts[-1] = texts[-1].replace(f"f({v})", f"f({k})")
-    before, after = [lines(t) for t in texts[:-1]], lines(texts[-1])
+        line = line.replace(f"f({v})", f"f({k})")
+    before, after = [lines(t) for t in above], lines(line)
+    if meant == "coefficients":
+        after = change(after, coefficients(before[0]))
+    for letter, values in s.get("constant", {}).items():
+        values = [read(v) for v in values]
+        need(all(v.free_symbols and v.free_symbols <= CONSTANTS for v in values), "a constant made from something else")
+        after = [o for v in values for o in change(after, {symbol(letter): v})]
     if put_in:
         swap = {symbol(k): read(v) for k, v in put_in.items()}
         before, after = [change(b, swap) for b in before], change(after, swap)
     swap = conditions(s.get("when", []))
-    rule = s["rule"]
     if rule == "same-value":
-        same_value(before, after, texts, swap)
+        same_value(before, after, line, swap)
     elif rule == "rounded":
         letter = after[0][0][1]
         roots = region(before[0], letter)
-        shown = [(o[0][2], RELATION.split(p)[-1]) for o, p in zip(after, split_top(plain(texts[-1]), r"\lor"), strict=True)]
+        shown = [(o[0][2], RELATION.split(p)[-1]) for o, p in zip(after, split_top(plain(line), r"\lor"), strict=True)]
         need(isinstance(roots, sp.FiniteSet) and len(roots) == len(shown), "not one decimal for each solution")
         for root, (number, text) in zip(sorted(roots, key=sp.N), sorted(shown, key=lambda s: s[0])):
             rounded(root, number, text)
     elif rule == "side-work":
         always_true(after)
-        need(s["about"] in " ".join(texts[:-1]), "it isn't about the line above")
+        need(all(s["about"] in t for t in (" ".join(above), step["to"]["latex"])), "it isn't about the line above")
     elif rule == "definition":
-        [[(sign, name, meaning), *_]] = after
+        [[(sign, name, meaning)]] = after
         old = set().union(*map(letters_of, before))
         need(sign == "=" and name.is_Symbol and name not in old and meaning.free_symbols <= old, "not a new letter")
+        parts = [sp.sympify(e).replace(sp.Integral, lambda f, *_: f) for o in before[0] for _, *ends in o for e in ends if e is not None]
+        need(any(e.subs(meaning, name) != e for e in parts), "its meaning isn't in the line above")
     elif rule in ("antiderivative", "derivative-of"):
         {"antiderivative": antiderivative, "derivative-of": derivative_of}[rule](before, after, swap)
     else:
         need(rule == "follows", "no such rule")
+        need("when" not in s or len(letters_of(before[0])) > 1, "with one letter, a condition must be on the page")
         need(after[0][0][0] is not None and after[0][0][1] is not None, "not an equation")
         for sign, a, b in after[0]:
             if sign == r"\approx":
-                rounded(a, b, RELATION.split(plain(texts[-1]))[-1])
+                rounded(a, b, RELATION.split(plain(line))[-1])
         after = [[r for r in o if r[0] != r"\approx"] for o in after]
-        if "constant" in s:
-            after = [o for c in s["constant"] for o in change(after, {C: read(c)})]
         earlier, beside = ([lines(q["latex"]) for q in step.get(k, [])] for k in ("earlier", "beside"))
         need("adds_solutions" not in s or after[0][0][0] == "=", "an inequality must keep the same solutions")
         need(implied(before + earlier, after + [o for b in beside for o in b], swap), "the new line loses a solution")
