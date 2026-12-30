@@ -2,11 +2,11 @@
 
 Catch the slip while the pen is still on the page.
 
-Nibla is a free, open-source math notes app for iPad. It reads your handwriting, marks a step that a math engine can prove wrong, and calculates on the page. A Chrome site will open and export the same notes.
+Nibla is a free, open-source math notes app for iPad. Extras such as cloud sync may cost money later. It reads your handwriting, marks a step that a math engine can prove wrong, and calculates on the page. A Chrome site will open and export the same notes.
 
-**Status:** building version 1, an empty app and an empty site that prove we can build and install. A test build of the app also saves one page of ink.
+**Status:** the notes core, calculator, step checker and a first handwriting reader work on a computer. A test build of the iPad app saves one page of ink. The real app is being built, and there is nothing to install yet.
 
-- [Plan: 49 versions, with the test each must pass](docs/plan.md)
+- [Plan: five releases, with the test each part must pass](docs/plan.md)
 - [Install it and roll back](docs/install-and-roll-back.md)
 - [Glossary](GLOSSARY.md)
 - [Decisions and why we made them](docs/adr/)

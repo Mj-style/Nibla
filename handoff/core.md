@@ -67,6 +67,6 @@ When you add something to the core that the app needs, add it to `core/swift/src
 - Which tabs were open isn't stored. Version 8 needs that too, so all PDFs come back after closing the app. The app's own settings are enough, because tabs belong to one device.
 - A stored file is only checked when it is added. If the disk damages one later, the core won't notice, but adding it again repairs it.
 
-**Next:** give Swift `add_file` and `file`, with a small wrapper that takes a path or bytes, because Swift can't pass a Rust reader. After that, search (version 24).
+**Next:** review and merge `task/C05`. Smooth ink (`smooth`), both erasers (`erase`) and the full-device fix are in. After that comes undo and redo. `add_file` and `file` still need a small wrapper for Swift that takes a path or bytes, because Swift can't pass a Rust reader.
 
 **Skills to use:** `tdd`, `diagnosing-bugs`
