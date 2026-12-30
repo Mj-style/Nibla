@@ -4,7 +4,7 @@
 // formats/README.md. The rest are ours: work that students write all the time and that is fine,
 // but that looks wrong to anything that takes each equals sign at its word.
 // docs/adr/0007 has the reasons.
-import { tokens } from '../../../formats/latex.mjs';
+import { hasDerivative } from '../../../formats/derivative.mjs';
 import * as p from '../polynomial.mjs';
 import * as q from '../rational.mjs';
 import * as v from '../value.mjs';
@@ -98,13 +98,8 @@ const habits = [
   /** x=\pi/4+2\pi n: each n is any whole number, not the same one all along. */
   ({ from, to }) => from.some((line) => line.relations.length > 1) && [...from, to].some((line) => /\\pi/.test(line.latex)) && ['n', 'k', 'm'].some((name) => to.letters.has(name)),
 
-  /** In y dy = x dx, the d isn't a number. */
-  function differentials({ from, to }) {
-    return [...from, to].some((line) => {
-      const pieces = tokens(line.latex);
-      return line.letters.has('d') && pieces.some((piece, i) => piece === 'd' && /^(?:[a-zA-Z]|\\(?:theta|phi|rho|tau))$/.test(pieces[i + 1] ?? ''));
-    });
-  },
+  /** In y dy = x dx, the d isn't a number, however it is written. The proof checker shares this rule. \partial, \int, \over and y' never get here, because they can't be read. */
+  ({ from, earlier, beside, to }) => [...from, ...earlier, ...beside, to].some((line) => hasDerivative(line.latex)),
 
   /** 2km+500m: the letters are units. */
   ({ from, to }) => [...from, to].some((line) => /\d\s*(?:\\[,;: ])*(?:km|cm|mm|nm|kg|mg|ms|m[lL]|cL|kN|kJ|kW|Hz|Pa|mol|min|k?\\Omega)(?![a-zA-Z])/.test(line.latex)),
