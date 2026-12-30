@@ -107,6 +107,17 @@ private final class Hand {
     }
 }
 
+/// Random numbers that are the same on every run.
+private struct Dice {
+    var state: UInt64
+
+    /// From 0 up to, but not including, `sides`.
+    mutating func roll(_ sides: Int) -> Int {
+        state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+        return Int((state >> 33) % UInt64(sides))
+    }
+}
+
 private func xs(_ strokes: [Stroke]) -> [[Int64]] {
     var all: [[Int64]] = []
     for stroke in strokes {
@@ -550,6 +561,74 @@ final class PenTouchesTests: XCTestCase {
         XCTAssertEqual(hand.sender.unfinished.count, 1)
         await hand.rest(until: 302)
         assertInk(page, hand, [expected])
+    }
+
+    /// Whatever the hands do, in any order: every pencil stroke is kept whole, and the page
+    /// shows exactly what the core has. `PageOfNotes` fails on changes that don't fit.
+    @MainActor
+    func testNoOrderOfTouchesLosesPencilInk() async {
+        for seed in 1...200 {
+            var random = Dice(state: UInt64(seed))
+            let page = PageOfNotes()
+            let hand = Hand(on: page)
+            var pencil: [Int64] = []
+            var expected: [[Int64]] = []
+            var time = 0.0
+            for _ in 0..<120 {
+                time += Double(random.roll(30)) / 100
+                let finger = random.roll(3)
+                let x = random.roll(500)
+                // The first part has only fingers.
+                var kinds = 5
+                if time >= 4 {
+                    kinds = 9
+                }
+                switch random.roll(kinds) {
+                case 0:
+                    hand.land(finger, Double(x), 300, at: time, radius: Double(random.roll(50)))
+                case 1, 2:
+                    hand.move(finger, Double(x), 300, at: time, radius: Double(random.roll(50)))
+                case 3:
+                    hand.lift(finger)
+                case 4:
+                    hand.sender.perform(hand.touches.tick(at: time) + hand.touches.unsent())
+                    if random.roll(2) == 0 {
+                        hand.sender.perform(hand.touches.cancelled(finger))
+                    } else {
+                        await hand.sender.finished()
+                    }
+                case 5:
+                    if !pencil.isEmpty {
+                        expected.append(pencil)
+                    }
+                    hand.land(9, Double(x), 50, at: time, pencil: true)
+                    pencil = [Int64(x * 100)]
+                case 6, 7:
+                    if !pencil.isEmpty {
+                        hand.move(9, Double(x), 50, at: time, pencil: true)
+                        pencil.append(Int64(x * 100))
+                    }
+                default:
+                    if !pencil.isEmpty {
+                        expected.append(pencil)
+                    }
+                    pencil = []
+                    hand.lift(9)
+                    hand.sender.sendNow()
+                }
+            }
+            if !pencil.isEmpty {
+                expected.append(pencil)
+            }
+            hand.sender.perform(hand.touches.stop())
+            await hand.sender.finished()
+            XCTAssertFalse(expected.isEmpty)
+            let written = page.strokes.filter { $0.points.altitude != nil }
+            XCTAssertEqual(xs(written), expected, "seed \(seed)")
+            let shown = page.strokes.sorted { $0.id.uuidString < $1.id.uuidString }
+            let saved = page.saved.sorted { $0.id.uuidString < $1.id.uuidString }
+            XCTAssertEqual(shown, saved, "seed \(seed)")
+        }
     }
 
     // MARK: With a real library
