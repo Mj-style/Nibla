@@ -280,14 +280,14 @@ impl Piece<'_> {
         // Adding up differences from one spot keeps the numbers small and exact.
         let origin = spots[i].place;
         let mut total = Place { x: 0.0, y: 0.0, width: 0.0 };
-        let mut line = first;
-        while line + 1 < spots.len() && spots[line].along < end {
-            let from = start.max(spots[line].along);
-            let to = end.min(spots[line + 1].along);
+        let mut segment = first;
+        while segment + 1 < spots.len() && spots[segment].along < end {
+            let from = start.max(spots[segment].along);
+            let to = end.min(spots[segment + 1].along);
             // Simpson's rule: the two ends once and the middle four times, divided by 6.
             // For a straight line with these weights, it's the exact total.
             for (place, times) in [(from, 1.0), ((from + to) / 2.0, 4.0), (to, 1.0)] {
-                let ink = self.path.at(line, place);
+                let ink = self.path.at(segment, place);
                 let share = times * (to - from) / 6.0;
                 let away = (place - along) / reach;
                 let weight = (9.0 - 15.0 * away * away) / 4.0;
@@ -295,7 +295,7 @@ impl Piece<'_> {
                 total.y += (ink.y - origin.y) * weight * share;
                 total.width += (ink.width - origin.width) * share;
             }
-            line += 1;
+            segment += 1;
         }
         let length = 2.0 * reach;
         Place {
