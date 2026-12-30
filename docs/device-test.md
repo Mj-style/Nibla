@@ -2,7 +2,7 @@
 
 **This can't be used yet.** It needs two things first:
 
-- Nibla installed on the iPad. The steps are in `docs/install-and-roll-back.md` in [pull request 7](https://github.com/Mj-style/Nibla/pull/7), which isn't merged, and nobody has tried them on a real iPad.
+- Nibla installed on the iPad. The steps are in [install-and-roll-back.md](install-and-roll-back.md). Nobody has tried them on a real iPad.
 - The hidden test page inside the app (task card P02). It isn't built. It must do every test below that isn't marked "by hand".
 
 The pass marks are agreed before anyone sees a result, and don't change afterwards to fit one. **(S)** means a suggestion, waiting for MananJ's yes. The other marks come from our [plan](plan.md).

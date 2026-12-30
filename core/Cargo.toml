@@ -16,3 +16,6 @@ uuid = { version = "1", features = ["serde", "v4"] }
 
 [dev-dependencies]
 tempfile = "3"
+
+[workspace]
+members = ["swift"]

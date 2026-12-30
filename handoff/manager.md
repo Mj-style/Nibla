@@ -10,7 +10,7 @@
 
 **In progress:** nothing. Every build that was started is merged.
 
-**Next:** pull requests 1, 7 and 11 are open and wait for the iPad test. Merge 1 and tag `v1` before merging 7. Pull request 7 conflicts with `main`, and its remaining steps are at the end of `handoff/ipad.md` on its branch. Its decision record needs number 10, because 6 to 9 are taken.
+**Next:** pull requests 1, 7 and 11 are open and wait for the iPad test. Merge 1 and tag `v1` before merging 7. Pull request 7 was brought up to date on 2026-12-30, and the order of the next steps is at the end of `handoff/ipad.md`.
 
 **Building for iPad:** nobody has a Mac. Build on GitHub's cloud Macs and install with Sideloadly from Windows, using a free Apple ID (each install lasts 7 days).
 

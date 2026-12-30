@@ -1,0 +1,16 @@
+[bindings.swift]
+module_name = "NiblaCore"
+ffi_module_name = "NiblaCoreFFI"
+
+# Swift gets its own UUID type instead of text.
+[bindings.swift.custom_types.Uuid]
+type_name = "UUID"
+imports = ["Foundation"]
+lift = "UUID(uuidString: {})!"
+lower = "{}.uuidString"
+
+# The two functions are in ios/NiblaCore/Sources/NiblaCore/Values.swift.
+[bindings.swift.custom_types.Values]
+type_name = "[Int64]"
+lift = "values(from: {})"
+lower = "bytes(of: {})"
