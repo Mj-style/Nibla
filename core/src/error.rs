@@ -36,7 +36,8 @@ pub enum Error {
     NewerLibrary,
     /// The file is a database, but not one of ours.
     NotALibrary,
-    /// Something saved earlier was damaged on the disk. Says what.
+    /// Something saved earlier was damaged on the disk. Says what. An edit to a damaged page is
+    /// handed back with this, and the page isn't written to.
     Damaged(String),
     /// The device has no room left.
     Full,
@@ -75,9 +76,28 @@ impl std::error::Error for Error {}
 
 impl From<rusqlite::Error> for Error {
     fn from(error: rusqlite::Error) -> Self {
+        use rusqlite::{Error as Sql, ErrorCode};
+        // Trying again never helps against damage, so it must not look like a device that can't
+        // save right now. Values of the wrong kind and broken rules between rows count too,
+        // because the library never stores those.
+        match error {
+            Sql::Utf8Error(..)
+            | Sql::InvalidColumnType(..)
+            | Sql::FromSqlConversionFailure(..)
+            | Sql::IntegralValueOutOfRange(..)
+            | Sql::QueryReturnedNoRows => return Error::Damaged(error.to_string()),
+            _ => {}
+        }
         match error.sqlite_error_code() {
-            Some(rusqlite::ErrorCode::DiskFull) => Error::Full,
-            Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked) => Error::Busy,
+            Some(ErrorCode::DiskFull) => Error::Full,
+            Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => Error::Busy,
+            Some(
+                ErrorCode::DatabaseCorrupt
+                | ErrorCode::NotADatabase
+                | ErrorCode::ConstraintViolation
+                | ErrorCode::TypeMismatch
+                | ErrorCode::TooBig,
+            ) => Error::Damaged(error.to_string()),
             _ => Error::Storage(error.to_string()),
         }
     }

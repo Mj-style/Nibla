@@ -47,7 +47,8 @@
 - Check `has_unsaved_changes` on every page that `page` gives back. If it's true, don't keep a picture of that page, because its `changed` time isn't final. Read the page again once `save` works. Don't warn the writer because of it: it can be true for a moment on a healthy device, when a stroke arrives while the page is being read. Warn from `trouble`.
 - Expect `page` to leave out a change that will be rejected, with everything sent in the same call. All of it comes back through `take_rejected` once the device can save.
 - Show `trouble` to the writer. It means changes are only in memory, for example because the iPad is full.
-- Check `take_rejected`. It may hold ink. With `Error::Damaged` the disk is to blame, and anything else is a bug in the app.
+- Check `take_rejected`. It may hold ink. With `Error::Damaged` the stored page is damaged: keep that ink in the app's own files and show it. Anything else is a bug in the app.
+- Check `Page::damage` on every page that `page` gives back. If it says something, the page can only be read until the library opens again: every change to it comes back through `take_rejected`, and `new_notebook` and `add_pages` refuse a copy of it. Tell the writer what is missing, from `Page::damaged` (entries) and `Page::damaged_head` (its paper and other fields).
 - After erasing or moving strokes, update the lines and hints that used them. The core doesn't check that.
 - To change a saved stroke, use `Stroke::from_entry`, then `Stroke::update`. For a single field such as its color, use `Entry::with`. Both keep what a newer Nibla added.
 - Add or remove a typed line and the item that draws it in the same `change`.
@@ -59,8 +60,10 @@
 - All speeds were measured on made-up ink on a cloud machine. Measure again on the iPad, where making sure data is on the disk takes longer.
 - Losing power can't be tested here. We rely on SQLite's own promise for that. PDFs and images rely on being fully on the disk before they get their real name.
 - A library can't be opened, even to read, while the device has almost no room at all (under about 32 KB). Nothing is lost, and it opens once there is room.
-- A page with damaged entries opens, shows the good ones and lists the others in `Page::damaged`. Nothing can repair a damaged entry yet. Damage can also stop an edit from being saved safely, and then `take_rejected` hands it back with `Error::Damaged`. The top of `core/src/store.rs` says what isn't promised.
-- If the disk damages a page's date, that page opens, but its notebook can't list its pages (`Store::pages` in `core/src/shelf.rs`).
+- Nothing can repair a damaged page yet. It opens with every entry that can be read, and it is never written to, apart from moving, deleting or restoring it.
+- Some damage can still cost ink. A healthy page can share a block of the file with a damaged one, so writing to it can lose entries of either. The core looks for this before a save counts, and in the last two sets of random tests one stroke was lost, on a neighbouring page, in about 10,000 damaged files. Damage that comes after a page was checked may also go unseen. The top of `core/src/store.rs` lists all the limits.
+- The first save after opening the library reads the whole file (about 2 ms for each MB on a laptop), and the first save to each page reads that page (about 110 ms for 5,000 strokes). While any damage is known, every save reads its page again, so it takes that long each time. Opening a page waits for this. Measure it on the iPad.
+- If the disk damages a page's date, that page opens, but its notebook can't list its pages, and the folder that holds the notebook can't list what is in it (`core/src/shelf.rs`).
 - After a rename with the clock set back, a new stroke may not raise the notebook's `changed`. The page's own time does go up.
 - Opening a page with 10,000 waiting edits took a reviewer 1.3 to 3.4 seconds.
 - Which tabs were open isn't stored. Version 8 needs that too, so all PDFs come back after closing the app. The app's own settings are enough, because tabs belong to one device.

@@ -22,7 +22,7 @@ pub(crate) const VERSION: u64 = 1;
 pub(crate) const LARGEST_NUMBER: u64 = 9_007_199_254_740_991;
 
 /// Field names, each with its value as JSON text.
-type Fields = BTreeMap<String, String>;
+pub(crate) type Fields = BTreeMap<String, String>;
 
 /// The three lists on a page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -86,8 +86,8 @@ impl Entry {
     }
 }
 
-/// An entry that can't be read, because the disk damaged it. It's still in the library,
-/// where nothing that happens to the page erases or replaces it.
+/// An entry that can't be read, because the disk damaged it. What is left of it stays in the
+/// library, because a damaged page is never written to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DamagedEntry {
     /// `None` if the damage is in the number that says which list it's in.
@@ -96,19 +96,6 @@ pub struct DamagedEntry {
     pub id: Option<Uuid>,
     /// What is wrong with it.
     pub why: String,
-    /// The rest is the row as it is on the disk, so that a copy of the page keeps it.
-    pub(crate) stored_list: i64,
-    pub(crate) stored_id: Option<Vec<u8>>,
-    pub(crate) stored_body: Vec<u8>,
-    /// How many good entries of its list come before it.
-    pub(crate) after: usize,
-}
-
-/// The fields of a page itself, when those can't be read.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct DamagedHead {
-    pub why: String,
-    pub stored: Vec<u8>,
 }
 
 /// Where a new entry goes in its list. For items, the end is the front of the drawing.
@@ -151,9 +138,11 @@ pub struct Page {
     /// too, because this version can't know how they work.
     pub(crate) head: Fields,
     pub(crate) lists: [Vec<Entry>; 3],
+    /// See [`Page::damage`]. It's set whenever one of the next two is.
+    pub(crate) damage: Option<String>,
     pub(crate) damaged: Vec<DamagedEntry>,
     /// If this is set, `head` is only a stand-in.
-    pub(crate) damaged_head: Option<DamagedHead>,
+    pub(crate) damaged_head: Option<String>,
     /// See [`Page::has_unsaved_changes`]. It's never written into the page itself.
     pub(crate) unsaved: bool,
 }
@@ -196,7 +185,7 @@ impl Page {
     }
 
     pub(crate) fn from_store(id: Uuid, version: u64, head: Fields, lists: [Vec<Entry>; 3]) -> Page {
-        Page { id, version, head, lists, damaged: vec![], damaged_head: None, unsaved: false }
+        Page { id, version, head, lists, damage: None, damaged: vec![], damaged_head: None, unsaved: false }
     }
 
     pub fn id(&self) -> Uuid {
@@ -229,19 +218,26 @@ impl Page {
         &self.lists[list as usize]
     }
 
+    /// Says what is wrong if any part of the stored page is known to be damaged. Then the page
+    /// can only be read: every change to it is handed back with [`Error::Damaged`], and it can't
+    /// be copied into a library.
+    ///
+    /// The damage may be in how the entries are found, and then no entry is missing. So check
+    /// this one to know whether the page can be changed.
+    pub fn damage(&self) -> Option<&str> {
+        self.damage.as_deref()
+    }
+
     /// The entries that can't be read. They're missing from [`Page::list`], so the app
     /// should tell the writer that something is missing.
-    ///
-    /// Replacing or removing one is rejected with [`Error::Damaged`], so its data stays.
     pub fn damaged(&self) -> &[DamagedEntry] {
         &self.damaged
     }
 
     /// Why the fields of the page itself, such as its paper, can't be read, if they can't.
-    /// Then the page shows as an endless white one, with all its entries. It still takes
-    /// ink, but its fields can't be set, because that would erase the damaged ones.
+    /// Then the page shows as an endless white one, with every entry that can be read.
     pub fn damaged_head(&self) -> Option<&str> {
-        self.damaged_head.as_ref().map(|head| head.why.as_str())
+        self.damaged_head.as_deref()
     }
 
     /// A field of the page itself, as JSON.
@@ -249,8 +245,8 @@ impl Page {
         self.head.get(name).map(String::as_str)
     }
 
-    /// The whole page in the shared format. Damaged entries aren't in it, so check
-    /// [`Page::damaged`] and [`Page::damaged_head`] before using it as a backup.
+    /// The whole page in the shared format. What can't be read isn't in it, so check
+    /// [`Page::damage`] before using it as a backup.
     pub fn to_json(&self) -> String {
         if self.is_newer() {
             return write(&self.head);
@@ -300,9 +296,18 @@ pub(crate) fn stored_head(json: &str, id: Uuid, version: u64) -> Result<Fields> 
     Ok(head)
 }
 
+/// Reads a stored page from a newer Nibla.
+pub(crate) fn stored_newer_page(json: &str, id: Uuid, version: u64) -> Result<Page> {
+    match Page::parse(json) {
+        Ok(page) if page.id == id && page.version == version => Ok(page),
+        Ok(_) => Err(Error::Damaged("the page's own fields: the id or version is wrong".into())),
+        Err(error) => Err(Error::Damaged(format!("the page's own fields: {error}"))),
+    }
+}
+
 /// What a page shows when its own fields are damaged: endless white paper, because ink
 /// anywhere fits on that.
-pub(crate) fn stand_in_head(id: Uuid, changed: i64) -> Result<Fields> {
+pub(crate) fn stand_in_head(id: Uuid, changed: u64) -> Result<Fields> {
     let paper = r##"{"kind":"plain","color":"#ffffffff","pattern":"blank"}"##;
     fields(&format!(
         r#"{{"format":"nibla.page","version":{VERSION},"id":"{id}","created":{changed},"changed":{changed},"size":null,"paper":{paper}}}"#

@@ -32,8 +32,10 @@ pub struct Library {
 
 /// Changes that can't be saved, handed back so that no ink vanishes silently.
 ///
-/// With [`Error::Damaged`], the stored page is damaged there. With any other error the change
-/// made no sense, such as removing a stroke that isn't there, and the app has a bug.
+/// With [`Error::Damaged`], the stored page is damaged, or saving to it met damage. The page
+/// wasn't written to, and can only be read until the library is opened again. With any other
+/// error the change made no sense, such as removing a stroke that isn't there, and the app has
+/// a bug.
 #[derive(Debug)]
 pub struct Rejected {
     pub page: Uuid,
@@ -236,8 +238,8 @@ fn changes_the_same(older: &Edit, newer: &Edit) -> bool {
 
 /// True if the library will accept both of these edits or reject both, as long as no other
 /// edit to the page comes in between. Then saving only the newer one is as good as saving
-/// both. Damage to the file itself is the exception: it can stop one edit and not the other,
-/// because they may differ in length. Then the newer one is handed back.
+/// both. Damage in the file is the exception, because it can stop only one of them. Then the
+/// newer one is handed back.
 ///
 /// Without this, a broken edit could take a good one's place, or a good one could hide that
 /// an older one was broken. Checking a long stroke is slow, so never call this while holding
@@ -336,6 +338,8 @@ impl Library {
     /// page with them anyway, and [`Page::has_unsaved_changes`] says so. A group of changes
     /// that will be rejected isn't shown, not even in part. Once the device can save, all
     /// of it comes back through [`Library::take_rejected`].
+    ///
+    /// A page with damage opens with everything that can be read. See [`Page::damage`].
     pub fn page(&self, id: Uuid) -> Result<Page> {
         // This counts edits the store has just dealt with too. So when this returns, those
         // that were rejected can already be found with `take_rejected`.
@@ -374,9 +378,7 @@ impl Library {
     /// Waits until every change so far is on the disk. Call this when the app
     /// goes to the background. After an error, the changes are kept and tried again.
     ///
-    /// Rejected changes count as dealt with, so check [`Library::take_rejected`] too. Every
-    /// other new or changed entry was read back before this says that it is saved. If the disk
-    /// damages it after that, [`Page::damaged`] reports it, as far as SQLite can still tell.
+    /// Rejected changes count as dealt with, so check [`Library::take_rejected`] too.
     pub fn save(&self) -> Result<()> {
         let mut queue = self.shared.queue();
         let (target, failures) = (queue.sent, queue.failures);
@@ -433,7 +435,7 @@ impl Shared {
 
     /// The page as it is on the disk, with the edits that are still waiting made to it.
     fn read(&self, id: Uuid) -> Result<Page> {
-        let store = self.store();
+        let mut store = self.store();
         // Nothing can be saved while the store is held, so the page and the edits found
         // here belong together. The queue is only held to copy the list, because the pen
         // needs it. Whoever needs both must take the store first, or they could deadlock.
@@ -443,8 +445,9 @@ impl Shared {
         drop(queue);
         let mut page = store.page(id)?;
         drop(store);
-        page.unsaved = is_refusing;
-        if unsaved.is_empty() {
+        page.unsaved = is_refusing || !unsaved.is_empty();
+        // Nothing can be saved to a damaged page, so what is waiting will be handed back.
+        if unsaved.is_empty() || page.damage.is_some() {
             return Ok(page);
         }
         // A bug that panics here must not take the app down.
@@ -678,8 +681,8 @@ mod tests {
         assert!(matches!(Library::open(folder.path()), Err(Error::NewerLibrary)));
         assert_eq!(std::fs::read(&file).unwrap(), before);
     }
-    /// Makes every save to one page fail, as a bad spot on the disk would. The trigger gives
-    /// an error that doesn't look like damage, because damage no longer stops a save.
+    /// Makes every save to one page fail, as a device that can't write there would. Real
+    /// damage wouldn't do, because then the edits are handed back at once.
     fn damage(folder: &tempfile::TempDir, page: Uuid) {
         let db = rusqlite::Connection::open(folder.path().join("library.sqlite")).unwrap();
         let id = page.simple();
