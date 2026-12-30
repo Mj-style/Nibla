@@ -2,6 +2,7 @@
 import { join } from '../write.mjs';
 import * as q from '../rational.mjs';
 import * as t from './tree.mjs';
+import { tick } from './clock.mjs';
 
 const isOne = ({ n, d }) => n === 1n && d === 1n;
 const isSum = (tree) => tree.type === 'add' || tree.type === 'subtract';
@@ -27,6 +28,8 @@ function factorsOf(tree) {
   // What was multiplied so far, by how each part is written, so that x times x becomes x^{2}.
   const found = new Map();
   const include = (part, exponent) => {
+    // Deep nesting comes through here again and again, for every fraction and bracket around it.
+    tick();
     part = strip(part);
     const plain = t.asFraction(part);
     const whole = exponent.d === 1n;
