@@ -3,6 +3,7 @@
 //! Pages follow the shared format in `formats/README.md`. How they are kept on
 //! disk is explained in `docs/adr/0005-a-library-is-one-database.md`.
 
+pub mod erase;
 mod error;
 mod files;
 mod ink;
