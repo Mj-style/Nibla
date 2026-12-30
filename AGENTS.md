@@ -11,3 +11,5 @@ Read `handoff/README.md`, then your team's handoff file, before doing anything.
 7. Start your final handoff at 250k tokens of context and stop before 350k.
 8. Never commit personal details, consent forms or raw handwriting samples. This repository is public.
 9. Explain your choices in plain words. MananJ wants to understand all of it.
+10. Skills live in `.claude/skills`. Load `nibla-design` before working on anything a person sees.
+11. Run the checks for your area with `node scripts/test.mjs core` (or `math`, `formats`, `reader`, `testsets`). It prints failures, a count and what it skipped, and says what to do if something is missing.

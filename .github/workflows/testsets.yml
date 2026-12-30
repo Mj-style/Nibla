@@ -1,0 +1,36 @@
+name: Test sets
+on:
+  push:
+    branches: [main]
+    paths: [testsets/**, formats/**, .github/workflows/testsets.yml]
+  pull_request:
+    paths: [testsets/**, formats/**, .github/workflows/testsets.yml]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: testsets
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pip install -r requirements.txt
+      - run: npm ci
+        working-directory: formats
+      - run: python -m pytest
+      - run: python tools/check.py
+      - run: node tools/check-proofs.mjs
+      - name: Fresh steps of the same kinds
+        run: python tools/make_steps.py derivatives units --seed 2 --out /tmp/fresh
+      - name: The 500-page PDF
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+          python tools/make_pdf.py /tmp/book.pdf && python tools/check_pdf.py /tmp/book.pdf
+      - run: python tools/make_library.py /tmp/library --pages 10000 && node tools/check-library.mjs /tmp/library

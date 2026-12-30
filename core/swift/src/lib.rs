@@ -2,12 +2,12 @@
 //! `nibla-core`, and names match it unless Swift already uses the name.
 //!
 //! UniFFI reads this file and writes the matching Swift, so the two sides can't
-//! drift apart. See `docs/adr/0006-swift-calls-the-core-through-uniffi.md`.
+//! drift apart. See `docs/adr/0010-swift-calls-the-core-through-uniffi.md`.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use nibla_core::{self as core, Channel, Kind, Listing, PageListing, Place, Uuid};
+use nibla_core::{self as core, Channel, Fingerprint, Kind, Listing, PageListing, Place, Uuid};
 
 uniffi::setup_scaffolding!();
 
@@ -15,6 +15,12 @@ uniffi::custom_type!(Uuid, String, {
     remote,
     lower: |id| id.to_string(),
     try_lift: |text| Ok(Uuid::parse_str(&text)?),
+});
+
+uniffi::custom_type!(Fingerprint, String, {
+    remote,
+    lower: |fingerprint| fingerprint.to_string(),
+    try_lift: |text| Ok(text.parse::<Fingerprint>()?),
 });
 
 /// One channel of a stroke, which is `[Int64]` in Swift. It crosses as plain bytes, because
@@ -50,6 +56,8 @@ pub enum NiblaError {
     PageExists(Uuid),
     NoSuchEntry(Uuid),
     EntryExists(Uuid),
+    NoSuchFile(Fingerprint),
+    UnsupportedFile,
     NewerPage,
     NewerLibrary,
     NotALibrary,
@@ -308,6 +316,13 @@ impl Page {
     /// True if a newer Nibla made this page, so it can be shown but not changed.
     pub fn is_newer(&self) -> bool {
         self.0.is_newer()
+    }
+
+    /// True if changes to this page weren't on the disk yet when it was read. So don't keep a
+    /// picture of this copy, and read the page again after `save` works. It can be true for a
+    /// moment on a healthy device, so warn the writer from `trouble`, not from this.
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.0.has_unsaved_changes()
     }
 
     /// The entries of one list, in order. Empty for a page from a newer Nibla.

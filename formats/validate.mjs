@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import Ajv2020 from 'ajv/dist/2020.js';
-import { definedName, isStatement, tokens } from './latex.mjs';
+import { isCondition, isStatement, readLine, tokens } from './latex.mjs';
 
 const ajv = new Ajv2020({ allErrors: true });
 for (const name of ['page', 'line', 'hint', 'check']) {
@@ -106,6 +106,10 @@ export function pageProblems(page) {
   if (page.changed < page.created) found.push('changed is before created');
   if (page.size === null && page.paper.kind === 'file') found.push('an endless page cannot have a file as its paper');
 
+  const { margin } = page.paper;
+  if (margin && page.size === null) found.push('an endless page cannot have a margin line');
+  if (margin && page.size && margin.x >= page.size.width) found.push('the margin line must be inside the page');
+
   const strokes = new Set(strokeItems.map((s) => s.id));
   const lines = new Map(page.lines.map((l) => [l.id, l]));
   for (const stroke of strokeItems) found.push(...strokeProblems(stroke));
@@ -134,6 +138,9 @@ export function pageProblems(page) {
     for (const ref of line.follows) {
       if (ref.page === page.id) found.push(`line ${line.id}: leave out page when the line is on this page`);
       if (!ref.page && !lines.has(ref.line)) found.push(`line ${line.id}: follows a line that is not on the page`);
+    }
+    for (const condition of line.assuming ?? []) {
+      if (!isCondition(condition)) found.push(`line ${line.id}: ${condition} is not a condition, such as x\\ne1`);
     }
     if (followsItself(line, lines)) found.push(`line ${line.id}: follows itself`);
   }
@@ -166,15 +173,83 @@ export function pageProblems(page) {
     const missing = above.filter((id) => latexOf(id) && isStatement(latexOf(id)) && !earlier.some((quote) => quote.line === id));
     if (missing.length) found.push(`hint ${hint.id}: earlier must list line ${missing.join(', ')}`);
 
+    const conditions = new Set([...from.map((q) => q.line), ...above].flatMap((id) => lines.get(id)?.assuming ?? []));
+    // Lines on other pages can't be looked up here, so extra conditions are allowed.
+    const dropped = [...conditions].filter((condition) => !hint.step.assuming?.includes(condition));
+    if (dropped.length) found.push(`hint ${hint.id}: assuming must list ${dropped.join(', ')}`);
+
     const stepLines = new Set([...from, ...earlier, ...beside, to].map((quote) => quote.line));
+    const used = new Set([...from, to].flatMap((quote) => usedLetters(quote.latex)));
     for (const other of page.lines) {
-      const defined = other.follows.length === 0 && other.reading && definedName(other.reading.latex);
-      if (defined && !stepLines.has(other.id) && [...from, to].some((quote) => tokens(quote.latex).includes(defined))) {
-        found.push(`hint ${hint.id}: line ${other.id} defines ${defined}, but the step does not follow it`);
+      if (other.follows.length > 0 || !other.reading || stepLines.has(other.id)) {
+        continue;
+      }
+      const defined = definition(other.reading.latex);
+      if (defined && used.has(defined.letter)) {
+        found.push(`hint ${hint.id}: line ${other.id} defines ${defined.name}, but the step does not follow it`);
       }
     }
   }
   return found;
+}
+
+// One letter: a plain one, or a Greek one such as \theta or \Delta. Not a function such as \sin.
+const letter = String.raw`(?:[a-zA-Z]|\\(?:[aA]lpha|[bB]eta|[gG]amma|[dD]elta|(?:var)?[eE]psilon|[zZ]eta|[eE]ta|(?:var)?[tT]heta|[iI]ota|(?:var)?[kK]appa|[lL]ambda|[mM]u|[nN]u|[xX]i|(?:var)?[pP]i|(?:var)?[rR]ho|(?:var)?[sS]igma|[tT]au|[uU]psilon|(?:var)?[pP]hi|[cC]hi|[pP]si|[oO]mega|ell|hbar))`;
+const onlyLetter = new RegExp(`^${letter}$`);
+// y, y_{1}, v_{\max}, y', f(x) or f'(x). The first group is the letter.
+const definable = new RegExp(String.raw`^(${letter})(?:_(?:\w|\\[a-zA-Z]+|\{[^{}]+\}))?'*(?:\s*\(${letter}\))?$`);
+
+/** The name a line gives a meaning to, and its letter, or null. For f(x)=2x that is f(x) and f. */
+function definition(latex) {
+  const { relations } = readLine(latex);
+  if (relations.length !== 1) {
+    return null;
+  }
+  const { sides, signs } = relations[0];
+  const match = sides[0].match(definable);
+  if (!match || signs.length === 0 || signs.some((sign) => sign !== '=')) {
+    return null;
+  }
+  return { name: sides[0], letter: match[1] };
+}
+
+/** The letters a line uses. Words in \text, and labels such as the f in x_{f}, don't count. */
+function usedLetters(latex) {
+  const all = tokens(latex).filter((token) => token.trim() !== '');
+  const used = [];
+  let at = 0;
+  while (at < all.length) {
+    const token = all[at];
+    const next = groupEnd(all, at + 1);
+    if (token === '\\text') {
+      at = next;
+    } else if (token === '_' && onlyLetter.test(all[at - 1]) && !all.slice(at, next).some((part) => /^[-+=]$/.test(part))) {
+      // Only below a letter: the a in \int_{a} or \log_a is really used, and so is the n in x_{n+1}.
+      at = next;
+    } else {
+      if (onlyLetter.test(token)) {
+        used.push(token);
+      }
+      at += 1;
+    }
+  }
+  return used;
+}
+
+/** Where the group that starts here ends: after its last brace, or after one token if it has none. */
+function groupEnd(all, start) {
+  let depth = 0;
+  for (let at = start; at < all.length; at += 1) {
+    if (all[at] === '{') {
+      depth += 1;
+    } else if (all[at] === '}') {
+      depth -= 1;
+    }
+    if (depth === 0) {
+      return at + 1;
+    }
+  }
+  return all.length;
 }
 
 const followsItself = (line, lines) => ancestors(line.follows, lines).has(line.id);

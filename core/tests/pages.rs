@@ -66,7 +66,7 @@ fn every_example_page_comes_back_with_nothing_lost() {
             pages.push((page.id(), before));
         }
     }
-    assert!(pages.len() >= 4);
+    assert!(pages.len() >= 6);
     let library = reopen(library, &folder);
     for (id, before) in pages {
         let after: Value = serde_json::from_str(&library.page(id).unwrap().to_json()).unwrap();
@@ -98,6 +98,25 @@ fn unknown_fields_survive_editing_too() {
     assert_eq!(after["weather"], "rain");
     assert_eq!(after["bookmark"]["note"], "exam");
     assert_eq!(after["paper"]["texture"], "linen");
+}
+
+#[test]
+fn a_margin_line_can_be_added_to_a_page_and_taken_away() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let starting: Value = serde_json::from_str(&example("lined-with-margin.json")).unwrap();
+    let page = blank();
+    keep(&library, &page).unwrap();
+    let set = |json: &str| Change::Set { field: "paper".into(), json: Some(json.into()) };
+
+    library.change(page.id(), vec![set(&starting["paper"].to_string())]);
+    let library = reopen(library, &folder);
+    let after: Value = serde_json::from_str(&library.page(page.id()).unwrap().to_json()).unwrap();
+    assert_eq!(after["paper"], starting["paper"]);
+
+    library.change(page.id(), vec![set(PAPER)]);
+    let after: Value = serde_json::from_str(&reopen(library, &folder).page(page.id()).unwrap().to_json()).unwrap();
+    assert_eq!(after["paper"], serde_json::from_str::<Value>(PAPER).unwrap());
 }
 
 #[test]
@@ -232,6 +251,64 @@ fn broken_pages_are_refused() {
     }
 }
 
+/// Each case would open, but then every change to one of its entries would be rejected.
+#[test]
+fn a_page_whose_entries_share_an_id_is_refused() {
+    let page = blank();
+    let id = Uuid::new_v4();
+    let entry = format!(r#"{{"id":"{id}"}}"#);
+    let image = format!(r#"{{"kind":"image","id":"{id}"}}"#);
+    let drawn = format!(r#"{{"kind":"line","line":"{id}"}}"#);
+    let with = |items: &str, lines: &str, hints: &str| {
+        page.to_json()
+            .replace(r#""items":[]"#, &format!(r#""items":[{items}]"#))
+            .replace(r#""lines":[]"#, &format!(r#""lines":[{lines}]"#))
+            .replace(r#""hints":[]"#, &format!(r#""hints":[{hints}]"#))
+    };
+    for (items, lines, hints, why) in [
+        (image.as_str(), "", entry.as_str(), "items and hints"),
+        (image.as_str(), entry.as_str(), "", "items and lines"),
+        ("", entry.as_str(), entry.as_str(), "lines and hints"),
+        (image.as_str(), entry.as_str(), entry.as_str(), "items and lines"),
+        // A typed line may share its id with its line of math, but not with a hint.
+        (drawn.as_str(), "", entry.as_str(), "items and hints"),
+        (drawn.as_str(), entry.as_str(), entry.as_str(), "items and hints"),
+    ] {
+        let expected = Error::Broken(format!("{why} both hold {id}"));
+        assert_eq!(Page::parse(&with(items, lines, hints)), Err(expected));
+    }
+    let own = format!(r#"{{"id":"{}"}}"#, page.id());
+    for (items, lines, hints) in [(own.as_str(), "", ""), ("", own.as_str(), ""), ("", "", own.as_str())] {
+        let result = Page::parse(&with(items, lines, hints));
+        assert!(matches!(result, Err(Error::Broken(_))), "an entry may not have the page's own id");
+    }
+    Page::parse(&with(&drawn, &entry, "")).expect("a typed line and the item that draws it share an id");
+}
+
+#[test]
+fn every_entry_of_an_imported_page_can_be_replaced() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let examples = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../formats/examples");
+    let mut replaced = 0;
+    for file in std::fs::read_dir(examples).unwrap() {
+        let Ok(page) = Page::parse(&std::fs::read_to_string(file.unwrap().path()).unwrap()) else { continue };
+        keep(&library, &page).unwrap();
+        for list in [List::Items, List::Lines, List::Hints] {
+            for entry in page.list(list) {
+                if entry.id().is_some() {
+                    let entry = entry.with("seen", "true").unwrap();
+                    library.change(page.id(), vec![Change::Replace { list, entry }]);
+                    replaced += 1;
+                }
+            }
+        }
+    }
+    library.save().unwrap();
+    assert!(replaced >= 40, "only {replaced} entries were tried");
+    assert_eq!(library.take_rejected().len(), 0);
+}
+
 #[test]
 fn the_same_page_cannot_be_added_twice() {
     let folder = tempfile::tempdir().unwrap();
@@ -243,22 +320,97 @@ fn the_same_page_cannot_be_added_twice() {
     assert!(matches!(library.page(Uuid::new_v4()), Err(Error::NoSuchPage(_))));
 }
 
+/// A blank page last changed at this moment, in milliseconds since 1970.
+fn blank_changed_at(time: u64) -> Page {
+    let mut json: Value = serde_json::from_str(&blank().to_json()).unwrap();
+    json["changed"] = time.into();
+    Page::parse(&json.to_string()).unwrap()
+}
+
+fn changed(library: &Library, page: &Page) -> u64 {
+    library.page(page.id()).unwrap().field("changed").unwrap().parse().unwrap()
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64
+}
+
 #[test]
-fn changing_a_page_moves_its_changed_time_but_never_back() {
+fn changing_a_page_always_raises_its_changed_time() {
     let folder = tempfile::tempdir().unwrap();
     let library = Library::open(folder.path()).unwrap();
-    let time = |id| library.page(id).unwrap().field("changed").unwrap().parse::<u64>().unwrap();
-    let old = Page::parse(&example("empty-whiteboard.json").replace("179839", "100000")).unwrap();
+    let old = blank_changed_at(100_000_000_000);
     let future = 9_000_000_000_000_000;
-    let mut ahead: Value = serde_json::from_str(&blank().to_json()).unwrap();
-    ahead["changed"] = future.into();
-    let ahead = Page::parse(&ahead.to_string()).unwrap();
+    let ahead = blank_changed_at(future);
     for page in [&old, &ahead] {
         keep(&library, page).unwrap();
         library.change(page.id(), vec![add(&stroke(), Place::End)]);
     }
-    assert!(time(old.id()) > 1_700_000_000_000);
-    assert_eq!(time(ahead.id()), future);
+    assert!(changed(&library, &old) > 1_700_000_000_000);
+    // This used to expect `future` itself. But then the page's picture, which the app
+    // redraws only when `changed` is different, would never show the new stroke.
+    assert_eq!(changed(&library, &ahead), future + 1);
+}
+
+/// A clock that was set back an hour looks the same as a page changed an hour from now.
+#[test]
+fn every_edit_raises_changed_after_the_clock_is_set_back() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let page = blank_changed_at(now() + 3_600_000);
+    let notebook = keep(&library, &page).unwrap();
+    let mut last = changed(&library, &page);
+    for _ in 0..10 {
+        library.change(page.id(), vec![add(&stroke(), Place::End)]);
+        let time = changed(&library, &page);
+        assert!(time > last, "{time} is not after {last}");
+        assert_eq!(library.pages(notebook).unwrap()[0].changed, time);
+        last = time;
+    }
+
+    // Edits that are saved in the same millisecond each count too.
+    for _ in 0..10 {
+        library.change(page.id(), vec![add(&stroke(), Place::End)]);
+    }
+    assert_eq!(changed(&library, &page), last + 10);
+
+    // Deleting and restoring a page doesn't change how it looks, and later edits still count.
+    library.delete_pages(&[page.id()]).unwrap();
+    library.restore_pages(&[page.id()]).unwrap();
+    assert_eq!(changed(&library, &page), last + 10);
+    library.change(page.id(), vec![add(&stroke(), Place::End)]);
+    assert_eq!(changed(&library, &page), last + 11);
+}
+
+#[test]
+fn changed_follows_the_clock_again_once_it_catches_up() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let ahead = now() + 300;
+    let page = blank_changed_at(ahead);
+    keep(&library, &page).unwrap();
+    library.change(page.id(), vec![add(&stroke(), Place::End)]);
+    library.save().unwrap();
+    while now() <= ahead + 100 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let before = now();
+    library.change(page.id(), vec![add(&stroke(), Place::End)]);
+    let time = changed(&library, &page);
+    assert!(before <= time && time <= now(), "{time} is not the real time");
+}
+
+#[test]
+fn changed_never_grows_past_what_the_format_allows() {
+    let largest = 9_007_199_254_740_991;
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let page = blank_changed_at(largest);
+    keep(&library, &page).unwrap();
+    library.change(page.id(), vec![add(&stroke(), Place::End)]);
+    let saved = library.page(page.id()).unwrap();
+    assert_eq!(saved.list(List::Items).len(), 1);
+    Page::parse(&saved.to_json()).expect("a page that was saved can always be imported");
 }
 
 #[test]
@@ -402,4 +554,427 @@ fn random_edits_match_a_plain_list() {
     }
     assert_eq!(library.page(page.id()).unwrap().list(List::Items), model);
     assert!(library.take_rejected().is_empty());
+}
+
+/// A small random number generator, so that a failing run can be repeated.
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, limit: i64) -> i64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % limit as u64) as i64
+    }
+
+    /// The same whole number, written in one of the ways JSON allows.
+    fn spell(&mut self, number: i64) -> String {
+        let sign = if number < 0 { "-" } else { "" };
+        let digits = number.unsigned_abs().to_string();
+        match self.below(8) {
+            0 => format!("{number}.0"),
+            1 => format!("{number}.000"),
+            2 => format!("{number}e0"),
+            3 if number != 0 => format!("{number}0E-1"),
+            4 => format!("{sign}{}.{}0e{}", &digits[..1], &digits[1..], digits.len() - 1),
+            5 => {
+                let short = digits.trim_end_matches('0');
+                if short.is_empty() {
+                    return "-0.0".into();
+                }
+                format!("{sign}{short}e+{}", digits.len() - short.len())
+            }
+            _ => number.to_string(),
+        }
+    }
+
+    fn pick<'a>(&mut self, choices: &[&'a str]) -> &'a str {
+        choices[self.below(choices.len() as i64) as usize]
+    }
+
+    fn color(&mut self) -> String {
+        format!("#{:08x}", self.below(1 << 32))
+    }
+
+    /// A list of values as differences, each value between these limits.
+    fn channel(&mut self, count: usize, low: i64, high: i64) -> (Vec<i64>, String) {
+        let mut values = vec![];
+        let mut steps = vec![];
+        let mut last = 0;
+        for _ in 0..count {
+            let value = low + self.below(high - low + 1);
+            steps.push(self.spell(value - last));
+            values.push(value);
+            last = value;
+        }
+        (values, format!("[{}]", steps.join(",")))
+    }
+
+    /// A stroke as JSON, and the values it holds.
+    fn stroke(&mut self) -> (String, Stroke) {
+        let count = 1 + self.below(6) as usize;
+        let mut points = BTreeMap::new();
+        let mut json = vec![];
+        for (channel, name, low, high) in [
+            (Channel::X, "x", -1_000_000_000, 1_000_000_000),
+            (Channel::Y, "y", -1_000_000_000, 1_000_000_000),
+            (Channel::Force, "force", 0, 1000),
+            (Channel::Altitude, "altitude", 0, 90),
+            (Channel::Azimuth, "azimuth", 0, 359),
+            (Channel::Roll, "roll", -180, 180),
+            (Channel::Width, "width", 0, 1_000_000_000),
+        ] {
+            let required = name == "x" || name == "y";
+            if required || self.below(2) == 0 {
+                let (values, steps) = self.channel(count, low, high);
+                points.insert(channel, values);
+                json.push(format!(r#""{name}":{steps}"#));
+            }
+        }
+        // Time starts at 0 and never goes back.
+        let (mut time, mut times, mut steps) = (0, vec![0], vec![self.spell(0)]);
+        for _ in 1..count {
+            let step = self.below(1000);
+            time += step;
+            times.push(time);
+            steps.push(self.spell(step));
+        }
+        points.insert(Channel::T, times);
+        json.push(format!(r#""t":[{}]"#, steps.join(",")));
+        let stroke = Stroke {
+            id: Uuid::new_v4(),
+            tool: self.pick(&["pen", "highlighter"]).into(),
+            color: self.color(),
+            width: 1 + self.below(1_000_000_000),
+            dash: self.pick(&["solid", "dashed", "dotted", "dashdot"]).into(),
+            start: self.below(9_007_199_254_740_992) as u64,
+            points,
+        };
+        let text = format!(
+            r#"{{"kind":"stroke","id":"{}","tool":"{}","color":"{}","width":{},"dash":"{}","start":{},"points":{{{}}}}}"#,
+            stroke.id,
+            stroke.tool,
+            stroke.color,
+            self.spell(stroke.width),
+            stroke.dash,
+            self.spell(stroke.start as i64),
+            json.join(","),
+        );
+        (text, stroke)
+    }
+
+    /// A size and a paper that go together.
+    fn size_and_paper(&mut self) -> (String, String) {
+        let width = 2 + self.below(999_999_999);
+        let height = 1 + self.below(1_000_000_000);
+        let endless = self.below(3) == 0;
+        let size = if endless {
+            "null".to_string()
+        } else {
+            format!(r#"{{"width":{},"height":{}}}"#, self.spell(width), self.spell(height))
+        };
+        if !endless && self.below(3) == 0 {
+            let file: String = (0..8).map(|_| format!("{:08x}", self.below(1 << 32))).collect();
+            let page = 1 + self.below(1000);
+            return (size, format!(r#"{{"kind":"file","file":"{file}","page":{}}}"#, self.spell(page)));
+        }
+        let pattern = self.pick(&["blank", "lined", "grid", "dotted"]);
+        let mut paper = format!(r#""kind":"plain","color":"{}","pattern":"{pattern}""#, self.color());
+        if pattern != "blank" {
+            let spacing = 1 + self.below(1_000_000_000);
+            paper += &format!(r#","patternColor":"{}","spacing":{}"#, self.color(), self.spell(spacing));
+        }
+        if !endless && self.below(2) == 0 {
+            let x = 1 + self.below(width - 1);
+            paper += &format!(r#","margin":{{"x":{},"color":"{}"}}"#, self.spell(x), self.color());
+        }
+        (size, format!("{{{paper}}}"))
+    }
+}
+
+/// Pages made by the rules of `formats/page.schema.json` and `formats/validate.mjs`. When
+/// this was written, the validator accepted all 500 too.
+#[test]
+fn every_page_that_follows_the_format_is_accepted() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let mut random = Random(5);
+    let mut pages = vec![];
+    let mut expected = vec![];
+    for _ in 0..500 {
+        let (size, paper) = random.size_and_paper();
+        Page::blank(&size, &paper).unwrap_or_else(|why| panic!("{why}: {size} {paper}"));
+        let mut strokes = vec![];
+        let mut items = vec![];
+        for _ in 0..random.below(4) {
+            let (json, stroke) = random.stroke();
+            items.push(json);
+            strokes.push(stroke);
+        }
+        let created = random.below(9_007_199_254_740_990);
+        let json = format!(
+            r#"{{"format":"nibla.page","version":{},"id":"{}","created":{},"changed":{},"size":{size},"paper":{paper},"items":[{}],"lines":[],"hints":[]}}"#,
+            random.spell(1),
+            Uuid::new_v4(),
+            random.spell(created),
+            random.spell(created + 1),
+            items.join(","),
+        );
+        pages.push(Page::parse(&json).unwrap_or_else(|why| panic!("{why}: {json}")));
+        expected.push((size, paper, strokes));
+    }
+    library.new_notebook("Random", None, None, &pages).unwrap();
+    for (page, (size, paper, strokes)) in pages.iter().zip(&expected) {
+        let mut changes = vec![
+            Change::Set { field: "size".into(), json: Some(size.clone()) },
+            Change::Set { field: "paper".into(), json: Some(paper.clone()) },
+        ];
+        for (entry, stroke) in page.list(List::Items).iter().zip(strokes) {
+            assert_eq!(&Stroke::from_entry(entry).unwrap(), stroke);
+            changes.push(Change::Replace { list: List::Items, entry: entry.with("seen", "true").unwrap() });
+        }
+        library.change(page.id(), changes);
+    }
+    library.save().unwrap();
+    let rejected = library.take_rejected();
+    assert!(rejected.is_empty(), "{rejected:?}");
+    // The numbers are kept as they were written.
+    for (page, (size, paper, _)) in pages.iter().zip(&expected) {
+        let saved = library.page(page.id()).unwrap();
+        assert_eq!((saved.field("size"), saved.field("paper")), (Some(size.as_str()), Some(paper.as_str())));
+    }
+}
+
+#[test]
+fn a_strokes_numbers_may_be_written_any_way_json_allows() {
+    let spelled = |number: &str| Stroke::from_entry(&stroke().with("width", number).unwrap()).map(|s| s.width);
+    for (json, width) in [
+        ("140", 140),
+        ("140.0", 140),
+        ("1e3", 1000),
+        ("1E+3", 1000),
+        ("1.4e2", 140),
+        ("1400e-1", 140),
+        ("1000000000.000", 1_000_000_000),
+        ("0.0000000001e10", 1),
+    ] {
+        assert_eq!(spelled(json), Ok(width), "{json}");
+    }
+    for json in [
+        "140.5",
+        "1e-1",
+        "0",
+        "-0.0",
+        "0e99999999999999999999999",
+        "-140",
+        "1000000001",
+        "1e10",
+        "1e400",
+        "1e99999999999999999999999",
+        "1e-99999999999999999999999",
+        "99999999999999999999999999999999999999999999999999",
+        "140.00000000000000000000000000000000000000000000001",
+        r#""140""#,
+        "null",
+        "[140]",
+        "true",
+    ] {
+        assert!(matches!(spelled(json), Err(Error::Broken(_))), "accepted {json}");
+    }
+
+    // Zero is fine for a time or a position, however it is written.
+    let points = r#"{"x":[-0.0,1e3,-5.0],"y":[-0,0e9,0.0],"t":[-0.0,4.0,0]}"#;
+    let odd = stroke().with("points", points).unwrap().with("start", "-0.0").unwrap();
+    let read = Stroke::from_entry(&odd).unwrap();
+    assert_eq!(read.start, 0);
+    assert_eq!(read.points[&Channel::X], [0, 1000, 995]);
+    assert_eq!(read.points[&Channel::Y], [0, 0, 0]);
+    assert_eq!(read.points[&Channel::T], [0, 4, 4]);
+    assert_eq!(Stroke::from_entry(&read.update(&odd).unwrap()).unwrap(), read);
+    for points in [
+        r#"{"x":[1.5],"y":[1],"t":[0]}"#,
+        r#"{"x":[1e300],"y":[1],"t":[0]}"#,
+        r#"{"x":["1"],"y":[1],"t":[0]}"#,
+        r#"{"x":1,"y":[1],"t":[0]}"#,
+        r#"{"x":[1.0,9223372036854775807],"y":[1,1],"t":[0,0]}"#,
+    ] {
+        let broken = stroke().with("points", points).unwrap();
+        assert!(matches!(Stroke::from_entry(&broken), Err(Error::Broken(_))), "accepted {points}");
+    }
+}
+
+#[test]
+fn an_error_says_only_once_that_the_page_is_wrong() {
+    for (field, json) in [
+        ("width", "140.5"),
+        ("points", r#"{"x":[1.5],"y":[1],"t":[0]}"#),
+        ("points", r#"{"x":1,"y":[1],"t":[0]}"#),
+        ("points", r#"{"x":[1],"x":[1],"y":[1],"t":[0]}"#),
+        ("points", "3"),
+    ] {
+        let error = Stroke::from_entry(&stroke().with(field, json).unwrap()).unwrap_err().to_string();
+        assert_eq!(error.matches("this isn't a valid Nibla page").count(), 1, "{error}");
+    }
+}
+
+const SHEET: &str = r#"{"width":61200,"height":79200}"#;
+
+/// Sizes and papers that the validator refuses. Each comes with a partner that is fine.
+fn bad_looks() -> Vec<(String, String)> {
+    let mut bad = vec![];
+    for size in [
+        "{}",
+        "3",
+        r#""letter""#,
+        "[]",
+        r#"{"width":61200}"#,
+        r#"{"width":0,"height":1}"#,
+        r#"{"width":-0.0,"height":1}"#,
+        r#"{"width":1,"height":-1}"#,
+        r#"{"width":1.5,"height":1}"#,
+        r#"{"width":1,"height":1000000001}"#,
+        r#"{"width":1,"height":1e10}"#,
+        r#"{"width":"1","height":1}"#,
+        r#"{"width":null,"height":1}"#,
+    ] {
+        bad.push((size.to_string(), PAPER.to_string()));
+    }
+    let file = "0".repeat(64);
+    for paper in [
+        "null".to_string(),
+        "{}".to_string(),
+        r#""plain""#.to_string(),
+        r##"{"color":"#ffffffff","pattern":"blank"}"##.to_string(),
+        r##"{"kind":3,"color":"#ffffffff","pattern":"blank"}"##.to_string(),
+        r##"{"kind":"plain","pattern":"blank"}"##.to_string(),
+        r##"{"kind":"plain","color":"white","pattern":"blank"}"##.to_string(),
+        r##"{"kind":"plain","color":"#FFFFFFFF","pattern":"blank"}"##.to_string(),
+        r##"{"kind":"plain","color":"#ffffffff"}"##.to_string(),
+        r##"{"kind":"plain","color":"#ffffffff","pattern":"zigzag"}"##.to_string(),
+        r##"{"kind":"plain","color":"#ffffffff","pattern":"lined"}"##.to_string(),
+        r##"{"kind":"plain","color":"#ffffffff","pattern":"lined","patternColor":"#ffffffff"}"##.to_string(),
+        r##"{"kind":"plain","color":"#ffffffff","pattern":"lined","spacing":2400}"##.to_string(),
+        r##"{"kind":"plain","color":"#ffffffff","pattern":"grid","patternColor":"red","spacing":2400}"##.to_string(),
+        r##"{"kind":"plain","color":"#ffffffff","pattern":"grid","patternColor":"#ffffffff","spacing":0}"##.to_string(),
+        r##"{"kind":"plain","color":"#ffffffff","pattern":"blank","spacing":2400}"##.to_string(),
+        r##"{"kind":"plain","color":"#ffffffff","pattern":"blank","patternColor":"#ffffffff"}"##.to_string(),
+        r##"{"kind":"plain","color":"#ffffffff","pattern":"blank","margin":null}"##.to_string(),
+        r##"{"kind":"plain","color":"#ffffffff","pattern":"blank","margin":{"x":5}}"##.to_string(),
+        r##"{"kind":"plain","color":"#ffffffff","pattern":"blank","margin":{"x":0,"color":"#ffffffff"}}"##.to_string(),
+        r##"{"kind":"plain","color":"#ffffffff","pattern":"blank","margin":{"x":61200.0,"color":"#ffffffff"}}"##
+            .to_string(),
+        format!(r#"{{"kind":"file","file":"{file}"}}"#),
+        format!(r#"{{"kind":"file","file":"{file}","page":0}}"#),
+        format!(r#"{{"kind":"file","file":"{file}","page":1.5}}"#),
+        format!(r#"{{"kind":"file","file":"{file}0","page":1}}"#),
+        format!(r#"{{"kind":"file","file":"{}","page":1}}"#, "A".repeat(64)),
+        r#"{"kind":"file","page":1}"#.to_string(),
+    ] {
+        bad.push((SHEET.to_string(), paper));
+    }
+    // An endless whiteboard can't have a file or a margin line.
+    bad.push(("null".into(), format!(r#"{{"kind":"file","file":"{file}","page":1}}"#)));
+    let margin = r##"{"kind":"plain","color":"#ffffffff","pattern":"blank","margin":{"x":5,"color":"#ffffffff"}}"##;
+    bad.push(("null".into(), margin.into()));
+    // JSON may write any letter as a code, and it's still the same word.
+    bad.push(("null".into(), format!(r#"{{"kind":"\u0066ile","file":"{file}","page":1}}"#)));
+    bad.push(("null".into(), margin.replace("plain", r"\u0070lain")));
+    bad
+}
+
+#[test]
+fn a_broken_size_or_paper_is_refused() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let page = blank();
+    keep(&library, &page).unwrap();
+    let set = |field: &str, json: &str| Change::Set { field: field.into(), json: Some(json.into()) };
+    let looks = bad_looks();
+    for (size, paper) in &looks {
+        assert!(matches!(Page::blank(size, paper), Err(Error::Broken(_))), "accepted {size} with {paper}");
+        library.change(page.id(), vec![set("size", size), set("paper", paper)]);
+        library.change(page.id(), vec![set("paper", paper), set("size", size)]);
+    }
+    library.save().unwrap();
+    let rejected = library.take_rejected();
+    assert_eq!(rejected.len(), looks.len() * 2);
+    for rejected in rejected {
+        assert!(matches!(rejected.why, Error::Broken(_)), "{:?}", rejected.why);
+    }
+    let after = library.page(page.id()).unwrap();
+    assert_eq!((after.field("size"), after.field("paper")), (page.field("size"), page.field("paper")));
+}
+
+#[test]
+fn size_and_paper_must_fit_together_after_an_edit_and_not_halfway() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let file = format!(r#"{{"kind":"file","file":"{}","page":2}}"#, "ab".repeat(32));
+    let page = Page::blank("null", PAPER).unwrap();
+    keep(&library, &page).unwrap();
+    let set = |field: &str, json: &str| Change::Set { field: field.into(), json: Some(json.into()) };
+
+    // Alone, the paper would leave an endless page with a file on it.
+    library.change(page.id(), vec![set("paper", &file)]);
+    library.save().unwrap();
+    assert_eq!(library.take_rejected().len(), 1);
+    // Together they are fine, in either order.
+    library.change(page.id(), vec![set("paper", &file), set("size", SHEET)]);
+    library.change(page.id(), vec![set("size", "null"), set("paper", PAPER)]);
+    library.change(page.id(), vec![set("size", SHEET), set("paper", &file)]);
+    library.save().unwrap();
+    assert!(library.take_rejected().is_empty());
+    // The page has a file now, so it can't become endless.
+    library.change(page.id(), vec![set("size", "null")]);
+    library.save().unwrap();
+    assert_eq!(library.take_rejected().len(), 1);
+    let after = library.page(page.id()).unwrap();
+    assert_eq!((after.field("size"), after.field("paper")), (Some(SHEET), Some(file.as_str())));
+}
+
+#[test]
+fn paper_from_a_newer_nibla_is_kept() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let texture = r##"{"kind":"plain","color":"#ffffffff","pattern":"blank","texture":[1.50,{"a":null}]}"##;
+    let folded = r#"{"width":61200,"height":79200,"fold":0.5}"#;
+    for (size, paper) in [
+        (SHEET, r#"{"kind":"hologram","depth":-1.5}"#),
+        ("null", r#"{"kind":"hologram","margin":7}"#),
+        (folded, texture),
+    ] {
+        let page = Page::blank(size, paper).unwrap();
+        assert_eq!((page.field("size"), page.field("paper")), (Some(size), Some(paper)));
+        let other = blank();
+        library.new_notebook("Newer", None, None, &[page.clone(), other.clone()]).unwrap();
+        let set = |field: &str, json: &str| Change::Set { field: field.into(), json: Some(json.into()) };
+        library.change(other.id(), vec![set("size", size), set("paper", paper)]);
+        library.save().unwrap();
+        assert!(library.take_rejected().is_empty());
+        for id in [page.id(), other.id()] {
+            let saved = library.page(id).unwrap();
+            assert_eq!((saved.field("size"), saved.field("paper")), (Some(size), Some(paper)));
+        }
+    }
+}
+
+/// The library used to store any size and paper. Those pages must still open, take ink,
+/// and be put right one field at a time.
+#[test]
+fn a_page_stored_with_a_broken_paper_still_works() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let old = blank().to_json().replace(PAPER, "{}").replace(SHEET, r#"{"width":0}"#);
+    assert_ne!(old, blank().to_json());
+    let page = Page::parse(&old).expect("opening a page doesn't check its paper");
+    keep(&library, &page).unwrap();
+    let set = |field: &str, json: &str| Change::Set { field: field.into(), json: Some(json.into()) };
+    library.change(page.id(), vec![add(&stroke(), Place::End)]);
+    library.change(page.id(), vec![set("paper", PAPER)]);
+    library.change(page.id(), vec![set("size", SHEET)]);
+    library.save().unwrap();
+    assert!(library.take_rejected().is_empty());
+    let mended = library.page(page.id()).unwrap();
+    assert_eq!((mended.field("size"), mended.field("paper")), (Some(SHEET), Some(PAPER)));
+    assert_eq!(mended.list(List::Items).len(), 1);
 }

@@ -12,6 +12,10 @@ _Avoid_: Vault, workspace
 One sheet with its paper, ink, **Lines** and **Hints**. A whiteboard is a page with no edges.
 _Avoid_: Canvas, document
 
+**Margin line**:
+The line down the side of plain paper, from the top of the page to the bottom. A **Mark** sits in the margin, but isn't this line.
+_Avoid_: Border
+
 **Folder**:
 Holds **Notebooks** and other folders. It can have a color.
 _Avoid_: Directory, group
@@ -19,6 +23,10 @@ _Avoid_: Directory, group
 **Notebook**:
 Holds pages in order. A quick note, a whiteboard or an opened PDF is a notebook too.
 _Avoid_: Document, file
+
+**File**:
+A PDF or image kept in the **Library**. Pages show it as their paper.
+_Avoid_: Attachment, asset
 
 **Stroke**:
 One mark made between the pen touching the page and lifting off.

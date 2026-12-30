@@ -14,6 +14,7 @@ To test the formats: `npm ci && npm test`. To check your own page: `node validat
 
 - `validate.mjs` finds mistakes in how a page or hint is put together, such as a hint that leaves out a line it depends on. It doesn't redo any math.
 - `proof.mjs` redoes the math in a hint's proof, and rejects the `unsure` cases below. **The math team must run every hint its checker makes through both.**
+- `derivative.mjs` finds derivatives and small changes written with a d, such as `dx`. The step checker and `proof.mjs` share it. It doesn't look for `\partial`, `\int`, `\over` or `y'`: `proof.mjs` has its own list of those, and the step checker can't read them.
 
 ## Rules for all three
 
@@ -40,10 +41,13 @@ The schemas are stricter than this on purpose. They describe what today's code m
 
 ## A page
 
-A page stores its size, paper, ink, lines of math and hints. It doesn't store its notebook, folder, tags or position among other pages, because those belong to the library. Whether pages scroll separately or together is still open, and nothing here depends on it.
+A page stores its size, paper, ink, lines of math and hints. It doesn't store its notebook, folder, tags or position among other pages, because those belong to the library. Pages scroll one after another, and the app handles that.
 
 - **`size`** is `null` for an endless whiteboard. Positions there can be negative.
 - **`paper`** is either plain (a color and a pattern) or one page of a PDF or image. Files are named by their SHA-256 fingerprint, so a 500-page PDF is stored once, not 500 times.
+- **More templates** should be stored as file paper, one PDF each, so new ones never need a new version.
+- **`margin`** is there only if plain paper has a margin line. It's one line from the top edge to the bottom, in its own color, with its center `x` from the left edge. Draw it over the pattern and under the items. Any pattern may have one, even blank, but an endless whiteboard can't. To change only a color or pattern, edit the paper the page has, or the margin line is lost. New pages get their `paper` from [white paper with blue lines and a red margin](examples/lined-with-margin.json), until the writer picks another default.
+- **Where the pattern sits:** ruled lines are at every multiple of `spacing` from the top, but not on the page's edges. Grid columns do the same from the left, and dots sit where the two would cross. Ruled, grid and margin lines are 0.5 pt thick and dots are 1.5 pt across, until the screen design settles it.
 - **PDF pages** are placed as a reader shows them: cropped to the crop box, rotated, then stretched to fill `size`. This is what makes exported ink line up.
 - **`bookmark`** is there only if the page is bookmarked. Its `note` may be empty.
 - **`items`** are what's drawn, back to front. Version 1 has strokes, and entries that say where each typed or calculated line sits. Images and text boxes will be new kinds of item.
@@ -86,8 +90,16 @@ How the core arranges pages on disk is the core team's choice. It may use a data
   - The line directly before comes first. For `=10`, that's the line it continues.
   - Lines that define a variable used here, such as `a=5`, come after it. Without them, the checker would try other values of `a` and wrongly call `2a = 10` a slip.
   - For A × B, A comes first.
-- **`asked`** says what the writer asked for, such as `solve` or `integrate`, and `variable` says for which variable. Nibla never calculates unasked, so an answer without it is invalid. A faint answer the writer hasn't kept isn't saved.
+- **`asked`** says what the writer asked for, such as `solve`, and `variable` says for which variable. Nibla never calculates unasked, so an answer without it is invalid. A faint answer the writer hasn't kept isn't saved.
+- **`assuming`** lists the conditions an answer needs, and all of them must be true. Simplifying (x²-1)/(x-1) to x+1 needs `x-1\ne0`. Write each one with `=`, `<`, `>`, `\le`, `\ge` or `\ne`, and leave the list out when there are none.
 - **Answers are exact.** Save `\frac{1}{8}`, and work out 0.125 only when the writer taps. If there is no exact form, start with `\approx`.
+
+| `asked` so far | Meaning |
+| --- | --- |
+| `simplify` | Write it more simply |
+| `solve` | Find the values that make it true |
+| `determinant`, `inverse`, `row-reduce` | The matrix operations |
+| `differentiate`, `integrate` | The derivative or integral by `variable`. An integral ends in `+C` |
 
 ### The reading
 
@@ -150,18 +162,22 @@ One false alarm costs more trust than one missed slip, so the checker stays quie
 | Case | Example |
 | --- | --- |
 | The new line is a bare expression | `x=2`, then `x^{2}+1` |
-| A bare expression is followed by a full equation | `x^{2}-4`, then `x^{2}-4=0` |
+| A bare expression, or a line that starts with a relation, is followed by a full equation | `x^{2}-4`, then `x^{2}-4=0`. `=(x-2)(x+2)`, then `(x-2)(x+2)=0` |
 | The new line starts with a relation, and the first line in `from` is an inequality, or an equation whose left side is more than a name like `y` or `f(x)` | `2x+6=10`, then `=2x` |
 | The new line has a variable that `from` doesn't | `2x+6=10`, then `y=x+1` |
 | The new line loses a variable. This is fine when `from` has several lines or a system | `y=2x+3`, then `x=0` for an intercept. `x^{2}+1`, then `=2^{2}+1` |
 | The new line swaps two variables | `y=2x+3`, then `x=2y+3` for an inverse |
-| Any line has a derivative, integral, limit or cross product. Versions 33 to 36 will add these | `y=x^{2}`, then `\frac{dy}{dx}=2x` |
+| Any line has a derivative, integral, limit or cross product. Versions 33 to 36 will add these | `y=x^{2}`, then `\frac{dy}{dx}=2x`. `d(x^{2})`, then `=2x\,d x`. But `d(x+1)` is a product, and `d(t)=` at the start of a line names a function if the rest has a t or no letters at all |
 | The page defines a variable in the step, but `follows` doesn't name that line | `a=5` higher up |
 | A side has no real value, such as division by zero. Use complex numbers only if the work has an i | `x^{3}=8` has complex roots, so ignore them |
 | The numbers can't be written exactly | A solution of `x^{5}-x-1=0` |
 | The slip is inside a line that follows nothing | `2(x-3)=2x-3` on its own |
 
+A definition counts by its letter alone, so an unlinked `y_{1}=5` also matters to a step that uses only `y`.
+
 **Work further up** matters too. From √(x+2) = x, a writer may reach (x-2)(x+1) = 0 and then rightly drop x = -1. So `earlier` lists every full equation or inequality above `from` in the same work, and the numbers must make those true as well. After one slip, later steps often become `unsure` until it's fixed.
+
+**Conditions** carry over. If any line above in the same work is an answer with `assuming`, copy its conditions into the step's own `assuming`. Numbers that break one can't prove a slip.
 
 **Separate cases** need care. After x² = 4, a writer may put x = 2 on one line and x = -2 on the next. When several lines follow the same lines, `beside` lists the others, and it's a slip only if they are all false too. When such a line is added, check its neighbors again, because an earlier hint may no longer be true.
 
@@ -169,6 +185,7 @@ These rules miss some real slips on purpose. They can be loosened later without 
 
 ### What the writer reads
 
+- **The mark:** `size` is `tiny` when one small fix, such as a sign or a number, makes the step right, and `big` otherwise. The app draws a triangle or a circle. If `size` is missing, treat the slip as `big`.
 - **First tap:** `parts`, the pieces that broke, in either line. It's empty if the checker can't tell.
 - **Second tap:** `reason`, a short code. The app turns it into words, so wording can change without touching the checker.
 - **Only if asked:** `fix`, a corrected line.

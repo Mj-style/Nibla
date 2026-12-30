@@ -1,6 +1,6 @@
 # A library is one database, with a row for each stroke
 
-A library is a folder holding one SQLite database, `library.sqlite`. Each stroke, line of math and hint is its own row, holding the same JSON as the [shared format](../../formats/README.md), compressed. Reading a page joins its rows back together.
+A library is a folder holding one SQLite database, `library.sqlite`, and a `files` folder for PDFs and images. Each stroke, line of math and hint is its own row, holding the same JSON as the [shared format](../../formats/README.md), compressed. Reading a page joins its rows back together.
 
 We chose this because autosave has to be small and safe. Saving a stroke writes that stroke and the page's date, however full the page is. SQLite either finishes a save or undoes it, even if the app is killed halfway, so we don't have to write that part ourselves.
 
@@ -24,9 +24,10 @@ A full page takes 370 KB on the disk, or 754 KB as plain JSON. Compressing whole
 
 ## Consequences
 
-- Nobody needs Nibla to read their notes only once they are exported, because the database itself is compressed. Backup (version 15) should write the shared JSON.
+- Nobody needs Nibla to read their notes only once they are exported, because the database itself is compressed. Backup (version 15) should write the shared JSON and the `files` folder, because a page holds only its file's fingerprint.
 - Each row carries a checksum, so damaged ink gives an error and never opens as different ink.
-- PDFs and images will be separate files in the same folder, named by fingerprint. They aren't built yet.
+- PDFs and images are separate files in a `files` folder beside the database, named by fingerprint. A 32 MB PDF in the database would make every backup and tidy-up of it slower, and the iPad draws a PDF from a file on disk.
+- A file is copied under a temporary name, then renamed once all of it is on the disk. So a crash can leave a stray copy, but never half a file under its real name.
 - 100,000 completely full pages would need about 37 GB. If real libraries get too big, pages that haven't been touched for a while can be compressed whole.
 - Sync (version 43) will need more. Removed strokes leave no trace, and the numbers that hold the drawing order can change.
-- Never copy `library.sqlite` alone while Nibla is open. The newest strokes are in `library.sqlite-wal` beside it.
+- Never copy `library.sqlite` alone while Nibla is open. The newest strokes are in `library.sqlite-wal` beside it, and PDFs and images are in `files`.

@@ -6,18 +6,27 @@ import { checkProblems, decode, pageProblems, rangeProblem } from '../validate.m
 const read = (name) => JSON.parse(readFileSync(new URL(`../examples/${name}.json`, import.meta.url), 'utf8'));
 const otherId = '00000000-0000-4000-8000-000000009999';
 
-for (const name of ['empty-whiteboard', 'typed-slip', 'more-slips', 'handwritten-on-pdf']) {
+for (const name of ['empty-whiteboard', 'lined-with-margin', 'typed-slip', 'more-slips', 'handwritten-on-pdf']) {
   test(`${name} is a good page`, () => assert.deepEqual(pageProblems(read(name)), []));
 }
 
 // Each case breaks a good page in one way and names the complaint it must cause.
 const breaks = [
   ['typed-slip', 'a newer version number', (p) => (p.version = 2), /version/],
+  ['typed-slip', 'a slip size nobody knows', (p) => (p.hints[0].size = 'medium'), /size/],
   ['typed-slip', 'a misspelled field', (p) => (p.lines[0].reeding = 1), /additional/],
   ['typed-slip', 'one id used twice', (p) => (p.lines[1].id = p.lines[0].id), /used twice/],
   ['typed-slip', 'text that is not ASCII', (p) => (p.lines[0].reading.latex = 'x≤2'), /pattern/],
   ['typed-slip', 'a typed line with no reading', (p) => delete p.lines[0].reading, /reading/],
   ['typed-slip', 'an answer nobody asked for', (p) => delete p.lines[2].asked, /asked/],
+  ['typed-slip', 'conditions on a line that is not an answer', (p) => (p.lines[0].assuming = ['x\\ne1']), /assuming/],
+  ['typed-slip', 'an empty list of conditions', (p) => (p.lines[2].assuming = []), /assuming/],
+  ...['x-1', 'x\\ne', 'x\\ne1\\lor y', '\\begin{cases}\\end{cases}'].map((condition) => [
+    'typed-slip', `${condition} as a condition`, (p) => (p.lines[2].assuming = [condition]), /not a condition/,
+  ]),
+  ['typed-slip', 'a hint that drops a condition', (p) => {
+    p.lines[0] = { ...p.lines[0], source: 'calculated', asked: 'simplify', follows: [{ line: p.lines[3].id }], assuming: ['x\\ne8'] };
+  }, /assuming must list/],
   ['typed-slip', 'a line that follows a missing line', (p) => (p.lines[3].follows = [{ line: otherId }]), /not on the page/],
   ['typed-slip', 'lines that follow each other', (p) => (p.lines[0].follows = [{ line: p.lines[1].id }]), /follows itself/],
   ['typed-slip', 'a hint with no proof', (p) => delete p.hints[0].proof, /proof/],
@@ -26,6 +35,13 @@ const breaks = [
   ['typed-slip', 'a hint part outside its step', (p) => (p.hints[0].parts[0].line = otherId), /outside the step/],
   ['typed-slip', 'a hint part past the end', (p) => (p.hints[0].parts[0].at = [3, 40]), /past the end/],
   ['handwritten-on-pdf', 'a file on an endless page', (p) => (p.size = null), /endless/],
+  ['handwritten-on-pdf', 'a margin on a PDF page', (p) => (p.paper.margin = { x: 9000, color: '#e58a8aff' }), /additional/],
+  ['lined-with-margin', 'a margin with no color', (p) => delete p.paper.margin.color, /margin.*color/],
+  ['lined-with-margin', 'a margin with no position', (p) => delete p.paper.margin.x, /margin.*'x'/],
+  ['lined-with-margin', 'a misspelled margin field', (p) => (p.paper.margin.colour = '#e58a8aff'), /margin.*additional/],
+  ['lined-with-margin', 'a margin at the very edge', (p) => (p.paper.margin.x = 0), /margin/],
+  ['lined-with-margin', 'a margin on the far edge', (p) => (p.paper.margin.x = p.size.width), /margin.*inside/],
+  ['lined-with-margin', 'a margin on an endless page', (p) => (p.size = null), /endless.*margin/],
   ['handwritten-on-pdf', 'a page number of 0', (p) => (p.paper.page = 0), /page/],
   ['handwritten-on-pdf', 'channels of different lengths', (p) => p.items[0].points.force.pop(), /different number/],
   ['handwritten-on-pdf', 'time going backwards', (p) => (p.items[0].points.t[2] = -1), /backwards/],
@@ -56,6 +72,93 @@ for (const [name, what, change, complaint] of breaks) {
     assert.match(pageProblems(page).join('\n'), complaint);
   });
 }
+
+// Each case is a definition nobody linked, and a step that uses its letter.
+// The rule is the step checker's own (math/src/checker/page.mjs): the letter counts,
+// not the subscript, so y_{1}=5 also matters to a step about y.
+const unlinked = [
+  ['y_{1}=5', '2y_{1}', '=10=11'],
+  ['y_1=5', '2y_1', '=10=11'],
+  ['y_{12}=5', '2y_{12}', '=10=11'],
+  ['y_{1}=5', '2y', '=10=11'],
+  ['\\theta_{1}=5', '2\\theta_{1}', '=10=11'],
+  ['f(x)=x', 'f(x)+1', '=x+2'],
+  ['f(x)=x', '2f(2)', '=5'],
+  ['f(x)=x', "f'(x)", '=2'],
+  ["y'=5", '2y', '=10=11'],
+  ["f'(x)=x", '2f(2)', '=5'],
+  ['x_{n+1}=5', '2x_{n+1}', '=10=11'],
+  ['v_{\\max}=5', '2v_{\\max}', '=10=11'],
+  ['f(\\theta)=5', '2f(2)', '=10=11'],
+  ['f (x)=x', '2f(2)', '=5'],
+  ['\\Delta=5', '2\\Delta', '=10=11'],
+  ['\\Omega_1=5', '2\\Omega_1', '=10=11'],
+  ['\\ell=5', '2\\ell', '=10=11'],
+  // These are written low, but they are used, not only labels.
+  ['a=5', '\\int_{a}^{9}1dx', '=4=5'],
+  ['a=5', '\\log_a(25)', '=2=3'],
+  ['n=5', 'x_{n+1}', '=x_{7}'],
+];
+for (const [definition, before, after] of unlinked) {
+  test(`catches ${before} when ${definition} is not linked`, () => {
+    assert.match(pageProblems(pageWith(definition, before, after)).join('\n'), /defines/);
+  });
+}
+
+test('a definition of another letter does not matter', () => {
+  for (const definition of ['y_{1}=5', 'f(x)=x', "f'(x)=x"]) {
+    assert.doesNotMatch(pageProblems(pageWith(definition, '2b', '=10=11')).join('\n'), /defines/);
+  }
+});
+
+// The same letters, but not the thing that was defined.
+const unrelated = [
+  ['\\sin(x)=1', '2\\sin(x)'],
+  ['\\ln(x)=1', '2\\ln(x)'],
+  ['f(x)=x', '2x_f'],
+  ['f(x)=x', '2x_{f}'],
+  ['f_1=5', '2x\\text{ if }x>0'],
+  ['f_1=5', '2x_{\\text{if}}'],
+  ['f_1=5', '2\\omega_{f}'],
+];
+for (const [definition, before] of unrelated) {
+  test(`${definition} does not matter to ${before}`, () => {
+    assert.doesNotMatch(pageProblems(pageWith(definition, before, '=10=11')).join('\n'), /defines/);
+  });
+}
+
+/** The more-slips page, with its a=5 swapped for another definition that its step does not follow. */
+function pageWith(definition, before, after) {
+  const page = read('more-slips');
+  const [step, proof] = [page.hints[1].step, page.hints[1].proof];
+  page.lines[3].reading = { latex: definition };
+  page.lines[4].reading = { latex: before };
+  page.lines[5].reading = { latex: after };
+  page.lines[5].follows.pop();
+  step.from.pop();
+  proof.from.pop();
+  step.from[0].latex = before;
+  step.to.latex = after;
+  return page;
+}
+
+test('an answer may carry the conditions it needs', () => {
+  const page = read('more-slips');
+  const answer = page.lines.find((line) => line.source === 'calculated');
+  assert.deepEqual(answer.assuming, ['x-1\\ne0']);
+  assert.deepEqual(pageProblems(page), []);
+});
+
+test('any plain pattern may have a margin', () => {
+  const page = read('lined-with-margin');
+  for (const pattern of ['lined', 'grid', 'dotted']) {
+    page.paper.pattern = pattern;
+    assert.deepEqual(pageProblems(page), []);
+  }
+  const { kind, color, margin } = page.paper;
+  page.paper = { kind, color, margin, pattern: 'blank' };
+  assert.deepEqual(pageProblems(page), []);
+});
 
 test('a page from a newer app fails only as something new to write', () => {
   // Apps must open this page and save it back unchanged. See the README.

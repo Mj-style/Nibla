@@ -1,0 +1,37 @@
+name: Math
+on:
+  push:
+    branches: [main]
+    paths: [math/**, formats/**, testsets/problems/**, testsets/steps/**, .github/workflows/math.yml]
+  pull_request:
+    paths: [math/**, formats/**, testsets/problems/**, testsets/steps/**, .github/workflows/math.yml]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    # It takes about 5 minutes. This stops work that never ends.
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: math
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      # The step checker's hints are tested with the shared format's own checks.
+      - run: npm ci
+        working-directory: formats
+      - run: npm ci
+      - run: npm test
+      # The same tests again, on the two files that the iPad app loads.
+      - run: npm run bundle
+      - run: npm run test:bundles
+      - run: pip install -r tools/requirements.txt
+      # 500 of every kind of problem.
+      - run: python tools/compare_with_sympy.py 4000
+      - run: python tools/compare_calculus_with_sympy.py 600

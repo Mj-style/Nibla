@@ -121,6 +121,9 @@ final class LibraryTests: XCTestCase {
         }
         XCTAssertNil(library.trouble())
         XCTAssertEqual(describe(error: .Full), "the device is full")
+        XCTAssertEqual(describe(error: .UnsupportedFile), "this file isn't a PDF, PNG or JPEG")
+        let fingerprint = String(repeating: "0f", count: 32)
+        XCTAssertEqual(describe(error: .NoSuchFile(fingerprint)), "file \(fingerprint) is not in the library")
 
         // A change that makes no sense is handed back with its ink.
         let stroke = Stroke(
@@ -134,6 +137,15 @@ final class LibraryTests: XCTestCase {
         guard case .replace(.items, let entry)? = rejected.first?.changes.first else { return XCTFail() }
         XCTAssertEqual(try entry.stroke(), stroke)
         XCTAssertTrue(library.takeRejected().isEmpty)
+    }
+
+    func testASavedPageSaysSo() throws {
+        let (library, page) = try libraryWithPage()
+        library.change(page: page, changes: [.set(field: "bookmark", json: #"{"note":"a"}"#)])
+        try library.save()
+        let read = try library.page(id: page)
+        XCTAssertEqual(read.field(name: "bookmark"), #"{"note":"a"}"#)
+        XCTAssertFalse(read.hasUnsavedChanges())
     }
 
     func testFoldersNotebooksAndPages() throws {

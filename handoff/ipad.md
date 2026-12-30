@@ -1,8 +1,8 @@
 # iPad and Chrome site handoff
 
-**Written:** 2026-12-27, by the version 1 thread. Updated the same day by the thread that connected the core.
+**Written:** 2026-12-28, by the version 1 thread. Updated 2026-12-30, when this branch caught up with `main`.
 
-**Works:** see [pull request 1](https://github.com/Mj-style/Nibla/pull/1) for the state of the build. The iPad app and the Chrome site show only their name, version and build code. `docs/install-and-roll-back.md` has the steps for people.
+**Works:** [pull request 1](https://github.com/Mj-style/Nibla/pull/1) builds, and its app opened correctly on a simulated iPad Air. The installer for MananJ is [Nibla-09d5ef2.ipa](https://github.com/Mj-style/Nibla/actions/runs/52146112808/artifacts/17991291220) (needs a GitHub sign-in, kept for 90 days). Nobody has looked at the screenshot from that test, because cloud agents can't download files from a run. The iPad app and the Chrome site show only their name, version and build code. `docs/install-and-roll-back.md` has the steps for people.
 
 **Notes core:** the app now saves and reopens one trial page through the Rust core. It's a plain test screen, not the design, and draws with a pencil or a finger.
 
@@ -33,12 +33,11 @@
 - Once, on a slow GitHub Mac, the force-quit test counted 1 stroke where it had drawn 2, before the force quit. It then passed 6 times in a row with the touches traced, so the touch was probably late, but that isn't proven. If a stroke goes missing again, start in `TrialCanvas.swift`.
 - Checks run on a branch as it is, not as it would be after merging. Update a branch from `main` before merging it.
 
-**Next:** MananJ installs it. Then tag `v1` and do the practice rollback in `docs/install-and-roll-back.md`.
+**Next:** MananJ installs it, following `docs/install-and-roll-back.md`. It should show "Version 1" and "Build 09d5ef2". Pull request 1 stays open until MananJ says it works on the iPad. Then merge it, tag `v1` before merging pull request 7, and do the practice rollback in `docs/install-and-roll-back.md`.
 
-**Then finish [pull request 7](https://github.com/Mj-style/Nibla/pull/7)**, which connects the app to the core. As of 2026-12-28 03:55 UTC:
+**[Pull request 7](https://github.com/Mj-style/Nibla/pull/7)** connects the app to the core. On 2026-12-30 it was brought up to date with `main` and pull request 1, and the link gained the core's two newer errors and `hasUnsavedChanges`. Look at its checks for whether the newest commit passed.
 
-- Its last code commit, `8d151dc`, passed every check, but `main` has moved on since. Merge `main` into its branch, `claude/project-thread-v5vaor`. Only `.gitignore` and `docs/licenses.md` conflict. Keep the lines from both sides.
-- Run the checks again after that. They haven't run together with what `main` gained on 2026-12-28.
-- Merge pull request 1 and tag `v1` first, so that version 1 stays the empty app.
+- MananJ chose to try this one on the iPad first, as a test build: scribble, rest a palm, force-quit. That doesn't approve version 1.
+- Merge pull request 1 and tag `v1` before merging it, so that version 1 stays the empty app.
 
 **Skills to use:** `tdd`, `diagnosing-bugs`
