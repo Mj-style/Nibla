@@ -1,6 +1,6 @@
 # Nibla plan
 
-Nibla becomes a native iPad notes app with a math engine inside, plus a Chrome site for viewing and exporting. One or two testers join at version 15, most people at version 24, and it reaches the App Store at version 49.
+Nibla becomes a native iPad notes app with a math engine inside, plus a Chrome site for viewing and exporting. It comes in about five big releases. The 49 versions below are a checklist of what goes in them.
 
 ## Product rules
 
@@ -18,9 +18,24 @@ A slip is **tiny** when one small fix, such as a sign or a number, makes the ste
 
 Twisting the Pencil after a squeeze to change stroke size is an idea to try in version 10, not a decision.
 
+## The releases
+
+Decided by MananJ on 2026-12-30. The order here wins over the version numbers.
+
+| Release | What you get | Mostly versions |
+| --- | --- | --- |
+| 1. A notes app | Good enough for class notes, with lasso, highlighter and typed text | 1 to 5, 8, 10, 11, and parts of 22 and 31 |
+| 2. It calculates | Typed math, PDF export, split view, backup. **One or two testers** | 6, 7, 9, 12, 15 |
+| 3. It reads | Your handwriting becomes math, and can be calculated | 13, 14, 19, 20, 26 |
+| 4. It catches slips | The margin mark, then photos, tags, search and trash. **Friends invited** | 16 to 18, 22 to 25 |
+| 5. App Store | Courses first (graphs, limits, calculus 3, ODEs, units), then speed, accessibility, import and launch | 21, 27, 29 to 38, 45 to 47, 49 |
+| After launch | Recording, sharing corrections, accounts, sync, writing in Chrome, 3D graphs, word search | 28, 39, 40, 42 to 44, 48 |
+
+Our own handwriting model (41) goes in whenever it beats MathNote.
+
 ## The 49 versions
 
-The numbers are the release order, and teams build ahead in parallel. A version ships only when it passes its test. The speed and accuracy targets are my starting proposals.
+The numbers are names, not the order. A version is finished only when it passes its test. The speed and accuracy targets are my starting proposals.
 
 ### Versions 1 to 15: a notes app that calculates
 
@@ -35,12 +50,12 @@ The numbers are the release order, and teams build ahead in parallel. A version 
 | 7 | Matrices: determinant, inverse, product, row reduce | 100 problems match SymPy |
 | 8 | Open PDFs, including Share, then Open in Nibla, with several open in tabs. More paper templates, drawn by us or openly licensed, and the writer's own PDF as a template | A 500-page file shows its first page within 1 second, and 10 open PDFs all come back after closing the app |
 | 9 | Write on PDFs and export them | Exported ink lines up in three other PDF readers |
-| 10 | Pencil squeeze ring with pens, eraser, undo, the last two colors and stroke size (lasso joins in version 22). Double tap goes back to the last tool, color or size, or to the eraser if set that way. Squeeze then double tap changes eraser type. Hover preview | Works on a Pencil Pro, with on-screen buttons for other pencils |
+| 10 | Pencil squeeze ring with pens, eraser, undo, the last two colors and stroke size (and the lasso, once it is built). Double tap goes back to the last tool, color or size, or to the eraser if set that way. Squeeze then double tap changes eraser type. Hover preview | Works on a Pencil Pro, with on-screen buttons for other pencils |
 | 11 | Ruler, dashed, dotted and dash-dot pens, and hold to snap lines, circles, rectangles, triangles and arrows | 95 of 100 drawn shapes snap to the right one |
 | 12 | Derivatives and integrals, symbolic and definite | 200 problems match SymPy |
 | 13 | Select handwriting and see it as math, with tap to fix | Accuracy measured on collected samples and written down |
 | 14 | Hold down on handwritten math to solve, differentiate or integrate | 50 problems from real homework, start to finish |
-| 15 | Split view: pick two tabs and see them side by side or top and bottom, with a divider to drag. One-file backup and restore. **One or two early testers** | Dragging the divider never moves the spot being read, and a 10,000-page library restores exactly |
+| 15 | Split view: pick two tabs and see them side by side or top and bottom, with a divider to drag. One-file backup and restore | Dragging the divider never moves the spot being read, and a 10,000-page library restores exactly |
 
 ### Versions 16 to 31: it catches mistakes
 
@@ -54,7 +69,7 @@ The numbers are the release order, and teams build ahead in parallel. A version 
 | 21 | Graphs of functions by holding down on them | 50 graphs match a reference plot |
 | 22 | Endless whiteboard, and lasso: move, resize, recolor, copy | Undo restores every action |
 | 23 | Images and document scans: insert, crop, rotate, draw over | 50 photos on a page without lag |
-| 24 | Tags, starred pages, sorting, trash, and bookmarks with a note. Search covers titles, PDF text and bookmark notes, and opens the exact page. **Friends invited** | Search across 100,000 pages in under half a second |
+| 24 | Tags, starred pages, sorting, trash, and bookmarks with a note. Search covers titles, PDF text and bookmark notes, and opens the exact page | Search across 100,000 pages in under half a second |
 | 25 | Checker: terms moved across the equals sign, lost solutions | No false alarms on 500 more correct steps |
 | 26 | Handwritten matrices and systems | Measured on 100 handwritten samples |
 | 27 | Limits, series, eigenvalues and eigenvectors | 100 problems match SymPy |
