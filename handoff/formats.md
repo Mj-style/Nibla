@@ -9,7 +9,7 @@
 **Broken or unsure:**
 
 - Where ruled lines sit and how thick they are comes from the Chrome viewer's first guess. If the screen design changes it, change the README, the viewer and the iPad app together.
-- The blue, the red, the spacing and the margin's position in `lined-with-margin.json` are first guesses. MananJ picks the real ones with the screen design.
+- The blue, the red, the spacing and the margin's position in `lined-with-margin.json` are first guesses. MananJ picks the real ones when the app shows them.
 - Ink sizes were measured on made-up strokes, not real handwriting.
 - Calculated answers can carry conditions (`assuming`), added on 2026-12-27 for the calculator. A step copies them so the checker sees them.
 - `formats/proof.mjs` handles equations, inequalities, `\lor` and systems. It rejects derivatives, integrals and limits, and cannot compare matrices yet.

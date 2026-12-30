@@ -10,6 +10,7 @@ mod library;
 mod order;
 mod page;
 mod shelf;
+pub mod smooth;
 mod store;
 
 pub use error::{Error, Result};
