@@ -16,10 +16,13 @@ private final class PageOfNotes: InkTarget {
         guard let change else { return }
         switch change {
         case .add(_, let entry, _):
-            XCTAssertFalse(saved.contains { $0.id == entry.id() }, "added twice")
+            // Asked once, because every question to the core takes time.
+            let id = entry.id()
+            XCTAssertFalse(saved.contains { $0.id == id }, "added twice")
             saved.append(try! entry.stroke())
         case .replace(_, let entry):
-            guard let index = saved.firstIndex(where: { $0.id == entry.id() }) else {
+            let id = entry.id()
+            guard let index = saved.lastIndex(where: { $0.id == id }) else {
                 return XCTFail("replaced a stroke that isn't there")
             }
             saved[index] = try! entry.stroke()
@@ -124,6 +127,26 @@ private func xs(_ strokes: [Stroke]) -> [[Int64]] {
         all.append(stroke.points.x)
     }
     return all
+}
+
+/// Adds a page to the first notebook and shows it.
+private struct NewPage: StartPage {
+    func page(in library: Library) throws -> PageRef {
+        let first = try FirstPage().page(in: library)
+        let size = #"{"width":61200,"height":79200}"#
+        let blank = try Page.blank(size: size, paper: ##"{"kind":"plain","color":"#ffffffff","pattern":"blank"}"##)
+        try library.addPages(notebook: first.notebook, place: .end, pages: [blank])
+        return PageRef(notebook: first.notebook, page: blank.id())
+    }
+}
+
+/// Shows the last page of the first notebook.
+private struct NewestPage: StartPage {
+    func page(in library: Library) throws -> PageRef {
+        let first = try FirstPage().page(in: library)
+        let last = try library.pages(notebook: first.notebook).last
+        return PageRef(notebook: first.notebook, page: last?.id ?? first.page)
+    }
 }
 
 private func temporaryFolder() -> URL {
@@ -633,82 +656,83 @@ final class PenTouchesTests: XCTestCase {
 
     // MARK: With a real library
 
-    /// Ten minutes of fast pencil writing with a palm on the page: 1,875 strokes of 60 readings,
-    /// with first guesses for the force, late corrections and predicted points.
+    /// Ten minutes of fast pencil writing with a palm on the page: 1,880 strokes of 60 readings,
+    /// with first guesses for the force, late corrections and predicted points. A new page
+    /// every minute, as in real notes.
     @MainActor
     func testTenMinutesOfFastWritingLosesNothing() async throws {
         let folder = temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        var page: OpenPage? = OpenPage(folder: folder)
-        await page?.open()
-        var hand: Hand? = Hand(on: try XCTUnwrap(page))
         let began = Date.now
-        var expected: [Points] = []
         var nextTick = 0.5
-        var late: [(Int, PenSample)] = []
-        for number in 0..<1875 {
-            guard let hand else { return XCTFail() }
-            let startsAt = number * 320
-            let palm = 100_000 + number / 10
-            if number % 10 == 0 {
-                hand.land(palm, 300, 500, at: Double(startsAt - 40) / 1000)
+        for minute in 0..<10 {
+            var page: OpenPage? = OpenPage(folder: folder, start: NewPage())
+            await page?.open()
+            let hand = Hand(on: try XCTUnwrap(page))
+            var expected: [Points] = []
+            var late: [(Int, PenSample)] = []
+            for number in (minute * 188)..<(minute * 188 + 188) {
+                let startsAt = number * 320
+                let palm = 100_000 + number / 10
+                if number % 10 == 0 {
+                    hand.land(palm, 300, 500, at: Double(startsAt - 40) / 1000)
+                }
+                var points = Points(x: [], y: [], t: [], force: [], altitude: [], azimuth: [], roll: [])
+                for index in 0..<60 {
+                    let ms = startsAt + index * 4
+                    let time = Double(ms) / 1000
+                    let x = (number * 131 + index * 37) % 61_200
+                    let y = (number * 977 + index * index) % 79_200
+                    let force = (number + index * 13) % 1001
+                    points.x.append(Int64(x))
+                    points.y.append(Int64(y))
+                    points.t.append(Int64(index * 4))
+                    points.force?.append(Int64(force))
+                    points.altitude?.append(57)
+                    points.azimuth?.append(57)
+                    points.roll?.append(0)
+                    let estimate = number * 60 + index
+                    let place = (Double(x) / 100, Double(y) / 100)
+                    let guess = hand.reading(place.0, place.1, time, pencil: true, force: 0.333, estimate: estimate)
+                    let real = hand.reading(place.0, place.1, time, pencil: true, force: Double(force) / 1000).sample
+                    late.append((estimate, real))
+                    if index == 0 {
+                        hand.land(number, guess, pencil: true)
+                    } else {
+                        hand.move(number, [guess], predicted: [PenSample(x: 999, y: 999, time: time + 0.01)])
+                    }
+                    if index % 20 == 0 {
+                        hand.move(palm, 300 + Double(number % 10) * 5, 500, at: time)
+                    }
+                    // Eight readings late, so some arrive after the pen has lifted.
+                    if late.count > 8 {
+                        let (estimate, sample) = late.removeFirst()
+                        hand.sender.perform(hand.touches.corrected(estimate, with: sample, isFinal: true))
+                    }
+                    if time >= nextTick {
+                        nextTick += 0.5
+                        hand.sender.perform(hand.touches.tick(at: time) + hand.touches.unsent())
+                        await Task.yield()
+                    }
+                }
+                hand.lift(number)
+                if number % 10 == 9 {
+                    hand.lift(palm)
+                }
+                expected.append(points)
             }
-            var points = Points(x: [], y: [], t: [], force: [], altitude: [], azimuth: [], roll: [])
-            for index in 0..<60 {
-                let ms = startsAt + index * 4
-                let time = Double(ms) / 1000
-                let x = (number * 131 + index * 37) % 61_200
-                let y = (number * 977 + index * index) % 79_200
-                let force = (number + index * 13) % 1001
-                points.x.append(Int64(x))
-                points.y.append(Int64(y))
-                points.t.append(Int64(index * 4))
-                points.force?.append(Int64(force))
-                points.altitude?.append(57)
-                points.azimuth?.append(57)
-                points.roll?.append(0)
-                let estimate = number * 60 + index
-                let place = (Double(x) / 100, Double(y) / 100)
-                let guess = hand.reading(place.0, place.1, time, pencil: true, force: 0.333, estimate: estimate)
-                let real = hand.reading(place.0, place.1, time, pencil: true, force: Double(force) / 1000).sample
-                late.append((estimate, real))
-                if index == 0 {
-                    hand.land(number, guess, pencil: true)
-                } else {
-                    hand.move(number, [guess], predicted: [PenSample(x: 999, y: 999, time: time + 0.01)])
-                }
-                if index % 20 == 0 {
-                    hand.move(palm, 300 + Double(number % 10) * 5, 500, at: time)
-                }
-                // Eight readings late, so some arrive after the pen has lifted.
-                if late.count > 8 {
-                    let (estimate, sample) = late.removeFirst()
-                    hand.sender.perform(hand.touches.corrected(estimate, with: sample, isFinal: true))
-                }
-                if time >= nextTick {
-                    nextTick += 0.5
-                    hand.sender.perform(hand.touches.tick(at: time) + hand.touches.unsent())
-                    await Task.yield()
-                }
+            for (estimate, sample) in late {
+                hand.sender.perform(hand.touches.corrected(estimate, with: sample, isFinal: true))
             }
-            hand.lift(number)
-            if number % 10 == 9 {
-                hand.lift(palm)
-            }
-            expected.append(points)
+            await hand.rest(until: 1000)
+            await page?.save()
+            XCTAssertEqual(page?.status, "Saved")
+            XCTAssertEqual(page?.strokes.map(\.points), expected)
+            page = nil
+            let again = OpenPage(folder: folder, start: NewestPage())
+            await again.open()
+            XCTAssertEqual(again.strokes.map(\.points), expected)
         }
-        for (estimate, sample) in late {
-            hand?.sender.perform(hand?.touches.corrected(estimate, with: sample, isFinal: true) ?? [])
-        }
-        await hand?.rest(until: 1000)
-        await page?.save()
-        XCTAssertEqual(page?.status, "Saved")
-        XCTAssertEqual(page?.strokes.map(\.points), expected)
-        hand = nil
-        page = nil
-        let again = OpenPage(folder: folder)
-        await again.open()
-        XCTAssertEqual(again.strokes.map(\.points), expected)
         XCTAssertLessThan(Date.now.timeIntervalSince(began), 60)
     }
 
