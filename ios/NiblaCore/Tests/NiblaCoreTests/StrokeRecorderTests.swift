@@ -58,12 +58,42 @@ final class StrokeRecorderTests: XCTestCase {
     func testALongStrokeIsAddedOnceThenReplaced() throws {
         var recorder = recorder(PenSample(x: 1, y: 1, time: 0))
         XCTAssertNil(recorder.cancelled())
-        guard case .add(.items, _, .end)? = try recorder.unsent() else { return XCTFail() }
-        XCTAssertNil(try recorder.unsent())
+        guard case .add(.items, _, .end)? = try recorder.unsent()?.change() else { return XCTFail() }
+        XCTAssertNil(recorder.unsent())
         recorder.add(PenSample(x: 2, y: 1, time: 1))
-        guard case .replace(.items, let entry)? = try recorder.unsent() else { return XCTFail() }
+        guard case .replace(.items, let entry)? = try recorder.unsent()?.change() else { return XCTFail() }
         XCTAssertEqual(try entry.stroke(), recorder.stroke)
         guard case .remove(.items, let id)? = recorder.cancelled() else { return XCTFail() }
         XCTAssertEqual(id, recorder.stroke.id)
+    }
+
+    func testALateCorrectionChangesOnePointAndIsSentAgain() throws {
+        func pencil(_ force: Double?) -> PenSample.Pencil {
+            .init(force: force, altitude: 1, azimuth: 1, roll: 0)
+        }
+        var recorder = recorder(PenSample(x: 1, y: 1, time: 0, pencil: pencil(0.1)))
+        recorder.add(PenSample(x: 2, y: 2, time: 0.004, pencil: pencil(0.1)))
+        _ = recorder.unsent()
+        // The same values again are no news.
+        recorder.correct(point: 0, with: PenSample(x: 1, y: 1, time: 9, pencil: pencil(0.1)))
+        XCTAssertNil(recorder.unsent())
+        recorder.correct(point: 0, with: PenSample(x: 1.5, y: 1, time: 9, pencil: pencil(0.7)))
+        XCTAssertEqual(recorder.stroke.points.force, [700, 100])
+        XCTAssertEqual(recorder.stroke.points.x, [150, 200])
+        XCTAssertEqual(recorder.stroke.points.t, [0, 4])
+        XCTAssertEqual(recorder.unsent()?.isNew, false)
+        // What a correction leaves out, or gets wrong, keeps its value.
+        recorder.correct(point: 0, with: PenSample(x: .nan, y: .nan, time: 9, pencil: pencil(nil)))
+        recorder.correct(point: 7, with: PenSample(x: 5, y: 5, time: 9))
+        XCTAssertNil(recorder.unsent())
+    }
+
+    /// The core refuses such a color, and then the stroke would be on screen but never saved.
+    func testAColorTheCoreCannotReadNeverCostsInk() throws {
+        for (color, saved) in [("#FF8000FF", "#ff8000ff"), ("black", "#000000ff"), ("", "#000000ff")] {
+            var recorder = StrokeRecorder(PenSample(x: 1, y: 1, time: 0), start: .now, color: color, width: 0)
+            XCTAssertEqual(recorder.stroke.color, saved)
+            XCTAssertNoThrow(try recorder.unsent()?.change())
+        }
     }
 }
