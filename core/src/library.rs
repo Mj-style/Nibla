@@ -30,8 +30,10 @@ pub struct Library {
     saver: Option<JoinHandle<()>>,
 }
 
-/// Changes that made no sense, such as removing a stroke that isn't there.
-/// This means the app has a bug. They're handed back so that no ink vanishes silently.
+/// Changes that can't be saved, handed back so that no ink vanishes silently.
+///
+/// With [`Error::Damaged`], the stored page is damaged there. With any other error the change
+/// made no sense, such as removing a stroke that isn't there, and the app has a bug.
 #[derive(Debug)]
 pub struct Rejected {
     pub page: Uuid,

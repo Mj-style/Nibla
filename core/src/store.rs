@@ -303,7 +303,7 @@ impl Store {
         Ok(page)
     }
 
-    /// Saves every edit, in order, and gives back those that made no sense.
+    /// Saves every edit, in order, and gives back those that made no sense or met damage.
     /// If the device fails, nothing is saved and all of them can be tried again.
     ///
     /// Damage can make several edits fail together too. Sent one by one, each of them is
@@ -421,16 +421,7 @@ impl Store {
             panic_next: false,
         };
         // The ones it refuses are left out here. The real save hands them back later.
-        if let Err(error) = store.apply(edits.iter().map(|edit| &**edit)) {
-            if page.damaged_head.is_none() {
-                return Err(error);
-            }
-            // Setting a field of a damaged head can fail as if the device did. The real save
-            // is stuck on that edit too, but the ink after it must still be shown.
-            for edit in edits {
-                let _ = store.apply(std::iter::once(&**edit));
-            }
-        }
+        store.apply(edits.iter().map(|edit| &**edit))?;
         let mut preview = store.page(page.id())?;
         // Even if all were refused, because until then their ink is only in memory.
         preview.unsaved = !edits.is_empty();
