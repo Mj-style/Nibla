@@ -50,6 +50,10 @@ export function evaluate(tree, assume = () => {}, letters = new Map()) {
       }
       case 'matrix':
         return { rows: tree.rows.map((row) => row.map((entry) => plain(work(entry)))), style: { kind: tree.kind, columns: tree.columns } };
+      case 'function':
+      case 'derivative':
+      case 'integral':
+        throw new Problem('unsupported', 'calculus here');
     }
   } catch (error) {
     // The innermost part that failed is the one to point at.

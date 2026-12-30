@@ -1,5 +1,8 @@
 """Makes random problems, and checks that Nibla and SymPy give the same exact answers.
 
+One problem in eight is a quadratic, one a cubic, and one an equation of a higher power that splits
+into smaller ones, so 4000 problems give 500 of each.
+
 Each problem is built twice, as LaTeX for Nibla and as a SymPy expression, so
 neither engine has to trust how the other one reads LaTeX.
 
@@ -24,12 +27,12 @@ def read_answer(text):
 
     def total():
         value = 0
-        while parts and parts[0] not in ("}", "]"):
+        while parts and parts[0] not in ("}", "]", ")"):
             sign = 1
             if parts[0] in "+-":
                 sign = -1 if parts.pop(0) == "-" else 1
             product = sp.Integer(sign)
-            while parts and parts[0] not in ("}", "]", "+", "-"):
+            while parts and parts[0] not in ("}", "]", ")", "+", "-"):
                 product *= factor()
             value += product
         return value
@@ -54,6 +57,9 @@ def read_answer(text):
             value = sp.root(braces(), index)
         elif part == r"\pi":
             value = sp.pi
+        elif part == "(":
+            value = total()
+            assert parts.pop(0) == ")"
         else:
             value = sp.Integer(part) if part.isdigit() else ANSWER_NAMES[part]
         if parts and parts[0] == "^":
@@ -228,12 +234,144 @@ def check_matrix(problem, reply):
     return "ok" if all(is_zero(x) for x in difference) else "wrong"
 
 
+def polynomial_side(coefficients):
+    """The sum of the coefficients times powers of x, as LaTeX. The lowest power comes first."""
+    pieces = []
+    for power, c in enumerate(coefficients):
+        if power == 0:
+            pieces.append(sp.latex(c))
+        elif c != 0:
+            pieces.append(f"({sp.latex(c)})x^{{{power}}}")
+    return "+".join(reversed(pieces))
+
+
+def polynomial_equation(degrees):
+    """An equation in x as (LaTeX, what must be 0). It is a product of polynomials with these degrees."""
+    x = sp.Symbol("x")
+    kind = random.random()
+    factors = []
+    for degree in degrees:
+        coefficients = []
+        for _ in range(degree + 1):
+            coefficients.append(number(random.random() < 0.7))
+        if coefficients[-1] == 0:
+            coefficients[-1] = sp.Integer(1)
+        # The formula for quadratics also takes letters and roots.
+        if degrees == [2] and kind < 0.15:
+            coefficients[random.randint(0, 2)] = random.choice(sp.symbols("a b k")) * random.choice([-2, 1, 3])
+        elif degrees == [2] and kind < 0.3:
+            coefficients[random.randint(0, 2)] = random.choice([sp.sqrt(2), 1 + sp.sqrt(3), 2 * sp.pi])
+        factors.append(coefficients)
+    value = sp.Integer(1)
+    for coefficients in factors:
+        polynomial = sp.Integer(0)
+        for power, c in enumerate(coefficients):
+            polynomial += c * x**power
+        value *= polynomial
+    if len(factors) > 1:
+        latex = ""
+        for coefficients in factors:
+            latex += rf"\left({polynomial_side(coefficients)}\right)"
+        return f"{latex}=0", sp.expand(value)
+    # Move part of it to the other side, so that x is on both sides.
+    left = []
+    moved = []
+    for c in factors[0]:
+        part = sp.Integer(0)
+        if random.random() < 0.5:
+            part = number(True)
+        moved.append(part)
+        left.append(c + part)
+    return f"{polynomial_side(left)}={polynomial_side(moved)}", sp.expand(value)
+
+
+def quadratic_equation():
+    return polynomial_equation(random.choice([[2], [2], [2], [1, 1]]))
+
+
+def cubic_equation():
+    return polynomial_equation(random.choice([[3], [3], [1, 2], [1, 1, 1]]))
+
+
+def higher_equation():
+    return polynomial_equation(random.choice([[2, 2], [1, 3], [2, 3], [1, 2, 2], [3, 3]]))
+
+
+def expected_solutions(value, x):
+    """The real solutions as decimals. With letters or roots in it, only how many there are."""
+    polynomial = sp.Poly(value, x)
+    for c in polynomial.all_coeffs():
+        if not c.is_rational:
+            discriminant = sp.discriminant(value, x)
+            if is_zero(discriminant):
+                return 1, None
+            if not discriminant.free_symbols and sp.N(discriminant, 50) < 0:
+                return 0, None
+            return 2, None
+    solutions = []
+    for solution, _ in polynomial.real_roots(multiple=False):
+        solutions.append(sp.N(solution, 40))
+    return len(solutions), sorted(solutions)
+
+
+def most_rounded(value, x):
+    """How many solutions may be rounded: only those of cubics that don't split into smaller pieces."""
+    most = 0
+    for piece, _ in sp.Poly(value, x).factor_list()[1]:
+        if piece.degree() == 3:
+            most += piece.count_roots()
+    return most
+
+
+def check_polynomial(problem, reply):
+    """Puts every solution back into the equation, and compares how many there are."""
+    _, value = problem
+    x = sp.Symbol("x")
+    if reply.get("problem") == "too-big":
+        return "gave up"
+    if "problem" in reply:
+        return f"refused as {reply['problem']}"
+    found = []
+    for part in (reply["latex"] or "").split(r"\lor "):
+        if part.startswith("x="):
+            solution = read_answer(part[2:])
+            if not is_zero(value.subs(x, solution)):
+                return "wrong"
+            found.append((solution, False))
+        elif part:
+            size = re.sub(r"\\cdot10\^\{(-?\d+)\}", r"e\1", part.removeprefix(r"x\approx"))
+            found.append((sp.Rational(size), True))
+    count, expected = expected_solutions(value, x)
+    if len(found) != count:
+        return "wrong number of solutions"
+    if reply["outcome"] != {0: "none", 1: "one"}.get(count, "several"):
+        return "wrong outcome"
+    if expected is None:
+        return "ok"
+    rounded = 0
+    for (solution, is_rounded), wanted in zip(found, expected):
+        allowed = sp.Float("1e-35", 40)
+        if is_rounded:
+            rounded += 1
+            # Rounding to ten digits is off by at most five in the eleventh.
+            allowed = abs(wanted) * sp.Float("5.0001e-10", 40)
+        if abs(sp.N(solution, 50) - wanted) > allowed:
+            return "wrong, or in the wrong order"
+    if rounded > 0 and rounded > most_rounded(value, x):
+        return "rounded something that has an exact form"
+    return "ok"
+
+
 def main():
     count = int(sys.argv[1]) if len(sys.argv) > 1 else 1500
     random.seed(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
     problems = []
     for i in range(count):
-        kind = i % 5
+        kind = i % 8
+        if kind >= 5:
+            equation = [quadratic_equation, cubic_equation, higher_equation][kind - 5]()
+            problems.append(({"asked": "solve", "lines": [equation[0]], "variable": "x"}, check_polynomial, equation))
+            continue
         if kind == 4:
             asked = matrix_problem()
             problems.append(({"asked": asked[0], "lines": [asked[1]]}, check_matrix, asked))

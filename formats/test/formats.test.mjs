@@ -73,6 +73,75 @@ for (const [name, what, change, complaint] of breaks) {
   });
 }
 
+// Each case is a definition nobody linked, and a step that uses its letter.
+// The rule is the step checker's own (math/src/checker/page.mjs): the letter counts,
+// not the subscript, so y_{1}=5 also matters to a step about y.
+const unlinked = [
+  ['y_{1}=5', '2y_{1}', '=10=11'],
+  ['y_1=5', '2y_1', '=10=11'],
+  ['y_{12}=5', '2y_{12}', '=10=11'],
+  ['y_{1}=5', '2y', '=10=11'],
+  ['\\theta_{1}=5', '2\\theta_{1}', '=10=11'],
+  ['f(x)=x', 'f(x)+1', '=x+2'],
+  ['f(x)=x', '2f(2)', '=5'],
+  ['f(x)=x', "f'(x)", '=2'],
+  ["y'=5", '2y', '=10=11'],
+  ["f'(x)=x", '2f(2)', '=5'],
+  ['x_{n+1}=5', '2x_{n+1}', '=10=11'],
+  ['v_{\\max}=5', '2v_{\\max}', '=10=11'],
+  ['f(\\theta)=5', '2f(2)', '=10=11'],
+  ['f (x)=x', '2f(2)', '=5'],
+  ['\\Delta=5', '2\\Delta', '=10=11'],
+  ['\\Omega_1=5', '2\\Omega_1', '=10=11'],
+  ['\\ell=5', '2\\ell', '=10=11'],
+  // These are written low, but they are used, not only labels.
+  ['a=5', '\\int_{a}^{9}1dx', '=4=5'],
+  ['a=5', '\\log_a(25)', '=2=3'],
+  ['n=5', 'x_{n+1}', '=x_{7}'],
+];
+for (const [definition, before, after] of unlinked) {
+  test(`catches ${before} when ${definition} is not linked`, () => {
+    assert.match(pageProblems(pageWith(definition, before, after)).join('\n'), /defines/);
+  });
+}
+
+test('a definition of another letter does not matter', () => {
+  for (const definition of ['y_{1}=5', 'f(x)=x', "f'(x)=x"]) {
+    assert.doesNotMatch(pageProblems(pageWith(definition, '2b', '=10=11')).join('\n'), /defines/);
+  }
+});
+
+// The same letters, but not the thing that was defined.
+const unrelated = [
+  ['\\sin(x)=1', '2\\sin(x)'],
+  ['\\ln(x)=1', '2\\ln(x)'],
+  ['f(x)=x', '2x_f'],
+  ['f(x)=x', '2x_{f}'],
+  ['f_1=5', '2x\\text{ if }x>0'],
+  ['f_1=5', '2x_{\\text{if}}'],
+  ['f_1=5', '2\\omega_{f}'],
+];
+for (const [definition, before] of unrelated) {
+  test(`${definition} does not matter to ${before}`, () => {
+    assert.doesNotMatch(pageProblems(pageWith(definition, before, '=10=11')).join('\n'), /defines/);
+  });
+}
+
+/** The more-slips page, with its a=5 swapped for another definition that its step does not follow. */
+function pageWith(definition, before, after) {
+  const page = read('more-slips');
+  const [step, proof] = [page.hints[1].step, page.hints[1].proof];
+  page.lines[3].reading = { latex: definition };
+  page.lines[4].reading = { latex: before };
+  page.lines[5].reading = { latex: after };
+  page.lines[5].follows.pop();
+  step.from.pop();
+  proof.from.pop();
+  step.from[0].latex = before;
+  step.to.latex = after;
+  return page;
+}
+
 test('an answer may carry the conditions it needs', () => {
   const page = read('more-slips');
   const answer = page.lines.find((line) => line.source === 'calculated');

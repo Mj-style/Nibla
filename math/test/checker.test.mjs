@@ -1,10 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { attempt } from '../src/attempt.mjs';
+import { attempt, isOutOfSteps } from '../src/attempt.mjs';
+import { add as addPolynomials, term } from '../src/polynomial.mjs';
+import { rational, spend } from '../src/rational.mjs';
+import { asRational } from '../src/value.mjs';
 import { readLine } from '../src/checker/line.mjs';
+import { rootsOf } from '../src/checker/solve.mjs';
 import { isApproximation } from '../src/checker/series.mjs';
 import { check as checkStep, checkLine as checkOnPage } from '../src/checker/check.mjs';
+import { derivatives } from '../../formats/test/derivatives.mjs';
 
 // The shared format's own checks need `npm ci` in ../formats. Without it, only they are skipped.
 const installed = existsSync(new URL('../../formats/node_modules/ajv', import.meta.url));
@@ -143,6 +148,19 @@ const slips = [
   ['v=t+c', 't=v+c'],
   ['v=kt', 't=kv'],
   ['xy=x^{2}+c', 'y=x+c'],
+  ['y-kx=4', 'y=4-kx'],
+  ['v-kt=4', 'v=4-kt'],
+  ['mv=-kx', 'v=\\frac{kx}{m}'],
+  ['v^{2}-2kx=9', 'v^{2}=9-2kx'],
+  ['Q-mcT=0', 'Q=-mcT'],
+  ['y=x(1-kx)', 'y=x+kx^{2}'],
+  ['10^{2}-6^{2}', '=63'],
+  ['c^{2}=10^{2}+24^{2}', 'c^{2}=675'],
+  ['10^{3}+24', '=1034'],
+  ['e^{x}(e^{x}+1)', '=e^{2x}'],
+  ['(e^{x}+1)^{2}', '=e^{2x}'],
+  ['2^{n}+2', '=2^{n}'],
+  ['\\frac{1.5x}{x+1}', '=1.5x'],
   // Every way of writing brackets must also pass the shared format's proof.
   ['m\\left(3+x\\right)', '=3m-mx'],
   ['x_{2}(x_{1}+1)', '=x_1x_2-x_2'],
@@ -162,6 +180,73 @@ for (const [from, to, reason, parts, fix] of slips) {
     if (parts) assert.deepEqual(answer.hint.parts.map(({ at }) => to.slice(...at)), parts);
     if (fix) assert.equal(answer.hint.fix, fix);
   });
+}
+
+// The app draws a triangle for a tiny slip and a circle for a big one.
+for (const [from, to, size] of [
+  ['2(x-3)=10', '2x+6=10', 'tiny'],
+  ['-5x=20', 'x=4', 'tiny'],
+  ['-2x<6', 'x<-3', 'tiny'],
+  ['ax+b=c', 'ax=c+b', 'tiny'],
+  ['3x-15=8', '3x=-7', 'tiny'],
+  ['2x+3x', '=6x', 'tiny'],
+  ['0.2+0.3', '=0.6', 'tiny'],
+  ['2(n+1)', '=2n+1', 'tiny'],
+  ['P=2(l+w)', '=2l+w', 'tiny'],
+  ['x+3=10', 'x=8', 'tiny'],
+  ['2x=8', 'x=5', 'tiny'],
+  ['2x+4=10', '2x=5', 'tiny'],
+  ['8z+4>8', '8z>12', 'tiny'],
+  ['7+5+2', '=12+3', 'tiny'],
+  ['2x+3+4', '=2x+3+5', 'tiny'],
+  ['x^{2}\\cdot x^{3}', '=x^{6}', 'tiny'],
+  ['x^{2}+5x+6', '=(x+2)(x+4)', 'tiny'],
+  ['x^{2}-5x+6=0', 'x=1\\lor x=3', 'tiny'],
+  ['x^{2}-5x+6=0', '(x-1)(x-3)=0', 'tiny'],
+  ['x+3=3', 'x=1', 'tiny'],
+  ['3e^{2t}+4e^{2t}', '=8e^{2t}', 'tiny'],
+  ['2(e^{x}+3)', '=2e^{x}+5', 'tiny'],
+  ['(e^{x}+1)^{2}', '=e^{2x}+3e^{x}+1', 'tiny'],
+  ['e^{2x}e^{3x}', '=e^{6x}', 'tiny'],
+  ['(e^{x})^{2}', '=e^{3x}', 'tiny'],
+  ['2^{x}\\cdot2^{x}', '=2^{3x}', 'tiny'],
+  ['x\\sqrt{x}', '=x^{\\frac{5}{2}}', 'tiny'],
+  ['\\sqrt{x^{6}}', '=x^{4}', 'tiny'],
+  ['\\frac{x^{2}}{x^{5}}', '=x^{-2}', 'tiny'],
+  ['\\frac{1}{x^{3}}', '=x^{3}', 'tiny'],
+  ['(e^{x}+1)^{2}', '=e^{2x}+1', 'big'],
+  ['x^{2}=49', 'x=8', 'big'],
+  ['\\sqrt{18}+\\sqrt{8}', '=\\sqrt{26}', 'tiny'],
+  ['\\sqrt{9+16}', '=\\sqrt{24}', 'tiny'],
+  ['2x=\\sqrt{12}', 'x=\\sqrt{6}', 'tiny'],
+  ['x^{2}=5', 'x=\\sqrt{6}\\lor x=-\\sqrt{5}', 'tiny'],
+  ['x^{2}=7', 'x=\\pm\\sqrt{6}', 'tiny'],
+  ['x^{2}-5x+5=0', 'x=\\frac{5\\pm\\sqrt{6}}{2}', 'tiny'],
+  ['2\\sqrt[3]{2}', '=\\sqrt[3]{4}', 'tiny'],
+  ['x^{2}', '=8x-14', 'big'],
+  ['e^{2x}-3e^{x}+2=0', 'x=1', 'big'],
+  ['2^{x}=8', 'x=4', 'tiny'],
+  ['e^{x}=1', 'x=2', 'tiny'],
+  ['2^{x+1}=8', 'x=3', 'tiny'],
+  ['\\sqrt{4x+8x}', '=\\sqrt{13x}', 'tiny'],
+  ['\\sqrt{8x}', '=2\\sqrt{3x}', 'tiny'],
+  ['\\sqrt{5+\\sqrt{16}}', '=\\sqrt{5+5}', 'tiny'],
+  ['3+4', '=8=9', 'big'],
+  ['5x+2x+1', '=8x+1=9x', 'big'],
+  ['\\frac{x}{2}+\\frac{x}{3}', '=\\frac{x}{5}', 'big'],
+  ['\\frac{1}{2}+\\frac{1}{3}', '=\\frac{2}{5}', 'big'],
+  ['-3(2x-4)', '=-6x-4', 'big'],
+  ['4(x-7)', '=4x+33', 'big'],
+  ['3-x>5', 'x>2', 'big'],
+  ['-2x<6', 'x<3', 'big'],
+  ['x-(2-3x+5)', '=x-2-3x+5', 'big'],
+  ['(x+3)^{2}', '=x^{2}+9', 'big'],
+  ['x^{2}=25', 'x=5', 'big'],
+  ['2x+3y+4x+5y', '=7x+9y', 'big'],
+  ['F=ma', 'a=Fm', 'big'],
+  ['(x+3)(x-2)=6', 'x+3=6\\lor x-2=6', 'big'],
+]) {
+  test(`${size} slip: ${title(from, to)}`, () => assert.equal(verdict(stepOf(from, to)).hint?.size, size));
 }
 
 const right = [
@@ -249,7 +334,37 @@ const quiet = {
     ['\\frac{y^{2}}{2}=x+c', 'y^{2}=2x+c'],
     ['x^{2}+2C_{1}x', '=x^{2}+C_{1}x'],
   ],
-  'differentials': [['ydy=xdx', 'ydy=dx']],
+  'differentials': [
+    ['ydy=xdx', 'ydy=dx'],
+    // Right and wrong steps, in every way of writing them that the proof checker knows.
+    ['d(x^{2})', '=2x d x'],
+    ['d(x^{2})', '=2x\\,d x'],
+    ['d(x^{2})', '=3x\\,d x'],
+    ['d(x^{2})', '=2x{d}x'],
+    ['d(x^{2})', '=2x{d}{x}'],
+    ['d(x^{2})', '=2x\\,d(x)'],
+    ['d(x^{2})', '=2x\\mathrm{d} x'],
+    ['x^{2}{d}x', '=3x^{2}{d}x'],
+    ['\\frac{{d}}{{d}x}(x^{2}+x)', '=2x+\\frac{{d}}{{d}x}x'],
+    ['\\frac{{d}}{{d}x}(x^{2}+x)', '=3x+\\frac{{d}}{{d}x}x'],
+    ['\\frac{3d}{dx}x^{2}', '=5x\\frac{d}{d}'],
+    ['\\frac{2d}{d(x)}x^{2}', '=\\frac{4d}{d}x'],
+    ['(d(x))^{-1}d(x^{2})', '=2x\\frac{d}{d}'],
+    ['\\int 2x d x', '=x^{2}+d'],
+    ['\\partial x+x', '=3\\partial x+x'],
+    ['x d t=2t d t', 'x d t=3t d t'],
+    ['\\lambda d\\lambda', '=2\\lambda d\\lambda'],
+    ['d(x^{2}+1)', '=d(x^{2})'],
+    ['d(3x+1)', '=d(3x)'],
+    ['2x+6=10', '2x=16', { earlier: ['2x\\,d x+6d x=10d x'] }],
+    ['2x+d=10', '2x=10+d', { beside: ['x\\,d x=2d x+1'] }],
+    ['t d t', '=3t d t'],
+    // d(y)= is a small change here, because another d follows or y isn't on the right.
+    ['d(y)=2x d x', 'd(y)=2x'],
+    ['d(y)=2x d x', 'd(y)=3y'],
+    ['d(x)=2t\\,d(t)', '=3t\\,d(t)'],
+    ['d(u)=2x', '=3x'],
+  ],
   'a finished answer, then something else': [
     ['x=3', 'x=5', { earlier: ['x^{2}-8x+15=0'] }],
     ['x=3', 'x=5'],
@@ -394,6 +509,8 @@ const quiet = {
   'more kinds of rounding': [
     ['x^{2}-3x-2=0', 'x=3.56', { beside: ['x=-0.56'] }],
     ['1000\\pi', '=3140'],
+    ['x+10^{-3}', '=x'],
+    ['6371\\cdot10^{3}x', '=6400\\cdot10^{3}x'],
     ['10^{8}\\cdot3\\cdot2', '=599600000'],
     ['2^{64}', '=18446744073709552000'],
     ['3^{40}', '=12157665459056929000'],
@@ -476,6 +593,13 @@ const quiet = {
     ['\\frac{x^{2}}{0.1-x}', '=\\frac{x^{2}}{0.1}'],
     ['\\frac{x^{3}}{e^{x}-1}', '=x^{3}e^{-x}'],
     ['\\frac{e^{x}+e^{-x}}{2}', '=\\frac{e^{x}}{2}'],
+    ['\\frac{x^{2}}{1.5\\cdot10^{-3}-x}', '=\\frac{x^{2}}{0.0015}'],
+    ['\\frac{x^{2}}{(0.10)-x}', '=\\frac{x^{2}}{0.10}'],
+    ['\\frac{0.1a^{2}}{1-a}', '=0.1a^{2}'],
+    ['x^{3}\\frac{1}{e^{x}-1}', '=x^{3}e^{-x}'],
+    ['(e^{x}-1)^{-1}', '=e^{-x}'],
+    ['\\frac{1}{2}(e^{x}+e^{-x})', '=\\frac{1}{2}e^{x}'],
+    ['e^{-t}+e^{-5t}', '=e^{-t}'],
     ['\\sqrt{26}', '=5+\\frac{1}{10}'],
     ['e', '=1+1+\\frac{1}{2}+\\frac{1}{6}'],
     ['(1+x)^{5}', '=1+5x'],
@@ -503,6 +627,21 @@ const quiet = {
     ['\\frac{P-1}{P}=ke^{-t}', 'P=\\frac{1}{1+ke^{-t}}'],
     ['\\frac{P}{P-1}=ce^{t}', 'P=\\frac{1}{1+ce^{-t}}'],
     ['y-x^{2}+c=0', 'y=x^{2}+c'],
+    ['-\\frac{1}{A}=t+c', 'A=\\frac{1}{c-t}'],
+    ['y=2x-c', '2x=y-c'],
+    ['1-y=\\frac{k}{x}', 'y=1+\\frac{k}{x}'],
+    ['1-y=kx', 'y=1+kx'],
+    ['y-1=-kx', 'y=1+kx'],
+    ['1-\\frac{y}{x}=kx', 'y=x+kx^{2}'],
+    ['1-\\frac{y^{2}}{x^{2}}=\\frac{k}{x}', 'y^{2}=x^{2}+kx'],
+    ['\\frac{y-1}{y}=kx', 'y=\\frac{1}{1+kx}'],
+    ['1-y=2ke^{x}', 'y=1+2ke^{x}'],
+    ['1-y=e^{-x}k', 'y=1+ke^{-x}'],
+    ['xy=-k', 'y=\\frac{k}{x}'],
+    ['-ye^{x}=k', 'y=ke^{-x}'],
+    ['ax-y=c', 'y=ax+c'],
+    ['y-ax=-c', 'y=ax+c'],
+    ['v^{2}-2gh=c', '2gh=v^{2}+c'],
     ['-\\theta=t+c', '\\theta=-t+c'],
     ['-y=ax+c', 'y=-ax+c'],
     ['-y=x+k', 'y=k-x'],
@@ -525,6 +664,62 @@ for (const [why, steps] of Object.entries(quiet)) {
 }
 
 
+// Behind each line comes a right step, 2x dx is d(x^{2}), and then a wrong sum. The checker can't judge either.
+for (const latex of derivatives) {
+  for (const [from, to] of [
+    [`${latex}+2x\\,dx`, `${latex}+d(x^{2})`],
+    [`${latex}+3x+4x`, `${latex}+8x`],
+  ]) {
+    test(`unsure beside a derivative: ${title(from, to)}`, () => {
+      // A full equation can't follow an expression, so an expression goes on with an equals sign.
+      let next = `=${to}`;
+      if (latex.includes('=')) {
+        next = to;
+      }
+      assert.deepEqual(verdict(stepOf(from, next)), { verdict: 'unsure' });
+    });
+  }
+}
+
+// A d is often a plain letter, for a distance or a difference. Those slips still get a mark.
+for (const [from, to] of [
+  ['2d+3d', '=6d'],
+  ['d(b+c)', '=bd+c'],
+  ['\\frac{d}{4}+3=7', 'd+3=28'],
+  ['d=mx+b', 'x=\\frac{d}{m}-b'],
+  ['\\frac{3}{d}x+\\frac{3}{d}x', '=\\frac{9}{d}x'],
+  ['\\sqrt{d}x+\\sqrt{d}x', '=3\\sqrt{d}x'],
+  ['3v_{d}t+v_{d}t', '=5v_{d}t'],
+  ['d(d^{2}-1)', '=d^{3}-1'],
+  ['d(2d)', '=2d'],
+  // Here d(t) is the name of a function, such as the distance after a time t.
+  ['d(t)=2(t+3)', 'd(t)=2t+3'],
+  ['d(t)=2(t+3)', '=2t+3'],
+  ['d(t)=(t+3)^{2}', 'd(t)=t^{2}+9'],
+  ['d(x)=3x-(x-5)', 'd(x)=2x-5'],
+  ['d(t)=60\\cdot2+20', '=150'],
+]) {
+  test(`a plain d still gets a mark: ${title(from, to)}`, () => {
+    const step = stepOf(from, to);
+    assert.equal(verdict(step).verdict, 'slip');
+  });
+}
+
+test('a function called d higher up on the page changes nothing', () => {
+  assert.equal(onPage([['d(t)=60t+20'], ['60t+20=140', [0]], ['60t=160', [1]]], 2), 'slip');
+  assert.equal(onPage([['d(t)=60t+20'], ['d(t)=140', [0]], ['60t+20=140', [1]], ['60t=160', [2]]], 3), 'slip');
+});
+
+// The checker finds these slips by itself, and `verdict` asks the proof checker to accept their tiny powers.
+for (const [from, to] of [
+  ['(10^{-16})^{2}\\cdot10^{20}', '=10^{4}'],
+  ['2^{-120}\\cdot2^{121}', '=4'],
+  ['10^{-31}\\cdot10^{31}x+x', '=3x'],
+  ['F=\\frac{9\\cdot10^{9}\\cdot(1.6\\cdot10^{-19})^{2}}{(5\\cdot10^{-11})^{2}}', 'F=9.2\\cdot10^{-5}'],
+]) {
+  test(`a tiny power is a real number: ${title(from, to)}`, () => assert.equal(verdict(stepOf(from, to)).verdict, 'slip'));
+}
+
 // Being quiet could also mean that the check gave up, so these ask the rule itself.
 for (const [from, to] of quiet['the first terms of a series']) {
   test(`knows an approximation: ${title(from, to)}`, () => {
@@ -543,10 +738,249 @@ test('a hint gets the id it is given, for apps without a random id of their own'
   assert.equal(hint.id, 'mine');
 });
 
+// ---- An iPad's JavaScript may have no crypto.randomUUID ----
+
+/** Runs some work the way it would go without a random source, and then puts the source back. */
+function withoutCrypto(work) {
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  Object.defineProperty(globalThis, 'crypto', { value: undefined, configurable: true, writable: true });
+  try {
+    return work();
+  } finally {
+    Object.defineProperty(globalThis, 'crypto', before);
+  }
+}
+
+test('without any way to make an id, every check fails loudly and at the start', () => {
+  const page = pageOf([['2(x-3)=10'], ['2x+6=10', [0]]]);
+  // The error must not go to onError, because an app may ignore that.
+  let reported = 0;
+  const options = { onError: () => (reported += 1) };
+  withoutCrypto(() => {
+    // A slip, a right step and a step that can't be read.
+    for (const [from, to] of [['2(x-3)=10', '2x+6=10'], ['2(x-3)=10', '2x-6=10'], ['2x', '=\\foo']]) {
+      assert.throws(() => checkStep(stepOf(from, to), options), { name: 'MissingIdError' });
+      assert.throws(() => checkStep(stepOf(from, to)), { name: 'MissingIdError' });
+    }
+    // Line 0 follows nothing, so nothing would be checked. The app should still hear about it.
+    for (const line of page.lines) assert.throws(() => checkOnPage(page, line.id, options), { name: 'MissingIdError' });
+    // Something that isn't a function can't make ids either.
+    assert.throws(() => checkStep(stepOf('2x', '=3x'), { newId: 'mine' }), { name: 'MissingIdError' });
+  });
+  assert.equal(reported, 0);
+});
+
+test('without crypto, the ids of the caller are enough', () => {
+  const page = pageOf([['2(x-3)=10'], ['2x+6=10', [0]]]);
+  withoutCrypto(() => {
+    assert.equal(checkStep(stepOf('2(x-3)=10', '2x+6=10'), { newId: () => 'mine' }).hint.id, 'mine');
+    assert.equal(checkOnPage(page, page.lines[1].id, { newId: () => 'mine' }).hint.id, 'mine');
+  });
+});
+
+test('a newId that repeats itself changes no verdict, and its ids are passed on as they are', () => {
+  const newId = () => 'same';
+  const [first, second] = [check(stepOf('2x', '=3x'), { newId }), check(stepOf('5x', '=6x'), { newId })];
+  assert.deepEqual([first.verdict, second.verdict], ['slip', 'slip']);
+  assert.deepEqual([first.hint.id, second.hint.id], ['same', 'same']);
+});
+
+test('a newId that throws is heard, instead of hiding the slip', () => {
+  const newId = () => {
+    throw new Error('no more ids');
+  };
+  assert.throws(() => checkStep(stepOf('2x', '=3x'), { newId }), /no more ids/);
+  assert.equal(checkStep(stepOf('2x+x', '=3x'), { newId }).verdict, 'holds');
+});
+
+test('a newId that gives no usable id is heard at once, and is asked only once', () => {
+  for (const [bad, message] of [
+    [undefined, /type undefined/],
+    [null, /type object/],
+    ['', /empty text/],
+    [7, /type number/],
+    [Promise.resolve('mine'), /a promise/],
+  ]) {
+    let calls = 0;
+    let reported = 0;
+    const newId = () => {
+      calls += 1;
+      return bad;
+    };
+    const options = { newId, onError: () => (reported += 1) };
+    assert.throws(() => checkStep(stepOf('2x', '=3x'), options), { name: 'InvalidIdError', message });
+    assert.deepEqual([calls, reported], [1, 0]);
+    // Without a slip there is no hint, so no id is asked for.
+    assert.equal(checkStep(stepOf('2x+x', '=3x'), options).verdict, 'holds');
+    assert.equal(calls, 1);
+  }
+});
+
+test('an error thrown by onError reaches the caller', () => {
+  const loud = () => {
+    throw new Error('from onError');
+  };
+  assert.throws(() => checkStep({ from: [quote('x')], to: {} }, { onError: loud }), /from onError/);
+});
+
+// ---- One limit for the whole explanation ----
+
+// Every number in these new lines is a power, and for an inequality each power it could have been
+// is tried in full. Before there was one limit, the first took 3 to 5 seconds.
+const slowToExplain = [
+  ['(a+b+c+d)^{3}<(a+b+c+d)^{2}', 'a^{3}+b^{3}+c^{3}+d^{3}>(a+b+c+d)^{2}'],
+  ['(x+y)^{8}<(x+y)^{7}', 'x^{8}+y^{8}>(x+y)^{7}'],
+  ['(x+y)^{10}<(x+y)^{9}', 'x^{10}+y^{10}>(x+y)^{9}'],
+];
+for (const [from, to] of slowToExplain) {
+  test(`marks a slip that is slow to explain, without a size it can't know: ${title(from, to)}`, () => {
+    const start = Date.now();
+    const { hint } = verdict(stepOf(from, to));
+    const time = Date.now() - start;
+    assert.equal(hint.fix, undefined);
+    assert.equal('size' in hint, false);
+    // About 0.5 seconds here. The rest is room for slower machines.
+    assert.ok(time < 3000, `${time} ms`);
+  });
+}
+test('the slowest explanation found stops in time, even where the answer is unsure', () => {
+  // It took 5 to 8 seconds before there was one limit.
+  const start = Date.now();
+  assert.equal(verdict(stepOf('(a+b+c+d)^{3}<(a+b+c+d)^{2}', 'a^{3}+b^{3}+c^{3}+d^{3}>a^{2}+b^{2}+c^{2}+d^{2}')).verdict, 'unsure');
+  assert.ok(Date.now() - start < 3000);
+});
+
+test('with fewer steps to explain it, a slip says less but nothing false', () => {
+  const step = stepOf('2(x-3)=10', '2x+6=10');
+  const full = check(step).hint;
+  assert.deepEqual([full.reason, full.size, full.fix], ['sign', 'tiny', '2x-6=10']);
+  const { hint } = check(step, { explainSteps: 0 });
+  assert.deepEqual([hint.reason, hint.parts, 'size' in hint, 'fix' in hint], ['other', [], false, false]);
+  // The proof doesn't depend on the explanation.
+  assert.deepEqual(hint.proof, full.proof);
+});
+
+// Steps with several letters that are only quiet because the explanation finds nothing in common.
+// The other quiet steps never get as far as an explanation, so a limit on it can't change them.
+const quietAfterExplaining = [
+  ['N+mg=\\frac{mv^{2}}{r}', 'N-mg=\\frac{mv^{2}}{r}'],
+  ['F-mg=ma', 'F+mg=ma'],
+  ['v^{2}=u^{2}+2as', 'v^{2}=u^{2}-2as'],
+  ['y-3=2(x-1)', 'y-3=-2(x-1)'],
+  ['y=(x-2)^{2}+1', 'y=(x+2)^{2}+1'],
+  ['2(x+y)=10', '2(x-y)=10'],
+  ['x+5=2(y+5)', 'x-5=2(y-5)'],
+  ['|x-9|>y', 'x-9>y'],
+  ['y=\\frac{1}{x}', 'y=x'],
+  ['y=e^{x}', 'y=x'],
+  ['y=|x|', 'y=x+2'],
+  ['y=(x-1)^{2}', 'y=x+1'],
+  ['y=x(4-x)', 'y=x'],
+  ['x+y=5', 'y=2x-1'],
+  ['x+y=9', 'x=2y'],
+  ['a=2b+1', 'a+b=7'],
+  ['3x+2y=6', 'y=x-2'],
+  ['x^{2}+y^{2}=25', 'y=x+1'],
+  ['2(x+y)=20', 'xy=24'],
+  ['y-2=3(x-1)', 'y-2=-\\frac{1}{3}(x-1)'],
+];
+test('running out of steps to explain never adds a mark, and with one letter never takes one away', () => {
+  for (const [from, to] of quietAfterExplaining) {
+    for (const explainSteps of [0, 100]) {
+      assert.equal(check(stepOf(from, to), { explainSteps }).verdict, 'unsure', `${title(from, to)} with ${explainSteps}`);
+    }
+  }
+  // Every second slip is enough of a mix, and keeps this test short.
+  for (const [i, [from, to]] of slips.entries()) {
+    if (i % 2 === 1) {
+      continue;
+    }
+    const step = stepOf(from, to);
+    const full = check(step).hint;
+    for (const explainSteps of [0, 100]) {
+      const name = `${title(from, to)} with ${explainSteps}`;
+      const answer = check(step, { explainSteps });
+      if (installed) {
+        assert.deepEqual(checkProblems(answer), [], name);
+      }
+      if (readLine(to).letters.size < 2) {
+        assert.equal(answer.verdict, 'slip', name);
+      }
+      if (answer.verdict === 'slip') {
+        // What it does say is what it would have said, or that it doesn't know.
+        assert.ok([full.reason, 'other'].includes(answer.hint.reason), name);
+        assert.ok([full.size, undefined].includes(answer.hint.size), name);
+        // Without any steps it can't know. If each try had steps of its own, it would.
+        if (explainSteps === 0) {
+          assert.deepEqual([answer.hint.reason, answer.hint.size, answer.hint.fix], ['other', undefined, undefined], name);
+        }
+      }
+    }
+  }
+});
+
+test('an attempt inside another one takes its steps from the outer one', () => {
+  const spendAll = () => attempt(() => spend(1000), 40);
+  let rounds = 0;
+  const result = attempt(() => {
+    while (!isOutOfSteps()) {
+      spendAll();
+      rounds += 1;
+      assert.ok(rounds < 100);
+    }
+    return 'done';
+  }, 100);
+  assert.deepEqual([result, rounds], ['done', 3]);
+  // The next attempt starts afresh, also after an error that isn't about the math.
+  assert.throws(() => attempt(() => attempt(() => null.x, 5), 5), TypeError);
+  assert.equal(attempt(() => spend(90) ?? 'fine', 100), 'fine');
+});
+
 test('gives up quickly on huge work', () => {
   const start = Date.now();
   assert.equal(verdict(stepOf('(a+b+c+d+g)^{60}', '=(a+b+c+d+g)^{59}')).verdict, 'unsure');
   assert.ok(Date.now() - start < 3000);
+});
+
+// ---- Trying factors ----
+
+/** The roots of a polynomial in x, given as { power: coefficient }, or the problem if it runs out of steps. */
+const rootsWithin = (coefficients, steps) =>
+  attempt(() => {
+    let polynomial = new Map();
+    for (const [power, c] of Object.entries(coefficients)) {
+      polynomial = addPolynomials(polynomial, term(rational(BigInt(c)), power === '0' ? [] : [['x', rational(BigInt(power))]]));
+    }
+    const { roots, complete } = rootsOf(polynomial, 'x');
+    return { complete, roots: roots.map((root) => asRational(root)).map((root) => root && `${root.n}/${root.d}`) };
+  }, steps);
+
+test('tries the factors of two numbers with many divisors in good time', () => {
+  for (const line of ['83160x^{4}+x^{3}+x^{2}+x+83160=0', '83160x^{4}+x^{3}+x+1=0', 'x^{4}+x^{3}+x+83160=0']) {
+    const start = Date.now();
+    assert.equal(verdict(stepOf(line, 'x=2')).verdict, 'unsure');
+    const time = Date.now() - start;
+    // The first took 0.2 to 1.7 seconds before, and about 0.02 now.
+    assert.ok(time < 300, `${line}: ${time} ms`);
+  }
+});
+test('trying factors stops when the steps run out, and never calls half an answer complete', () => {
+  // (x-2)(x-3)(83160x^2+x+1).
+  const work = { 4: 83160, 3: -415799, 2: 498956, 1: 1, 0: 6 };
+  assert.deepEqual(rootsWithin(work, 250000), { complete: true, roots: ['3/1', '2/1'] });
+  for (const steps of [1, 5, 10, 15]) {
+    assert.deepEqual(rootsWithin(work, steps), { problem: 'too-big' });
+  }
+  assert.deepEqual(rootsWithin({ 4: 83160, 3: 1, 2: 1, 1: 1, 0: 83160 }, 1000), { problem: 'too-big' });
+});
+test('finds every fraction that is a root, also 1, -1 and 0', () => {
+  // (x-1)(x+1)(2x-3)(3x+2), then the same times x.
+  const roots = ['1/1', '-1/1', '-2/3', '3/2'];
+  assert.deepEqual(new Set(rootsWithin({ 4: 6, 3: -5, 2: -12, 1: 5, 0: 6 }).roots), new Set(roots));
+  assert.deepEqual(new Set(rootsWithin({ 5: 6, 4: -5, 3: -12, 2: 5, 1: 6 }).roots), new Set([...roots, '0/1']));
+  // (x-2)^3, and x^4+x+3, which has no roots at all, but that isn't known.
+  assert.deepEqual(rootsWithin({ 3: 1, 2: -6, 1: 12, 0: -8 }), { complete: true, roots: ['2/1'] });
+  assert.deepEqual(rootsWithin({ 4: 1, 1: 1, 0: 3 }), { complete: false, roots: [] });
 });
 
 // ---- Whole pages ----
@@ -648,6 +1082,49 @@ test('leaves handwriting to the versions that handle misread symbols', () => {
 test('survives lines that follow each other in a circle', () => {
   const page = pageOf([['2x=4', [1]], ['x=3', [0]]]);
   assert.equal(checkLine(page, page.lines[1].id).verdict, 'unsure');
+});
+
+// Each condition on a page gives another reading of the step, and for this step each one is a lot of work.
+const heavyStep = [['(a+b+c+d)^{3}<(a+b+c+d)^{2}'], ['a^{3}+b^{3}+c^{3}+d^{3}>(a+b+c+d)^{2}', [0]]];
+function heavyPage(conditions) {
+  const lines = [...heavyStep];
+  for (let i = 0; i < conditions; i++) {
+    lines.push([`a<${9 + i}`]);
+  }
+  return lines;
+}
+test('all readings of a page share one limit, and without an answer from each there is no mark', () => {
+  assert.equal(onPage(heavyPage(0), 1), 'slip');
+  assert.equal(onPage(heavyPage(1), 1), 'slip');
+  for (const conditions of [8, 40]) {
+    const start = Date.now();
+    assert.equal(onPage(heavyPage(conditions), 1), 'unsure');
+    const time = Date.now() - start;
+    // About 0.5 seconds. With 8 conditions it took 2.6 before, and with 40 it took 12.
+    assert.ok(time < 1000, `${conditions} conditions: ${time} ms`);
+  }
+});
+test('a page full of answers to other problems does not use up the limit', () => {
+  const lines = [['2(x+3)'], ['=2x+3', [0]]];
+  for (let i = 0; i < 50; i++) {
+    lines.push([`2x=${40 + 2 * i}`]);
+    lines.push([`x=${20 + i}`, [lines.length - 1]]);
+  }
+  assert.equal(onPage(lines, 1), 'slip');
+  // The last line on the page still counts. It explains why x=-3 is left out.
+  const square = [['x^{2}=9'], ['x=3', [0]]];
+  assert.equal(onPage(square, 1), 'slip');
+  assert.equal(onPage([...square, ...lines.slice(2), ['x>0']], 1), 'unsure');
+});
+test('a page asks for one id for each hint, however many readings it has', () => {
+  const page = pageOf([['2(x+3)'], ['=2x+3', [0]], ['x<20'], ['x>1']]);
+  let calls = 0;
+  const newId = () => {
+    calls += 1;
+    return `mine ${calls}`;
+  };
+  assert.equal(checkOnPage(page, page.lines[1].id, { newId }).hint.id, 'mine 1');
+  assert.equal(calls, 1);
 });
 
 // ---- The test sets ----

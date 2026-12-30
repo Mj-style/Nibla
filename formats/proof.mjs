@@ -2,6 +2,7 @@
 // README says must be `unsure`. Every checker's hints must pass this.
 // It is a test tool, not the checker: it can't find slips, only confirm them.
 import { ComputeEngine } from '@cortex-js/compute-engine';
+import { hasDerivative } from './derivative.mjs';
 import { definedName, isBare, isContinued, isStatement, readLine } from './latex.mjs';
 
 // 100 digits, so rounding can't be mistaken for a real difference.
@@ -9,7 +10,7 @@ const engine = new ComputeEngine();
 engine.precision = 100;
 engine.tolerance = 1e-60;
 
-const notYet = /\\frac\{(?:d|\\partial)|\\partial|\\int|\\iint|\\oint|\\lim|'|\\nabla|\\approx|\\times/;
+const notYet = /\\partial|\\over(?![a-zA-Z])|\\int|\\iint|\\oint|\\lim|'|\\nabla|\\approx|\\times/;
 const functions = new Set(['f', 'g', 'h', 'y', 'F', 'G', 'H']);
 
 function parse(latex) {
@@ -31,12 +32,56 @@ function plain(latex, calls) {
   );
 }
 
+/** What a line without letters comes to. Throws if that isn't a real number. */
+function realNumber(latex) {
+  const { re, im } = parse(latex).N();
+  if (!Number.isFinite(re) || im !== 0) {
+    throw new Error(`${latex} is not a real number`);
+  }
+  return re;
+}
+
 function difference(a, b) {
-  const { re, im } = parse(`(${a})-(${b})`).N();
-  if (!Number.isFinite(re) || im !== 0) throw new Error(`${a} or ${b} is not a real number`);
+  const re = realNumber(`(${a})-(${b})`);
   if (Math.abs(re) < 1e-50) return 0;
   if (Math.abs(re) < 1e-30) throw new Error(`${a} and ${b} are too close to tell apart`);
   return re;
+}
+
+/** Every part of a parsed line that is worked out: the line itself, and what is inside it. */
+function partsOf(expression) {
+  const found = [expression];
+  for (const inside of expression.ops ?? []) {
+    found.push(...partsOf(inside));
+  }
+  return found;
+}
+
+/**
+ * The engine cancels while it reads: \frac{a-4}{a-4} is 1, with no a in it. So a line is also read as it
+ * is written. This gives the letters that are really there, except the f of f(x), which isn't a number.
+ */
+const asWritten = (latex) => engine.parse(latex, { form: 'raw' });
+const lettersAsWritten = (latex) =>
+  asWritten(latex).unknowns.filter((letter) => !(functions.has(letter) && new RegExp(`(?<![a-zA-Z\\\\])${letter}\\s*\\(`).test(latex)));
+
+/**
+ * Refuses numbers for which a fraction, a root or a power in a line has no real value, even if the engine would
+ * cancel that part: a zero below a fraction line, or the root in (\sqrt{x})^{2} at x=-1. It checks nothing else,
+ * so a logarithm that cancels still gets through.
+ */
+function checkEveryPart(latex, values) {
+  for (const part of partsOf(asWritten(latex))) {
+    if (part.operator === 'Divide') {
+      const below = part.ops[1].canonical.subs(values).latex;
+      if (difference(below, '0') === 0) {
+        throw new Error(`${latex} is not a real number, because it divides by zero`);
+      }
+    } else if (/^(?:Sqrt|Root|Power)$/.test(part.operator)) {
+      // A tiny power such as 10^{-31} is fine. An odd root of a negative number is real too.
+      realNumber(part.canonical.subs(values).latex);
+    }
+  }
 }
 
 const holds = {
@@ -78,7 +123,7 @@ export function proofProblems({ step, proof }) {
   const beside = step.beside ?? [];
   const earlier = step.earlier ?? [];
   const everyLine = [...step.from, ...earlier, ...beside, step.to];
-  const skipped = [...everyLine.map((quote) => quote.latex), ...(step.assuming ?? [])].filter((latex) => notYet.test(latex));
+  const skipped = [...everyLine.map((quote) => quote.latex), ...(step.assuming ?? [])].filter((latex) => notYet.test(latex) || hasDerivative(latex));
   if (skipped.length) return skipped.map((latex) => `${latex} is a kind of math that must be unsure for now`);
 
   const found = [];
@@ -90,10 +135,12 @@ export function proofProblems({ step, proof }) {
       values[parse(plain(key, calls)).symbol] = parse(value);
     }
     const read = (side) => parse(plain(side, calls));
-    const unknowns = (latex) => new Set(readLine(latex).relations.flatMap((r) => r.sides.filter(Boolean).flatMap((s) => read(s).unknowns)));
+    const lettersIn = (side) => [...read(side).unknowns, ...lettersAsWritten(plain(side, calls))];
+    const unknowns = (latex) => new Set(readLine(latex).relations.flatMap((r) => r.sides.filter(Boolean).flatMap((s) => lettersIn(s))));
     const work = (side) => {
       const parsed = read(side);
-      for (const v of parsed.unknowns) if (!(v in values)) throw new Error(`no value for ${v}`);
+      for (const v of lettersIn(side)) if (!(v in values)) throw new Error(`no value for ${v}`);
+      checkEveryPart(plain(side, calls), values);
       const { latex } = parsed.subs(values);
       difference(latex, '0');
       return latex;

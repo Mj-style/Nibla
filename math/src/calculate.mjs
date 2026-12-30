@@ -9,12 +9,14 @@ import { evaluate } from './evaluate.mjs';
 import { write, writeMatrix } from './write.mjs';
 import { decimal } from './decimal.mjs';
 import { rowReduce } from './linear.mjs';
+import { highestPower, solvePolynomial, writeSolution } from './roots.mjs';
 import * as m from './matrix.mjs';
+import { hasCalculus, needsCalculus, pickVariable, workOutLine } from './calculus/calculus.mjs';
 
 /**
  * Answers one request, or says why it can't. It never throws for bad math.
  *
- * @param {{ lines: string[], asked: 'simplify' | 'solve' | 'determinant' | 'inverse' | 'row-reduce', variable?: string }} request
+ * @param {{ lines: string[], asked: 'simplify' | 'solve' | 'determinant' | 'inverse' | 'row-reduce' | 'differentiate' | 'integrate', variable?: string }} request
  * @returns {{ latex: string | null, decimal: string | null, assuming: string[] } | { problem: string, line: number, at?: number[] }}
  */
 export function calculate({ lines, asked, variable }) {
@@ -22,11 +24,12 @@ export function calculate({ lines, asked, variable }) {
   const result = attempt(() => {
     const parsed = lines.map((latex, i) => {
       line = i;
-      return read(latex);
+      return asked in byVariable ? readFunction(latex, asked === 'integrate') : read(latex, { calculus: true });
     });
     line = 0;
     if (asked === 'simplify') return simplify(parsed);
     if (asked === 'solve') return solve(parsed, variable, (i) => (line = i));
+    if (asked in byVariable) return byVariable[asked](parsed, variable ? nameOf(variable) : named.get(parsed[0]));
     if (asked in onMatrix) return askMatrix(parsed, onMatrix[asked]);
     throw new Problem('unsupported', `${asked} isn't supported yet`);
   });
@@ -40,23 +43,30 @@ const longest = 20000;
 /** Remembers what an answer takes for granted, such as x not being 0 in 1/x. */
 class Assumptions {
   parts = [];
+  conditions = [];
   add = (value) => this.parts.push(value.top);
+  /** Remembers any other kind of condition, already written as LaTeX. */
+  require = (condition) => this.conditions.push(condition);
   latex() {
     const written = this.parts.filter(p.hasLetters).map((part) => write(v.fromPolynomial(p.primitive(part))));
-    return [...new Set(written)].map((part) => `${part}\\ne0`);
+    return [...new Set([...written.map((part) => `${part}\\ne0`), ...this.conditions])];
   }
 }
 
-/** The value of a line that is a single expression. */
-function expression(parsed, assume) {
+/** The tree of a line that is a single expression. */
+function expressionTree(parsed) {
   if (parsed.length !== 1 || parsed[0].length !== 1) throw new Problem('unsupported', 'more than one line');
   const [{ sides, signs, at }] = parsed[0];
   // "2+3=" is an expression waiting for its answer.
   const waiting = sides.length === 2 && sides[1] === null && signs[0] === '=';
+  if (!sides[0]) throw new Problem('unreadable', 'nothing before the =', at);
   if (!waiting && sides.length > 1) throw new Problem('not-an-expression', 'an equation has no single value', at);
-  checkMatrixNames(sides[0]);
-  return evaluate(sides[0], assume);
+  // RC and Q_0 e^{-t/C} are numbers in a derivative or integral, and matrices are refused there anyway.
+  if (!hasCalculus(sides[0])) checkMatrixNames(sides[0]);
+  return sides[0];
 }
+/** The value of a line that is a single expression. */
+const expression = (parsed, assume) => evaluate(expressionTree(parsed), assume);
 
 /**
  * Refuses products where a capital letter could name a matrix, because AB and BA
@@ -105,8 +115,54 @@ function present(value, sign, assumptions) {
 }
 
 function simplify(parsed) {
+  const tree = expressionTree(parsed);
+  if (needsCalculus(tree)) return presentLine(tree, '=');
   const assumptions = new Assumptions();
-  return present(expression(parsed, assumptions.add), '=', assumptions);
+  return present(evaluate(tree, assumptions.add), '=', assumptions);
+}
+
+/** Answers a line with functions, derivatives or integrals. */
+function presentLine(tree, sign) {
+  const { value, latex, approximate, decimal: close, assuming } = workOutLine(tree);
+  if (value) return { ...present(value, sign, new Assumptions()), assuming };
+  if (approximate) return { latex: `\\approx${approximate}`, decimal: null, assuming };
+  return { latex: sign + latex, decimal: close && `\\approx${close}`, assuming };
+}
+
+// No = in front of these either, because x^2 doesn't equal its derivative.
+const byVariable = {
+  differentiate(parsed, variable) {
+    const inside = expressionTree(parsed);
+    return presentLine({ type: 'derivative', at: inside.at, inside, variable: variable ?? pickVariable(inside), order: 1 }, '');
+  },
+  integrate(parsed, variable) {
+    const inside = expressionTree(parsed);
+    // The writer already typed the dx.
+    if (inside.type === 'integral' && (!variable || variable === inside.variable)) return presentLine(inside, '');
+    return presentLine({ type: 'integral', at: inside.at, inside, variable: variable ?? pickVariable(inside), from: null, to: null }, '');
+  },
+};
+
+// The letter in f(t)=..., for lines that have one.
+const named = new WeakMap();
+
+/** Reads what to differentiate or integrate. It may have y= or f(t)= in front, and a dx at the end to integrate. */
+function readFunction(latex, forIntegral) {
+  const [name, letter] = latex.match(/^\s*(?:y|[a-zA-Z]\s*(?:\\left)?\(\s*([a-zA-Z])\s*(?:\\right)?\))\s*=(?=.*\S)/) ?? [''];
+  // Blanks keep places in the LaTeX right.
+  const rest = ' '.repeat(name.length) + latex.slice(name.length);
+  let parsed;
+  if (forIntegral && !rest.includes('\\int') && /(?:d|\\differentialD|\\mathrm\s*\{?d\}?)\s*(?:[a-zA-Z]|\\[a-zA-Z]+)/.test(rest)) {
+    const sign = '\\int ';
+    try {
+      parsed = read(sign + rest, { calculus: true });
+    } catch (error) {
+      if (error instanceof Problem && error.at) error.at = error.at.map((place) => Math.max(0, place - sign.length));
+      throw error;
+    }
+  } else parsed = read(rest, { calculus: true, forIntegral });
+  if (letter) named.set(parsed, letter);
+  return parsed;
 }
 
 const onMatrix = { determinant: m.determinant, inverse: m.inverse, 'row-reduce': m.reduced };
@@ -180,6 +236,14 @@ function solve(parsed, variable, onLine) {
   const unknowns = wanted.filter((name) => !known.has(name));
   const givesUnknown = (part) => [...p.atoms(part)].some((atom) => unknowns.includes(atom));
 
+  if (equations.length === 1 && unknowns.length === 1 && !givesUnknown(equations[0].value.bottom) && !assumptions.parts.some(givesUnknown)) {
+    const { top } = equations[0].value;
+    if (highestPower(top, unknowns[0]) > 1) {
+      onLine(equations[0].line);
+      return presentSolutions(top, unknowns[0], assumptions);
+    }
+  }
+
   const matrix = equations.map(({ value, line, at }) => {
     onLine(line);
     if (givesUnknown(value.bottom)) throw new Problem('not-linear', 'an unknown is under a division', at);
@@ -220,6 +284,50 @@ function solve(parsed, variable, onLine) {
     free,
     ...about,
   };
+}
+
+/** Solves polynomial = 0, such as x^2-4=0, and writes the solutions as x=-2\lor x=2. */
+function presentSolutions(polynomial, unknown, assumptions) {
+  const solutions = solvePolynomial(polynomial, unknown, assumptions.add, assumptions.require);
+  const about = { free: [], unknowns: [unknown], assuming: assumptions.latex() };
+  // The equation may still have complex solutions, so the app shouldn't say that it has none at all.
+  if (!solutions.length) {
+    return { outcome: 'none', reason: 'not-real', latex: null, decimal: null, ...about };
+  }
+
+  const lines = [];
+  const decimals = [];
+  let showDecimals = false;
+  let allHaveDecimals = true;
+  for (const solution of solutions) {
+    let sign = '=';
+    if (solution.near) {
+      sign = '\\approx';
+    }
+    lines.push(`${unknown}${sign}${writeSolution(solution)}`);
+    const close = solution.decimal;
+    if (!close) {
+      allHaveDecimals = false;
+    } else if (close.exact) {
+      decimals.push(`${unknown}=${close.latex}`);
+    } else {
+      decimals.push(`${unknown}\\approx${close.latex}`);
+    }
+    // Whole numbers and rounded solutions are decimals already.
+    const isWhole = solution.value && v.asRational(solution.value)?.d === 1n;
+    if (!solution.near && !isWhole) {
+      showDecimals = true;
+    }
+  }
+  let outcome = 'one';
+  if (solutions.length > 1) {
+    outcome = 'several';
+  }
+  let decimal = null;
+  if (showDecimals && allHaveDecimals) {
+    decimal = decimals.join('\\lor ');
+  }
+  return { outcome, latex: lines.join('\\lor '), decimal, ...about };
 }
 
 const system = (lines) => (lines.length > 1 ? `\\begin{cases}${lines.join('\\\\')}\\end{cases}` : lines[0] ?? null);

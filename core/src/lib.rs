@@ -4,6 +4,7 @@
 //! disk is explained in `docs/adr/0005-a-library-is-one-database.md`.
 
 mod error;
+mod files;
 mod ink;
 mod library;
 mod order;
@@ -12,6 +13,7 @@ mod shelf;
 mod store;
 
 pub use error::{Error, Result};
+pub use files::Fingerprint;
 pub use ink::{Channel, Stroke};
 pub use library::{Library, Rejected};
 pub use page::{Change, Entry, List, Page, Place};

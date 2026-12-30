@@ -14,6 +14,7 @@ To test the formats: `npm ci && npm test`. To check your own page: `node validat
 
 - `validate.mjs` finds mistakes in how a page or hint is put together, such as a hint that leaves out a line it depends on. It doesn't redo any math.
 - `proof.mjs` redoes the math in a hint's proof, and rejects the `unsure` cases below. **The math team must run every hint its checker makes through both.**
+- `derivative.mjs` finds derivatives and small changes written with a d, such as `dx`. The step checker and `proof.mjs` share it. It doesn't look for `\partial`, `\int`, `\over` or `y'`: `proof.mjs` has its own list of those, and the step checker can't read them.
 
 ## Rules for all three
 
@@ -98,6 +99,7 @@ How the core arranges pages on disk is the core team's choice. It may use a data
 | `simplify` | Write it more simply |
 | `solve` | Find the values that make it true |
 | `determinant`, `inverse`, `row-reduce` | The matrix operations |
+| `differentiate`, `integrate` | The derivative or integral by `variable`. An integral ends in `+C` |
 
 ### The reading
 
@@ -165,11 +167,13 @@ One false alarm costs more trust than one missed slip, so the checker stays quie
 | The new line has a variable that `from` doesn't | `2x+6=10`, then `y=x+1` |
 | The new line loses a variable. This is fine when `from` has several lines or a system | `y=2x+3`, then `x=0` for an intercept. `x^{2}+1`, then `=2^{2}+1` |
 | The new line swaps two variables | `y=2x+3`, then `x=2y+3` for an inverse |
-| Any line has a derivative, integral, limit or cross product. Versions 33 to 36 will add these | `y=x^{2}`, then `\frac{dy}{dx}=2x` |
+| Any line has a derivative, integral, limit or cross product. Versions 33 to 36 will add these | `y=x^{2}`, then `\frac{dy}{dx}=2x`. `d(x^{2})`, then `=2x\,d x`. But `d(x+1)` is a product, and `d(t)=` at the start of a line names a function if the rest has a t or no letters at all |
 | The page defines a variable in the step, but `follows` doesn't name that line | `a=5` higher up |
 | A side has no real value, such as division by zero. Use complex numbers only if the work has an i | `x^{3}=8` has complex roots, so ignore them |
 | The numbers can't be written exactly | A solution of `x^{5}-x-1=0` |
 | The slip is inside a line that follows nothing | `2(x-3)=2x-3` on its own |
+
+A definition counts by its letter alone, so an unlinked `y_{1}=5` also matters to a step that uses only `y`.
 
 **Work further up** matters too. From √(x+2) = x, a writer may reach (x-2)(x+1) = 0 and then rightly drop x = -1. So `earlier` lists every full equation or inequality above `from` in the same work, and the numbers must make those true as well. After one slip, later steps often become `unsure` until it's fixed.
 

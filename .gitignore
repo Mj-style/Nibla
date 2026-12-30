@@ -5,6 +5,7 @@ node_modules/
 target/
 build/
 xcuserdata/
+math/dist/
 resaved/
 __pycache__/
 .pytest_cache/

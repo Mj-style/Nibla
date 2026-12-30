@@ -246,6 +246,87 @@ fn a_notebook_changed_when_its_newest_page_did_or_when_renamed() {
     assert!(changed() > before);
 }
 
+/// A clock that was set back an hour looks the same as things changed an hour from now.
+#[test]
+fn renaming_and_recoloring_count_after_the_clock_is_set_back() {
+    let (_folder, library) = start();
+    let hour = 3_600_000;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    let page_changed_at = |time: u64| {
+        let mut json: serde_json::Value = serde_json::from_str(&blank().to_json()).unwrap();
+        json["changed"] = time.into();
+        Page::parse(&json.to_string()).unwrap()
+    };
+    // The page is newer than its notebook, so the listing shows the page's time.
+    let page = page_changed_at(now + hour);
+    let notes = library.new_notebook("Notes", None, None, std::slice::from_ref(&page)).unwrap();
+    let folder = library.new_folder("Folder", None, None).unwrap();
+    let changed = || library.listing(notes).unwrap().changed;
+    let mut last = changed();
+    assert_eq!(last, now + hour);
+    let mut must_rise = |what: &str| {
+        let time = changed();
+        assert!(time > last, "{what}: {time} is not after {last}");
+        last = time;
+    };
+    for i in 0..5 {
+        library.rename(notes, &format!("Notes {i}")).unwrap();
+        must_rise("rename");
+        library.recolor(notes, Some("#112233ff")).unwrap();
+        must_rise("recolor");
+    }
+
+    // These don't count as a change, but they must not turn the time back either.
+    let before = changed();
+    library.move_to(&[notes], Some(folder)).unwrap();
+    assert_eq!(changed(), before);
+    library.delete(&[notes]).unwrap();
+    assert_eq!(changed(), before);
+    library.restore(&[notes]).unwrap();
+    assert_eq!(changed(), before);
+    assert_eq!(library.contents(Some(folder)).unwrap()[0].changed, before);
+    library.rename(notes, "Restored").unwrap();
+    must_rise("rename after a restore");
+
+    // Pages keep their own time, because their pictures are still right.
+    assert_eq!(library.pages(notes).unwrap()[0].changed, now + hour);
+
+    // Only pages that are in sight count.
+    library.add_pages(notes, Place::End, &[page_changed_at(now + 2 * hour)]).unwrap();
+    must_rise("a newer page");
+    let newest = library.pages(notes).unwrap()[1].id;
+    library.delete_pages(&[newest]).unwrap();
+    let without = changed();
+    library.rename(notes, "One page").unwrap();
+    assert_eq!(changed(), without + 1);
+}
+
+#[test]
+fn a_folder_without_pages_counts_every_rename_too() {
+    let (place, library) = start();
+    let folder = library.new_folder("Folder", None, None).unwrap();
+    let ahead = library.listing(folder).unwrap().changed + 3_600_000;
+    let db = rusqlite::Connection::open(place.path().join("library.sqlite")).unwrap();
+    db.execute("UPDATE shelf SET changed = ?1", [ahead as i64]).unwrap();
+    library.rename(folder, "New").unwrap();
+    assert_eq!(library.listing(folder).unwrap().changed, ahead + 1);
+    library.recolor(folder, None).unwrap();
+    assert_eq!(library.listing(folder).unwrap().changed, ahead + 2);
+}
+
+#[test]
+fn a_rename_never_goes_past_the_largest_time_the_format_allows() {
+    let (_folder, library) = start();
+    let largest: u64 = 9_007_199_254_740_991;
+    let mut json: serde_json::Value = serde_json::from_str(&blank().to_json()).unwrap();
+    json["changed"] = largest.into();
+    let page = Page::parse(&json.to_string()).unwrap();
+    let notes = library.new_notebook("Notes", None, None, &[page]).unwrap();
+    library.rename(notes, "New").unwrap();
+    let listing = library.listing(notes).unwrap();
+    assert_eq!((listing.name.as_str(), listing.changed), ("New", largest));
+}
+
 #[test]
 fn contents_are_sorted_by_name_whatever_the_case() {
     let (_folder, library) = start();

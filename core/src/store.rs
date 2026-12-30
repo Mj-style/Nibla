@@ -2,7 +2,9 @@
 //! writes that row and the page's date, and never touches the rest of the page.
 
 use std::io::{Read, Write};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
+use std::sync::{Arc, OnceLock};
 
 use flate2::Compression;
 use flate2::read::ZlibDecoder;
@@ -60,6 +62,61 @@ pub(crate) struct Edit {
     pub number: u64,
     pub page: Uuid,
     pub changes: Vec<Change>,
+    /// Set if this edit does nothing but replace one entry.
+    pub replaces: Option<Replaced>,
+    /// The answer of `is_sound`, once someone has asked.
+    sound: OnceLock<bool>,
+}
+
+/// Which entry an edit replaces. If two of these are equal and both entries are sound,
+/// the database accepts both edits or rejects both, as long as nothing comes in between.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Replaced {
+    pub list: List,
+    pub id: Uuid,
+    /// The kind counts too, because only an item of the kind `line` may share its id.
+    pub kind: Option<String>,
+}
+
+impl Edit {
+    /// The queue fills in the number.
+    pub fn new(page: Uuid, changes: Vec<Change>) -> Edit {
+        let mut replaces = None;
+        if let [Change::Replace { list, entry }] = changes.as_slice() {
+            let kind = entry.kind().map(str::to_owned);
+            replaces = entry.id().map(|id| Replaced { list: *list, id, kind });
+        }
+        Edit { number: 0, page, changes, replaces, sound: OnceLock::new() }
+    }
+
+    /// False if a stroke in this edit is broken. Slow for a long stroke the first time,
+    /// so never call it while holding the queue.
+    pub fn is_sound(&self) -> bool {
+        let check = || {
+            for change in &self.changes {
+                let fine = match change {
+                    Change::Add { entry, .. } | Change::Replace { entry, .. } => check_stroke(entry).is_ok(),
+                    Change::Remove { .. } | Change::Set { .. } => true,
+                };
+                if !fine {
+                    return false;
+                }
+            }
+            true
+        };
+        // A bug that panics here must not lose the edit or end autosave.
+        *self.sound.get_or_init(|| catch_unwind(AssertUnwindSafe(check)).unwrap_or(false))
+    }
+
+    /// True if saving only this edit is as good as saving `older` and then this one.
+    /// It never checks a stroke itself: if nobody has asked `is_sound` yet, it says no.
+    pub fn may_take_over(&self, older: &Edit) -> bool {
+        self.page == older.page
+            && self.replaces.is_some()
+            && self.replaces == older.replaces
+            && self.sound.get() == Some(&true)
+            && older.sound.get() == Some(&true)
+    }
 }
 
 pub(crate) struct Store {
@@ -135,7 +192,7 @@ impl Store {
         let mut rows = rows.query([num])?;
         while let Some(row) = rows.next()? {
             let list: i64 = row.get(0)?;
-            let entries = lists.get_mut(list as usize).ok_or_else(|| Error::Damaged(format!("unknown list {list}")))?;
+            let entries = lists.get_mut(list as usize).ok_or_else(|| unknown_list(list))?;
             entries.push(Entry::parse(&unpack(row.get_ref(1)?.as_blob().map_err(rusqlite::Error::from)?)?)?);
         }
         Ok(Page::from_store(id, version, head, lists))
@@ -160,6 +217,31 @@ impl Store {
         }
         tx.commit()?;
         Ok(rejected)
+    }
+
+    /// The page as it will be once these edits are saved. The disk isn't touched.
+    ///
+    /// The edits are made in a small database in memory, by the same code that saves them.
+    /// So a page never shows something that the real save will do differently.
+    pub fn preview(page: &Page, edits: &[Arc<Edit>]) -> Result<Page> {
+        let db = Connection::open_in_memory()?;
+        for upgrade in UPGRADES {
+            db.execute_batch(upgrade)?;
+        }
+        // Every page needs a notebook, so make one up.
+        db.execute("INSERT INTO shelf (id, kind, name, created, changed) VALUES (?1, 1, '', 0, 0)", [Uuid::new_v4()])?;
+        insert_page(&db, db.last_insert_rowid(), GAP, page)?;
+        let mut store = Store {
+            db,
+            #[cfg(test)]
+            panic_next: false,
+        };
+        // The ones it refuses are left out here. The real save hands them back later.
+        store.apply(edits.iter().map(|edit| &**edit))?;
+        let mut preview = store.page(page.id())?;
+        // Even if all were refused, because until then their ink is only in memory.
+        preview.unsaved = !edits.is_empty();
+        Ok(preview)
     }
 
     /// Makes the database refuse to grow, as if the device were full.
@@ -204,9 +286,15 @@ fn apply_edit(db: &Connection, edit: &Edit) -> Result<()> {
     for change in &edit.changes {
         apply_change(db, page, change)?;
     }
-    // The device's clock may have been set back, but `changed` never goes back.
-    db.prepare_cached("UPDATE page SET changed = max(changed, ?2) WHERE num = ?1")?
-        .execute(params![page, page::now() as i64])?;
+    check_look(db, page, &edit.changes)?;
+    // The device's clock may have been set back, but every edit must still raise
+    // `changed`, because that is how the app knows a page's picture is out of date.
+    // It stops at the largest number the format allows, which no real clock reaches.
+    db.prepare_cached("UPDATE page SET changed = min(max(changed + 1, ?2), ?3) WHERE num = ?1")?.execute(params![
+        page,
+        page::now() as i64,
+        page::LARGEST_NUMBER as i64
+    ])?;
     Ok(())
 }
 
@@ -244,7 +332,15 @@ fn apply_change(db: &Connection, page: i64, change: &Change) -> Result<()> {
             let head: String = db.query_row("SELECT head FROM page WHERE num = ?1", [page], |row| row.get(0))?;
             let mut head = page::fields(&head)?;
             match json {
-                Some(json) => head.insert(field.clone(), page::checked(json)?),
+                Some(json) => {
+                    if field == "size" {
+                        page::check_size(json)?;
+                    }
+                    if field == "paper" {
+                        page::check_paper(json)?;
+                    }
+                    head.insert(field.clone(), page::checked(json)?)
+                }
                 None if ["size", "paper"].contains(&field.as_str()) => {
                     return Err(Error::Broken(format!("a page needs its {field}")));
                 }
@@ -256,13 +352,29 @@ fn apply_change(db: &Connection, page: i64, change: &Change) -> Result<()> {
     }
 }
 
+/// After an edit that sets the size or paper, checks that the two still go together. Only
+/// the end result counts, so one edit can turn a whiteboard into a page of a PDF.
+fn check_look(db: &Connection, page: i64, changes: &[Change]) -> Result<()> {
+    let sets_look =
+        changes.iter().any(|change| matches!(change, Change::Set { field, .. } if field == "size" || field == "paper"));
+    if !sets_look {
+        return Ok(());
+    }
+    let head: String = db.query_row("SELECT head FROM page WHERE num = ?1", [page], |row| row.get(0))?;
+    let head = page::fields(&head)?;
+    match (head.get("size"), head.get("paper")) {
+        (Some(size), Some(paper)) => page::check_fit(size, paper),
+        _ => Ok(()),
+    }
+}
+
 /// Stops the app from saving ink that can't be drawn.
 fn check_stroke(entry: &Entry) -> Result<()> {
     if entry.kind() == Some("stroke") { Stroke::from_entry(entry).map(|_| ()) } else { Ok(()) }
 }
 
-/// Looks for the id in the other lists. Nothing on a page shares an id, except a
-/// typed line and the item that draws it.
+/// Looks for the id in the other lists. `Page::parse` follows the same rule, so any
+/// page that can be imported can also be changed.
 fn check_id_is_free(db: &Connection, page: i64, list: List, entry: &Entry, id: Uuid) -> Result<()> {
     let page_id: Uuid = db.prepare_cached("SELECT id FROM page WHERE num = ?1")?.query_row([page], |row| row.get(0))?;
     if id == page_id {
@@ -271,19 +383,18 @@ fn check_id_is_free(db: &Connection, page: i64, list: List, entry: &Entry, id: U
     let mut find = db.prepare_cached("SELECT list, body FROM entry WHERE page = ?1 AND id = ?2 AND list <> ?3")?;
     let mut rows = find.query(params![page, id, list as i64])?;
     while let Some(row) = rows.next()? {
-        let other_list: i64 = row.get(0)?;
+        let number: i64 = row.get(0)?;
+        let other_list = List::ALL.get(number as usize).ok_or_else(|| unknown_list(number))?;
         let other = Entry::parse(&unpack(&row.get::<_, Vec<u8>>(1)?)?)?;
-        let pair = |item: &Entry, other: i64, wanted: List| item.kind() == Some("line") && other == wanted as i64;
-        let drawn = match list {
-            List::Items => pair(entry, other_list, List::Lines),
-            List::Lines => pair(&other, other_list, List::Items),
-            List::Hints => false,
-        };
-        if !drawn {
+        if !page::may_share_id((list, entry), (*other_list, &other)) {
             return Err(Error::EntryExists(id));
         }
     }
     Ok(())
+}
+
+fn unknown_list(number: i64) -> Error {
+    Error::Damaged(format!("unknown list {number}"))
 }
 
 fn insert(db: &Connection, page: i64, list: List, place: i64, entry: &Entry) -> Result<()> {
@@ -310,6 +421,9 @@ fn unpack(packed: &[u8]) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Library;
+
+    const PAPER: &str = r##"{"kind":"plain","color":"#ffffffff","pattern":"blank"}"##;
 
     #[test]
     fn the_settings_that_keep_ink_safe_are_on() {
@@ -323,6 +437,33 @@ mod tests {
         assert_eq!(number("auto_vacuum"), 2, "incremental");
         let journal: String = store.db.pragma_query_value(None, "journal_mode", |row| row.get(0)).unwrap();
         assert_eq!(journal, "wal");
+    }
+
+    /// Before `Page::parse` refused shared ids, such a page could be stored.
+    #[test]
+    fn a_stored_page_whose_entries_share_an_id_still_opens() {
+        let folder = tempfile::tempdir().unwrap();
+        let library = Library::open(folder.path()).unwrap();
+        let mut page = Page::blank("null", PAPER).unwrap();
+        let id = Uuid::new_v4();
+        for list in List::ALL {
+            page.lists[list as usize].push(Entry::parse(&format!(r#"{{"id":"{id}"}}"#)).unwrap());
+        }
+        library.new_notebook("Old", None, None, std::slice::from_ref(&page)).unwrap();
+        drop(library);
+
+        let library = Library::open(folder.path()).unwrap();
+        assert_eq!(library.page(page.id()).unwrap(), page);
+        // Taking the extra entries away puts the page right.
+        for list in [List::Lines, List::Hints] {
+            library.change(page.id(), vec![Change::Remove { list, id }]);
+        }
+        let entry = Entry::parse(&format!(r#"{{"id":"{id}","new":true}}"#)).unwrap();
+        library.change(page.id(), vec![Change::Replace { list: List::Items, entry: entry.clone() }]);
+        let mended = library.page(page.id()).unwrap();
+        assert!(library.take_rejected().is_empty());
+        assert_eq!(mended.list(List::Items), [entry]);
+        Page::parse(&mended.to_json()).unwrap();
     }
 
     #[test]

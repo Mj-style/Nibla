@@ -3,50 +3,99 @@
 // It mends the new line in the ways people usually slip, such as turning one sign around. When
 // a mended line follows, that was the slip.
 import * as p from '../polynomial.mjs';
+import * as q from '../rational.mjs';
 import * as v from '../value.mjs';
-import { attempt } from '../attempt.mjs';
+import { attempt, isOutOfSteps } from '../attempt.mjs';
 import { lettersIn } from '../read.mjs';
 import { write } from '../write.mjs';
-import { allNodes, lastSide, nodes, sidesOf, termsOf, withoutBrackets } from './line.mjs';
+import { allNodes, isInequality, lastSide, lettersOfAll, nodes, readLine, sidesOf, termsOf, withoutBrackets } from './line.mjs';
 import { valueOf, workOut } from './numbers.mjs';
-import { solve } from './solve.mjs';
+import { solutions } from './points.mjs';
+import { rootsOf, solve } from './solve.mjs';
 
 const mostTries = 16;
 const longestFix = 80;
+// The limit for one whole explanation, however many lines it tries. It is as much as the verdict itself may use.
+const mostSteps = 250000;
 
 /**
- * { reason, parts, fix, alike }. Without a clear cause, the reason is `other` and nothing is
- * pointed at. `alike` is false if the new line has nothing in common with what it should be.
+ * { reason, size, parts, fix, alike }. The size is `tiny` when one sign, in either line, or one number in the
+ * new line makes the step right, and `big` otherwise. An inequality is `big` if it also points the wrong way.
+ * Without a clear cause, the reason is `other` and nothing is pointed at. `alike` is false if the new line has nothing in common with what it should be.
  * `newLineWorks` and `oldLineWorks` tell whether the step would be right with another line there.
+ *
+ * All of it together may take `steps`. If they run out, the step is still wrong, but less is said about it:
+ * `size` is left out unless a small fix was already found, because `big` would claim that there is none. The reason is
+ * `other` if there were signs left to try.
  */
-export function explain({ work, general }, step, { newLineWorks, oldLineWorks }) {
+export function explain(decision, step, tests, steps = mostSteps) {
+  const cause = attempt(() => findCause(decision, step, tests), steps);
+  // It gave up at a place that has no answer of its own. That says nothing about the slip.
+  if (cause.problem) {
+    return { reason: 'other', parts: [], alike: false };
+  }
+  return cause;
+}
+
+function findCause({ work, general }, step, { newLineWorks, oldLineWorks }) {
   const { from, to } = work;
   const inNew = ({ at }) => ({ line: step.to.line, at });
   const inOld = ({ at }) => ({ line: step.from[0].line, at });
   let left = mostTries;
-  const works = (test, latex) => Boolean(latex) && left-- > 0 && test(latex);
+  const works = (test, latex) => Boolean(latex) && left-- > 0 && !isOutOfSteps() && test(latex);
+
+  // This comes first, because whether the lines are alike can decide if the step is marked at all.
+  // So trying signs must not use up the steps for it.
+  const compared = attempt(() => compare(work, general)) ?? {};
 
   const turned = turnedAround(to);
-  if (turned && works(newLineWorks, turned.latex)) return { reason: 'inequality-direction', parts: [inNew(turned)], fix: turned.latex, alike: true };
+  if (turned && works(newLineWorks, turned.latex)) return { reason: 'inequality-direction', size: 'tiny', parts: [inNew(turned)], fix: turned.latex, alike: true };
 
   const mended = signInNewLine(from, to, (latex) => works(newLineWorks, latex));
   // F-mg=ma, then F+mg=ma, only looks like a slip. If nothing else changed, it is another case.
   if (mended && step.from.some(({ latex }) => sameText(latex, mended.fix))) mended.alike = false;
-  if (mended) return { ...mended, parts: mended.terms.map(({ node }) => inNew(node)) };
+  if (mended) return { ...mended, size: mended.terms.length === 1 ? 'tiny' : 'big', parts: mended.terms.map(({ node }) => inNew(node)) };
 
   const lost = attempt(() => lostSolution(work, general));
-  if (lost && !lost.problem) return { reason: 'lost-solution', parts: [], ...tidyFix(lost.latex, step, newLineWorks), alike: true };
+  if (lost && !lost.problem) return { reason: 'lost-solution', size: 'big', parts: [], ...tidyFix(lost.latex, step, newLineWorks), alike: true };
 
-  const compared = attempt(() => compare(work, general)) ?? {};
-  const { wrong = [], latex, sameKinds = false, alike = false } = compared;
+  const { wrong = [], latex, oneTerm = false, sameKinds = false, alike = false } = compared;
   const fix = tidyFix(latex, step, newLineWorks);
+  // If in doubt, it isn't alike, because then a step with several letters stays unmarked.
+  const seemsAlike = alike && !(isOutOfSteps() && maybeOnlySignsDiffer(to, step));
 
   const old = from[0].every || !isPlainArithmetic([from[0]]) ? null : signInOldLine(from[0], to, (other) => works(oldLineWorks, other));
-  if (old) return { reason: old.moved ? 'moved-term' : 'sign', parts: [inOld(old.term.node)], ...fix, alike: true };
+  // 3-x>5, then x>2, also points the wrong way, so one sign isn't enough there.
+  if (old) {
+    const size = sizeOf(!isInequality(to) || oneNumberMends(from, to, newLineWorks));
+    return { reason: old.moved ? 'moved-term' : 'sign', size, parts: [inOld(old.term.node)], ...fix, alike: true };
+  }
 
+  // With signs left to try, one of them may have been the slip, so don't name another cause.
+  const triedSigns = !isOutOfSteps();
+
+  // P=2(l+w), then P=2l+w, needs a 2 where there was no number.
+  const isTiny = (oneTerm && newLineWorks(latex)) || (fix.fix && differsInOneNumber(fix.fix, to.latex)) || oneNumberMends(from, to, newLineWorks);
   const expanded = to.relations.length === 1 && leftOutBrackets(from, to);
   const added = sameKinds && isPlainArithmetic([...from, to]) && (to.continued || fix.fix);
-  return { reason: expanded ? 'expansion' : added ? 'arithmetic' : 'other', parts: wrong.map(inNew), ...fix, alike };
+  let reason = 'other';
+  if (triedSigns && expanded) {
+    reason = 'expansion';
+  } else if (triedSigns && added) {
+    reason = 'arithmetic';
+  }
+  return { reason, size: sizeOf(isTiny), parts: wrong.map(inNew), ...fix, alike: seemsAlike };
+}
+
+/** `tiny` has been proven by a small fix. `big` means that none of the usual tries was enough, so without steps left for them nobody knows. */
+function sizeOf(isTiny) {
+  if (isTiny) {
+    return 'tiny';
+  }
+  if (isOutOfSteps()) {
+    return undefined;
+  }
+  return 'big';
 }
 
 const sameText = (a, b) => a.replace(/\s/g, '') === b.replace(/\s/g, '');
@@ -96,10 +145,12 @@ function flip(latex, { node, negative, operator }) {
   return /[+-]\s*[+-]|\\(?:cdot|div)\s*[+-]/.test(turned) ? null : turned;
 }
 
-/** One or two signs in the new line that make it right when turned around: { reason, terms, fix, alike }. */
-function signInNewLine(from, to, works) {
+/** Every way to turn one or two signs around in the new line, the likeliest first: { terms, fix, alike }. The fix is null if it can't be written neatly. */
+function* signChanges(to) {
   // In x+3=6\lor x-2=6 the idea is wrong, not a sign.
-  if (to.relations.length > 1 && to.relations.some(({ sides }) => sides[0]?.type !== 'letter')) return null;
+  if (to.relations.length > 1 && to.relations.some(({ sides }) => sides[0]?.type !== 'letter')) {
+    return;
+  }
   const all = sidesOf(to).flatMap((side) => {
     const terms = everyTerm(side, to.latex);
     // For x=4 that should be x=-4, the sign belongs with the 4. -x=4 is right too, but nobody writes that.
@@ -109,8 +160,7 @@ function signInNewLine(from, to, works) {
   // Signs that were written come first, because that is where the writer went wrong.
   const terms = [...all.filter((term) => term.operator !== null), ...all.filter((term) => term.operator === null)];
   for (const term of terms) {
-    const fix = flip(to.latex, term);
-    if (works(fix)) return { reason: crossed(from, to, term) ? 'moved-term' : 'sign', terms: [term], fix, alike: !term.whole };
+    yield { terms: [term], fix: flip(to.latex, term), alike: !term.whole };
   }
   // -(x-7) written as -x-7 has one sign wrong, but -(-x+7) written as -x+7 has two.
   for (const [i, first] of terms.entries()) {
@@ -118,11 +168,39 @@ function signInNewLine(from, to, works) {
       // The later one first, so that the earlier one's place doesn't change.
       const [early, late] = [first, second].sort((a, b) => a.node.at[0] - b.node.at[0]);
       const once = flip(to.latex, late);
-      const fix = once && flip(once, early);
-      if (works(fix)) return { reason: 'sign', terms: [early, late], fix, alike: true };
+      yield { terms: [early, late], fix: once && flip(once, early), alike: true };
+    }
+  }
+}
+
+/** One or two signs in the new line that make it right when turned around: { reason, terms, fix, alike }. */
+function signInNewLine(from, to, works) {
+  for (const change of signChanges(to)) {
+    if (works(change.fix)) {
+      let reason = 'sign';
+      if (change.terms.length === 1 && crossed(from, to, change.terms[0])) {
+        reason = 'moved-term';
+      }
+      return { ...change, reason };
     }
   }
   return null;
+}
+
+/**
+ * Whether turning signs around could have shown that the new line is a new equation and no slip, as in F-mg=ma, then F+mg=ma.
+ * It only looks at how the lines are written, for when no steps are left to try them.
+ */
+function maybeOnlySignsDiffer(to, step) {
+  for (const { fix, alike } of signChanges(to)) {
+    if (fix) {
+      const isOldLine = step.from.some(({ latex }) => sameText(latex, fix));
+      if (isOldLine || !alike) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 const text = (node, latex) => latex.slice(...node.at).replace(/\s/g, '');
@@ -176,7 +254,7 @@ function lostSolution({ from, earlier, to }, { found, complete }) {
   return { latex: alone ? all.map((known) => `${letters[0]}=${write(known.get(letters[0]))}`).join('\\lor ') : null };
 }
 
-/** Compares the new line with what it should have come to: { wrong, latex, sameKinds, alike }. */
+/** Compares the new line with what it should have come to: { wrong, latex, oneTerm, sameKinds, alike }. */
 function compare({ from, to }, { found }) {
   if (from.length > 1 && !to.continued) return null;
   if (to.relations.length !== 1 || found.length !== 1) return null;
@@ -200,6 +278,80 @@ function compare({ from, to }, { found }) {
   return null;
 }
 
+// ---- Whether one number is all that is wrong ----
+
+const mostNumbers = 8;
+const wanted = '\\bigstar';
+
+/** x+3=10, then x=8. Works out what each number in the new line should have been, and tries it. */
+function oneNumberMends(from, to, newLineWorks) {
+  return Boolean(attempt(() => {
+    const numbers = allNodes(to).filter(({ type }) => type === 'number');
+    if (numbers.length > mostNumbers) return false;
+    // In x=1\lor x=3, for x^2-5x+6=0, only the solution x=2 shows what the 1 should be.
+    const ways = [[7, 11, 5, 13], [2, 3, 7, 5], [3, 5, 2, 11]].map((row) => waysToBeTrue(from, row));
+    const powers = new Set(allNodes(to).flatMap(({ type, exponent }) => (type === 'power' ? [...nodes(exponent)] : [])));
+    const works = (latex) => isTrueAt(ways.flat(), from, latex) && (newLineWorks(latex) || !from.some(isInequality));
+    return numbers.some((number) => {
+      const should = powers.has(number) ? otherPowers(number, /-\s*$/.test(to.latex.slice(0, number.at[0]))) : ways[0].flatMap((known) => shouldBe(number, to, known, valueOf(lastSide(from[0]), known)));
+      return [...new Set(should)].some((text) => works(to.latex.slice(0, number.at[0]) + text + to.latex.slice(number.at[1])));
+    });
+  }) === true);
+}
+/** Numbers for the letters that make the old lines true. */
+function waysToBeTrue(from, row) {
+  const letters = [...lettersOfAll(from)];
+  const start = new Map(letters.map((name, i) => [name, v.fromNumber(row[i % row.length])]));
+  // Where 2x>6 changes sign is where 2x=6.
+  const equations = from.filter((line) => !line.isExpression).map((line) => ({ ...line, relations: line.relations.map((relation) => ({ ...relation, signs: relation.signs.map(() => '=') })) }));
+  if (!equations.length) return [start];
+  const { found, complete } = solutions(equations, letters, start);
+  // In e^{2x}-3e^x+2=0, the solver may miss a solution, and then a line that loses it looks right. 2^x=8 has only one.
+  const once = letters.every((name) => equations.flatMap(allNodes).filter((node) => node.name === name).length === 1);
+  return complete || once ? found.map(({ known }) => known).slice(0, 4) : [];
+}
+/** A quick test before the real one. It is also all there is for 3e^x+4e^x=7e^x, which the solver can't prove. */
+function isTrueAt(ways, from, latex) {
+  const line = readLine(latex);
+  if (isInequality(line)) return true;
+  return ways.length > 0 && ways.every((known) => workOut(line, known, valueOf(lastSide(from[0]), known))?.true);
+}
+/** e^{6x} that should be e^{5x} or e^{-6x}. An unknown power can't be solved for, so try the small ones. */
+const otherPowers = ({ text }, hasMinus) => [...(hasMinus ? [] : [`{-${text}}`]), ...Array.from({ length: 21 }, (_, n) => `{${n}}`)];
+/** The plain numbers that make one relation of a line true in place of the one it has. */
+function shouldBe(number, line, known, borrowed) {
+  const { sides } = line.relations.find((relation) => relation.sides.some((side) => side && [...nodes(side)].includes(number)));
+  const i = sides.findIndex((side) => side && [...nodes(side)].includes(number));
+  const other = sides[i === 0 ? 1 : i - 1];
+  const wantedValue = other ? valueOf(other, known) : borrowed;
+  return (wantedValue ? numbersThatGive(wantedValue, sides[i], number, known) : [])
+    .map((value) => v.asRational(value))
+    .filter((n) => n && n.n >= 0n && (n.d === 1n || line.latex.includes('.')))
+    .map((n) => write(v.fromRational(n)));
+}
+/** What a number inside a tree must be, for the tree to come to `value`. */
+function numbersThatGive(value, tree, number, known) {
+  // For \sqrt{13x}, first work out the whole root, then square it, then find the 13.
+  const root = [...nodes(tree)].find(({ type, inside, index }) => type === 'root' && [...nodes(inside)].includes(number) && (!index || /^\d+$/.test(index.text)));
+  const unknown = root ?? number;
+  const found = valueOf(replaceNode(tree, unknown, { type: 'letter', name: wanted, at: unknown.at }), known);
+  const answers = found ? rootsOf(v.subtract(found, value).top, wanted).roots : [];
+  if (!root) return answers;
+  const index = q.rational(BigInt(root.index?.text ?? 2));
+  return answers.flatMap((answer) => numbersThatGive(v.power(answer, index, () => {}), root.inside, number, known));
+}
+function replaceNode(tree, old, fresh) {
+  if (tree === old) return fresh;
+  return Object.fromEntries(Object.entries(tree).map(([key, part]) => [key, part?.type ? replaceNode(part, old, fresh) : part]));
+}
+
+/** =x^6 and =x^{5}: the same but for one number. */
+function differsInOneNumber(a, b) {
+  const [first, second] = [a, b].map((latex) => latex.match(/\\[a-zA-Z]+|\d+(?:\.\d+)?|[^\s{}]/g));
+  const different = first.length === second.length ? first.flatMap((piece, i) => (piece === second[i] ? [] : [[piece, second[i]]])) : [];
+  return different.length === 1 && different[0].every((piece) => /^\d/.test(piece));
+}
+
 /** Which terms of a side have the wrong size, and the line with that side put right. */
 function mismatch(side, should, latex, known, old) {
   const fixed = latex.slice(0, side.at[0]) + write(should) + latex.slice(side.at[1]);
@@ -212,10 +364,13 @@ function mismatch(side, should, latex, known, old) {
   const isWrong = ({ value }) => kinds(value).some((kind) => gap.top.has(kind));
   const wrong = terms.filter(isWrong).map(({ node }) => node);
   const alike = terms.some((term) => !isWrong(term) && v.hasLetters(term.value));
+  const inBoth = kinds(gap).every((kind) => total.top.has(kind) && should.top.has(kind));
   // 3x=12, then x=12, isn't a wrong sum, because there was nothing to add up.
-  const sameKinds = (!old || /^(?:add|subtract)$/.test(old.type)) && kinds(gap).every((kind) => total.top.has(kind) && should.top.has(kind));
-  return { wrong, latex: fixed, sameKinds, alike };
+  const sameKinds = (!old || /^(?:add|subtract)$/.test(old.type)) && inBoth;
+  return { wrong, latex: fixed, oneTerm: inBoth && wrong.length === 1 && kinds(gap).every((kind) => isSameSignAndWhole(total.top.get(kind).c, should.top.get(kind).c)), sameKinds, alike };
 }
+/** 2x that should be 5x. Not -2x that should be 5x, and not 2x that should be 5x/6, which take two changes. */
+const isSameSignAndWhole = (is, should) => should.d === 1n && is.n > 0n === should.n > 0n;
 const signed = (value, negative) => (value && negative ? v.negate(value) : value);
 
 const isSum = (tree) => /^(?:add|subtract)$/.test(withoutBrackets(tree).type);
