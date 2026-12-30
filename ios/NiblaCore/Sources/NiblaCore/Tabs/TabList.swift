@@ -1,11 +1,16 @@
-import Foundation
-
+/// What one tab shows.
 public enum TabPlace: Equatable, Sendable {
     case home
     case page(PageRef)
 }
 
-public struct OneTab {
+/// The open tabs, of which the app shows the front one.
+public protocol TabList: Sendable {
+    var front: TabPlace { get }
+}
+
+/// One tab, on Home. The app has no tab bar yet.
+public struct OneTab: TabList {
     public init() {}
-    public var front: TabPlace { .page(PageRef(notebook: .init(), page: .init())) }
+    public var front: TabPlace { .home }
 }

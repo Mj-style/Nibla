@@ -1,7 +1,7 @@
 import XCTest
 
 final class SavingTests: XCTestCase {
-    /// The promise of version 3: force-quitting loses at most the last second.
+    /// The promise of saving: force-quitting loses at most the last second.
     @MainActor
     func testInkSurvivesAForceQuit() throws {
         continueAfterFailure = false

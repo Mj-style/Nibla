@@ -29,11 +29,11 @@ final class CanvasTests: XCTestCase {
     /// A library holding one page that says it is version 2.
     private func newerPage(in folder: URL) throws -> (PageRef, String) {
         let id = UUID()
-        let saved = stroke()
+        let saved = try Entry.fromStroke(stroke: stroke()).json()
         let json = """
             {"format":"nibla.page","version":2,"id":"\(id.uuidString.lowercased())","size":{"width":30000,"height":40000},\
             "paper":{"kind":"plain","color":"#fffdf8ff","pattern":"blank"},\
-            "items":[\(try Entry.fromStroke(stroke: saved).json()),{"kind":"hologram","glow":3}]}
+            "items":[\(saved),{"kind":"hologram","glow":3}]}
             """
         let library = try Library.open(folder: folder.path)
         let notebook = try library.newNotebook(name: "Newer", color: nil, parent: nil, pages: [try Page.parse(json: json)])
@@ -124,7 +124,7 @@ final class CanvasTests: XCTestCase {
         page = nil
         let again = OpenPage(folder: folder)
         await again.open()
-        XCTAssertEqual(Set(again.strokes), [lost, fine])
+        XCTAssertEqual(again.strokes.sorted { $0.start < $1.start }, [lost, fine])
         XCTAssertEqual(again.status, "Some ink couldn't be put on the page. It is kept on this iPad.")
     }
 
