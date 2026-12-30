@@ -1123,6 +1123,8 @@ const otherLines = [
   ['a_{n}=5', '2(n+3)', '=2n+3'],
   ['\\sin(x)=1', '2(x+3)', '=2x+3'],
   ['x^{2}=9', '2(x+3)', '=2x+3'],
+  ['y(y-3)=10', '3(y-2)=9', '3y-2=9'],
+  ['h(h+2)=15', '3(h-2)=9', '3h-2=9'],
 ];
 for (const [other, from, to] of otherLines) {
   test(`${other} on the page does not hide a slip in ${from}`, () => {

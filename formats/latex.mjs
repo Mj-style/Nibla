@@ -175,6 +175,10 @@ function isGiven(all, letter) {
   if (inside.length === 0 || inside.includes('(') || inside.includes(')')) {
     return false;
   }
+  // y(y-3)=10 is an equation to solve. A function isn't given itself.
+  if (inside.includes(letter)) {
+    return false;
+  }
   if (usualFunction.test(letter)) {
     return true;
   }
