@@ -9,6 +9,7 @@ import { readLine } from '../src/checker/line.mjs';
 import { rootsOf } from '../src/checker/solve.mjs';
 import { isApproximation } from '../src/checker/series.mjs';
 import { check as checkStep, checkLine as checkOnPage } from '../src/checker/check.mjs';
+import { derivatives } from '../../formats/test/derivatives.mjs';
 
 // The shared format's own checks need `npm ci` in ../formats. Without it, only they are skipped.
 const installed = existsSync(new URL('../../formats/node_modules/ajv', import.meta.url));
@@ -333,7 +334,37 @@ const quiet = {
     ['\\frac{y^{2}}{2}=x+c', 'y^{2}=2x+c'],
     ['x^{2}+2C_{1}x', '=x^{2}+C_{1}x'],
   ],
-  'differentials': [['ydy=xdx', 'ydy=dx']],
+  'differentials': [
+    ['ydy=xdx', 'ydy=dx'],
+    // Right and wrong steps, in every way of writing them that the proof checker knows.
+    ['d(x^{2})', '=2x d x'],
+    ['d(x^{2})', '=2x\\,d x'],
+    ['d(x^{2})', '=3x\\,d x'],
+    ['d(x^{2})', '=2x{d}x'],
+    ['d(x^{2})', '=2x{d}{x}'],
+    ['d(x^{2})', '=2x\\,d(x)'],
+    ['d(x^{2})', '=2x\\mathrm{d} x'],
+    ['x^{2}{d}x', '=3x^{2}{d}x'],
+    ['\\frac{{d}}{{d}x}(x^{2}+x)', '=2x+\\frac{{d}}{{d}x}x'],
+    ['\\frac{{d}}{{d}x}(x^{2}+x)', '=3x+\\frac{{d}}{{d}x}x'],
+    ['\\frac{3d}{dx}x^{2}', '=5x\\frac{d}{d}'],
+    ['\\frac{2d}{d(x)}x^{2}', '=\\frac{4d}{d}x'],
+    ['(d(x))^{-1}d(x^{2})', '=2x\\frac{d}{d}'],
+    ['\\int 2x d x', '=x^{2}+d'],
+    ['\\partial x+x', '=3\\partial x+x'],
+    ['x d t=2t d t', 'x d t=3t d t'],
+    ['\\lambda d\\lambda', '=2\\lambda d\\lambda'],
+    ['d(x^{2}+1)', '=d(x^{2})'],
+    ['d(3x+1)', '=d(3x)'],
+    ['2x+6=10', '2x=16', { earlier: ['2x\\,d x+6d x=10d x'] }],
+    ['2x+d=10', '2x=10+d', { beside: ['x\\,d x=2d x+1'] }],
+    ['t d t', '=3t d t'],
+    // d(y)= is a small change here, because another d follows or y isn't on the right.
+    ['d(y)=2x d x', 'd(y)=2x'],
+    ['d(y)=2x d x', 'd(y)=3y'],
+    ['d(x)=2t\\,d(t)', '=3t\\,d(t)'],
+    ['d(u)=2x', '=3x'],
+  ],
   'a finished answer, then something else': [
     ['x=3', 'x=5', { earlier: ['x^{2}-8x+15=0'] }],
     ['x=3', 'x=5'],
@@ -632,6 +663,62 @@ for (const [why, steps] of Object.entries(quiet)) {
   }
 }
 
+
+// Behind each line comes a right step, 2x dx is d(x^{2}), and then a wrong sum. The checker can't judge either.
+for (const latex of derivatives) {
+  for (const [from, to] of [
+    [`${latex}+2x\\,dx`, `${latex}+d(x^{2})`],
+    [`${latex}+3x+4x`, `${latex}+8x`],
+  ]) {
+    test(`unsure beside a derivative: ${title(from, to)}`, () => {
+      // A full equation can't follow an expression, so an expression goes on with an equals sign.
+      let next = `=${to}`;
+      if (latex.includes('=')) {
+        next = to;
+      }
+      assert.deepEqual(verdict(stepOf(from, next)), { verdict: 'unsure' });
+    });
+  }
+}
+
+// A d is often a plain letter, for a distance or a difference. Those slips still get a mark.
+for (const [from, to] of [
+  ['2d+3d', '=6d'],
+  ['d(b+c)', '=bd+c'],
+  ['\\frac{d}{4}+3=7', 'd+3=28'],
+  ['d=mx+b', 'x=\\frac{d}{m}-b'],
+  ['\\frac{3}{d}x+\\frac{3}{d}x', '=\\frac{9}{d}x'],
+  ['\\sqrt{d}x+\\sqrt{d}x', '=3\\sqrt{d}x'],
+  ['3v_{d}t+v_{d}t', '=5v_{d}t'],
+  ['d(d^{2}-1)', '=d^{3}-1'],
+  ['d(2d)', '=2d'],
+  // Here d(t) is the name of a function, such as the distance after a time t.
+  ['d(t)=2(t+3)', 'd(t)=2t+3'],
+  ['d(t)=2(t+3)', '=2t+3'],
+  ['d(t)=(t+3)^{2}', 'd(t)=t^{2}+9'],
+  ['d(x)=3x-(x-5)', 'd(x)=2x-5'],
+  ['d(t)=60\\cdot2+20', '=150'],
+]) {
+  test(`a plain d still gets a mark: ${title(from, to)}`, () => {
+    const step = stepOf(from, to);
+    assert.equal(verdict(step).verdict, 'slip');
+  });
+}
+
+test('a function called d higher up on the page changes nothing', () => {
+  assert.equal(onPage([['d(t)=60t+20'], ['60t+20=140', [0]], ['60t=160', [1]]], 2), 'slip');
+  assert.equal(onPage([['d(t)=60t+20'], ['d(t)=140', [0]], ['60t+20=140', [1]], ['60t=160', [2]]], 3), 'slip');
+});
+
+// The checker finds these slips by itself, and `verdict` asks the proof checker to accept their tiny powers.
+for (const [from, to] of [
+  ['(10^{-16})^{2}\\cdot10^{20}', '=10^{4}'],
+  ['2^{-120}\\cdot2^{121}', '=4'],
+  ['10^{-31}\\cdot10^{31}x+x', '=3x'],
+  ['F=\\frac{9\\cdot10^{9}\\cdot(1.6\\cdot10^{-19})^{2}}{(5\\cdot10^{-11})^{2}}', 'F=9.2\\cdot10^{-5}'],
+]) {
+  test(`a tiny power is a real number: ${title(from, to)}`, () => assert.equal(verdict(stepOf(from, to)).verdict, 'slip'));
+}
 
 // Being quiet could also mean that the check gave up, so these ask the rule itself.
 for (const [from, to] of quiet['the first terms of a series']) {
