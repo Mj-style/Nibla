@@ -57,7 +57,7 @@ public struct StrokeRecorder {
     public init(_ first: PenSample, start: Date, color: String, width: Double) {
         let empty: [Int64]? = first.pencil == nil ? nil : []
         stroke = Stroke(
-            id: UUID(), tool: "pen", color: color, width: whole(width * 100, in: 1...1_000_000_000) ?? 100, dash: "solid",
+            id: UUID(), tool: "pen", color: savable(color), width: whole(width * 100, in: 1...1_000_000_000) ?? 100, dash: "solid",
             start: UInt64(whole(start.timeIntervalSince1970 * 1000, in: 0...9_007_199_254_740_991) ?? 0),
             points: Points(x: [], y: [], t: [], force: first.pencil?.force == nil ? nil : [], altitude: empty, azimuth: empty, roll: empty))
         began = first.time
@@ -82,6 +82,19 @@ public struct StrokeRecorder {
     /// and so does anything the correction leaves out.
     public mutating func correct(point index: Int, with sample: PenSample) {
         guard stroke.points.x.indices.contains(index) else { return }
+        var isNews = false
+        stroke.points.x.swap(in: whole(sample.x * 100, in: farthest), at: index, isNews: &isNews)
+        stroke.points.y.swap(in: whole(sample.y * 100, in: farthest), at: index, isNews: &isNews)
+        if let pencil = sample.pencil {
+            stroke.points.force?.swap(in: force(pencil), at: index, isNews: &isNews)
+            stroke.points.altitude?.swap(in: altitude(pencil), at: index, isNews: &isNews)
+            stroke.points.azimuth?.swap(in: azimuth(pencil), at: index, isNews: &isNews)
+            stroke.points.roll?.swap(in: roll(pencil), at: index, isNews: &isNews)
+        }
+        // Not by comparing all the points, because this happens for every one of them.
+        if isNews {
+            hasChanged = true
+        }
     }
 
     /// What the core doesn't have yet, or nothing if it is up to date.
@@ -97,7 +110,11 @@ public struct StrokeRecorder {
     /// Takes the stroke back, if any of it was sent. For a palm or finger that shouldn't have
     /// drawn. When iPadOS cancels a pencil, keep the ink: the writer meant it.
     public func cancelled() -> Change? {
-        wasSent ? .remove(list: .items, id: stroke.id) : nil
+        if wasSent {
+            return .remove(list: .items, id: stroke.id)
+        } else {
+            return nil
+        }
     }
 
     /// Makes this a new stroke with the same points, for ink that was taken back but turned

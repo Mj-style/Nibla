@@ -20,8 +20,10 @@
 
 **What the next builders need to know**
 
-- **Pen:** all touch handling is in `PenInput`, a `UIView` that `InkView` builds on. It calls `liveInkChanged()` when the stroke under the pen changes. Late force corrections and predicted touches belong there.
-- **Drawing fast:** `InkView.draw` paints the paper and then every stroke. Tiles go there. `liveStroke` and `scale` come from `PenInput`.
+- **Pen:** three parts. `PenTouches` (in `ios/NiblaCore`) decides which touch writes and which is a palm, and records the ink. `InkSender` (same folder) prepares strokes away from the main thread and passes them to the page in order. `PenInput`, a `UIView` that `InkView` builds on, only translates from UIKit. Change the rules in `PenTouches`, with a test in `PenTouchesTests`, which replays touches without an iPad.
+- **Pen rules:** a pencil always writes, and once it has, fingers don't until the app is opened again. That also holds from the start if the iPad's own setting says only the pencil draws. Finger ink waits one second before it counts as part of the page, because a pencil landing in that time shows it was a palm. It is already with the core by then. A finger that rests in one place for 0.8 seconds draws nothing. When it isn't clear which touch is the palm, both are kept.
+- **Erasers, undo and lasso:** ink that isn't on the page yet is in `liveInk`. A late force correction replaces a finished stroke only if the page still holds it exactly as it was, so removing or changing it is safe. Don't start an undo while `liveInk` holds something.
+- **Drawing fast:** `InkView.draw` paints the paper and then every stroke. Tiles go there. `liveInk` and `scale` come from `PenInput`. `liveInk` also holds points the iPad only predicts: draw them, never save them.
 - **Toolbar:** change `PlainTools`. The page screen already shows `tools.bar` above the page and the canvas asks `tools.pen` as each stroke begins. A tool that isn't a pen, such as the eraser, needs `Tools` and `PenInput` to grow.
 - **Notebooks:** `OpenPage` is one page. It opens its own `Library`. Loading several pages should share one, so give `OpenPage` a library then.
 - **Home screen:** replace `HomeView`'s body. To open a page, give `PageScreen` a `StartPage` that returns it.
@@ -33,7 +35,7 @@
 - Run `scripts/build-core.sh` before building the app, and again after `core/` changes. GitHub's checks do this.
 - `ios/NiblaCore` is a Swift package around the core. Write `import NiblaCore`. The app and the tests use it.
 - Without a Mac, test the package on Linux with Swift 6.3: `scripts/build-core.sh linux && swift test --package-path ios/NiblaCore`.
-- `StrokeRecorder` turns pen samples into strokes and says when to send them. The pen for version 2 can build on it.
+- `StrokeRecorder` turns the samples of one touch into a stroke, and knows what the core doesn't have yet.
 - `offMain` runs calls that wait for the disk. Only `change`, `trouble` and `takeRejected` may run on the main thread. Letting go of the last `Library` waits for the disk too.
 - The canvas redraws the whole page for every pen move, so a full page will feel slow. The library is in Application Support, in a folder called "Library". Test builds before the split used another folder, so their scribbles don't show.
 - `ios/Nibla.xcodeproj` lists folders, not files, so new Swift files in `ios/Nibla` are picked up without editing the project.
@@ -46,15 +48,20 @@
 - GitHub has too few cloud Macs. A Mac job that waits 15 minutes is cancelled and shows as failed, with "not acquired by Runner" in its notes. The code isn't at fault, so run it again. GitHub [expects this to ease in January and February 2027](https://github.com/kalonji-tools/purba/issues/1741). We use an Intel Mac because fewer of those jobs are lost.
 - Nobody has installed the `.ipa` on the real iPad yet. That is the test version 1 has to pass.
 - The site can't publish until MananJ sets **Settings > Pages > Source** to **GitHub Actions**.
-- Apple first guesses the pencil's force and corrects it a moment later. The canvas ignores the corrections, so the pen for version 2 should apply them (`touchesEstimatedPropertiesUpdated`).
 - The license screen names each item and its license, but doesn't hold the license texts or the copyright lines. MIT and Apache ask for those, so add them before a version with the core is tagged. The Rust standard library is in the app too and has no row in `docs/licenses.md`.
 - The app still calls itself version 1, but version 1 is the empty app. Tag `v1` before merging the pull request that connected the core.
 - Some pencils can't feel force or roll. Without force the pen leaves the channel out, but iPadOS gives 0 for roll either way, so 0 may mean "not measured".
-- Preparing a very long stroke takes time on the main thread: about 90 ms for five minutes of ink, on a cloud machine. The pen for version 2 should do that in the background.
 - Tests of the app itself are slow ones that open it. Faster tests belong in `ios/NiblaCore/Tests`.
-- Once, on a slow GitHub Mac, the force-quit test counted 1 stroke where it had drawn 2, before the force quit. It then passed 6 times in a row with the touches traced, so the touch was probably late, but that isn't proven. If a stroke goes missing again, start in `PenInput.swift`.
-- The pen follows one touch at a time, and only a pencil can take over from a palm. So with finger writing, a palm that lands first is drawn and the finger's strokes are dropped. The pen for version 2 must handle this.
-- If iPadOS interrupts a finger stroke, the app removes all of it, because it may have been a palm. Pencil strokes are kept.
+- Once, on a slow GitHub Mac, the force-quit test counted 1 stroke where it had drawn 2, before the force quit. It then passed 6 times in a row with the touches traced, so the touch was probably late, but that isn't proven. One way to lose it is now closed: a touch that began before the last one had ended was dropped, and is now kept. If a stroke goes missing again, start in `PenTouches.swift`.
+- If iPadOS interrupts a finger stroke, the app removes all of it, because it may have been a palm or a swipe between apps. Pencil strokes are kept.
+- With a finger, a palm that lands during a stroke can still leave a mark if it slides while the finger holds still.
+- There is no switch for finger writing yet. Someone whose pencil goes flat has to close and open the app. The toolbar or the settings could offer one: set `fingersDraw` in `PenTouches`.
+- **Only a real iPad and Pencil can show these:**
+  - Whether a resting palm leaves no marks, with the pencil and with a finger, for a right and a left hand. The distances and times at the top of `PenTouches` are guesses. Above all check how broad a palm and a flat thumb really are (`broad`).
+  - Whether the force looks right, and whether iPadOS sends its corrections within a second.
+  - Whether predicted points make the ink feel closer to the pen, or make its end flicker.
+  - Whether five minutes of ink without lifting stays smooth. Preparing it no longer holds up the pen, but the canvas still redraws the whole page for every move.
+  - What a real phone call, Control Center or a swipe between apps does to a stroke.
 - A page from a newer Nibla shows the strokes this version can read, without its typed lines or anything newer.
 - A kept-ink file that can't be read is skipped without a word.
 - With two windows open, neither shows the other's new strokes until the app is opened again.
