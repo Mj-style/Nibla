@@ -9,9 +9,9 @@ Nibla should feel quiet, precise and warm. The writer's page is the loud thing o
 
 ## Before you draw anything
 
-1. Check `handoff/manager.md`. If MananJ still wants screen design to wait for their pictures, don't choose layouts, colors, type or icons yet. You can still study apps, ask questions, and use plain system controls in approved work.
+1. MananJ has chosen a design, and screens no longer wait for pictures. If this folder has `private/design-studio/native/SPEC.md`, build from it. If it doesn't, ask MananJ before choosing layouts, colors, type or icons.
 2. Read the product rules at the top of `docs/plan.md`, the decisions in `docs/adr/`, and the words in `GLOSSARY.md`. They win over every skill named below.
-3. Look at MananJ's own pictures and notes first, then at real apps.
+3. Look at MananJ's chosen design and notes first, then at real apps.
 
 ## Look at real apps
 
