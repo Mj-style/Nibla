@@ -1,3 +1,3 @@
 # No non-commercial handwriting data
 
-We don't train on MathWriting or CROHME, because their licenses forbid commercial use. Nibla isn't meant to make money, but a model trained on them could limit anyone who reuses it. We use MathNote OCR's released weights, generated examples, and samples collected with signed consent.
+We don't train on MathWriting or CROHME, because their licenses forbid commercial use. Nibla is free, but it may sell extras such as cloud sync, so we count it as commercial. We use MathNote OCR's released weights. We train our own reader on generated examples and on three sets of handwriting whose licenses allow commercial use: MathNote OCR's handwritten expressions, UJI Pen Characters and HWRT. We may add samples collected with signed consent, but none are in use yet. [licenses.md](../licenses.md) says what each license asks for, and what is still not settled about HWRT's.
