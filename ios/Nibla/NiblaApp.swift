@@ -4,7 +4,7 @@ import SwiftUI
 struct NiblaApp: App {
     var body: some Scene {
         WindowGroup {
-            ContentView(build: BuildInfo(info: Bundle.main.infoDictionary ?? [:]))
+            TabsView(build: BuildInfo(info: Bundle.main.infoDictionary ?? [:]))
         }
     }
 }

@@ -1,61 +1,35 @@
 import NiblaCore
-import SwiftUI
+import UIKit
 
-/// Draws the trial page and records new strokes. Plain on purpose: one width, one
-/// color, no eraser. A finger draws too, so it can be tried without a pencil.
-struct TrialCanvas: UIViewRepresentable {
-    let page: TrialPage
-
-    func makeUIView(context: Context) -> CanvasView { CanvasView(page: page) }
-
-    func updateUIView(_ view: CanvasView, context: Context) {
-        view.saved = page.strokes
-    }
-}
-
-final class CanvasView: UIView {
-    var saved: [Stroke] = [] {
-        didSet { setNeedsDisplay() }
-    }
-    private let page: TrialPage
+/// Follows the pen and turns what it does into strokes. A finger draws too, so it can be
+/// tried without a pencil.
+class PenInput: UIView {
+    private let page: any InkTarget
+    private let tools: any Tools
     private var recorder: StrokeRecorder?
     private var pen: UITouch?
     private var timer: Timer?
 
-    init(page: TrialPage) {
+    /// The stroke under the pen.
+    var liveStroke: Stroke? { recorder?.stroke }
+
+    /// Screen points for each point of the page.
+    var scale: CGFloat { bounds.width / page.size.width }
+
+    init(page: any InkTarget, tools: any Tools) {
         self.page = page
+        self.tools = tools
         super.init(frame: .zero)
-        backgroundColor = .white
-        contentMode = .redraw
         isMultipleTouchEnabled = true  // Or a resting palm would keep the pencil from drawing.
-        isAccessibilityElement = true
-        accessibilityIdentifier = "page"
-        accessibilityLabel = "Page"
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    /// Screen points for each point of the page.
-    private var scale: CGFloat { bounds.width / TrialPage.size.width }
-
-    override func draw(_ rect: CGRect) {
-        UIColor.black.setStroke()
-        for stroke in saved + (recorder.map { [$0.stroke] } ?? []) {
-            let path = UIBezierPath()
-            for (x, y) in zip(stroke.points.x, stroke.points.y) {
-                let point = CGPoint(x: CGFloat(x) / 100 * scale, y: CGFloat(y) / 100 * scale)
-                // A line to where it began makes a tap show as a dot.
-                if path.isEmpty { path.move(to: point) }
-                path.addLine(to: point)
-            }
-            path.lineWidth = CGFloat(stroke.width) / 100 * scale
-            path.lineCapStyle = .round
-            path.lineJoinStyle = .round
-            path.stroke()
-        }
-    }
+    /// Called when the stroke under the pen changes, so that it can be drawn.
+    func liveInkChanged() {}
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard page.canEdit else { return }
         guard let touch = touches.first(where: { $0.type == .pencil }) ?? touches.first else { return }
         if let pen {
             // A pencil takes over from a palm or finger that landed first.
@@ -64,11 +38,12 @@ final class CanvasView: UIView {
         }
         pen = touch
         let sinceTouch = ProcessInfo.processInfo.systemUptime - touch.timestamp
-        recorder = StrokeRecorder(sample(touch), start: Date.now - sinceTouch, color: "#000000ff", width: 1.4)
+        let style = tools.pen
+        recorder = StrokeRecorder(sample(touch), start: Date.now - sinceTouch, color: style.color, width: style.width)
         timer = .scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { _ = self?.send() }
         }
-        setNeedsDisplay()
+        liveInkChanged()
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -86,7 +61,11 @@ final class CanvasView: UIView {
         guard let pen, touches.contains(pen) else { return }
         // iPadOS cancels a touch when a call or a system gesture interrupts it. What the
         // pencil wrote until then was meant, so keep it. A finger may have been a palm.
-        if pen.type == .pencil { finish() } else { takeBack() }
+        if pen.type == .pencil {
+            finish()
+        } else {
+            takeBack()
+        }
     }
 
     private func record(_ pen: UITouch, _ event: UIEvent?) {
@@ -94,23 +73,22 @@ final class CanvasView: UIView {
         for touch in event?.coalescedTouches(for: pen) ?? [pen] {
             recorder?.add(sample(touch))
         }
-        setNeedsDisplay()
+        liveInkChanged()
     }
 
-    /// False if the core refused the stroke.
-    @discardableResult
-    private func send() -> Bool {
+    /// Sends what the core doesn't have yet.
+    private func send() {
         do {
             page.send(try recorder?.unsent())
-            return true
         } catch {
             page.refused(error)
-            return false
         }
     }
 
     private func finish() {
-        if send(), let stroke = recorder?.stroke {
+        send()
+        // Shown even if the core refused it, so that the ink doesn't vanish.
+        if let stroke = recorder?.stroke {
             page.finish(stroke)
         }
         stop()
@@ -123,17 +101,22 @@ final class CanvasView: UIView {
 
     private func stop() {
         timer?.invalidate()
-        (timer, recorder, pen) = (nil, nil, nil)
-        setNeedsDisplay()
+        timer = nil
+        recorder = nil
+        pen = nil
+        liveInkChanged()
     }
 
     private func sample(_ touch: UITouch) -> PenSample {
         let place = touch.preciseLocation(in: self)
         var pencil: PenSample.Pencil?
         if touch.type == .pencil {
+            var force: Double?
+            if touch.maximumPossibleForce > 0 {
+                force = touch.force / touch.maximumPossibleForce
+            }
             pencil = .init(
-                force: touch.maximumPossibleForce > 0 ? touch.force / touch.maximumPossibleForce : nil, altitude: touch.altitudeAngle,
-                azimuth: touch.azimuthAngle(in: self), roll: touch.rollAngle)
+                force: force, altitude: touch.altitudeAngle, azimuth: touch.azimuthAngle(in: self), roll: touch.rollAngle)
         }
         return PenSample(x: place.x / scale, y: place.y / scale, time: touch.timestamp, pencil: pencil)
     }
