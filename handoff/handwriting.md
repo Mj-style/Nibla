@@ -21,6 +21,6 @@
 
 **Our own reader:** we are also training one, which isn't in this repository. It replaces MathNote only if it scores higher on the same real handwriting. MananJ keeps the trained file private for now, so never publish it.
 
-**Next:** score it on real handwriting, collected with the [consent form](../docs/handwriting-consent.md), before building version 13. Also run `formats/validate.mjs` on real readings in the automatic checks once the shared formats are merged. All 285 passed by hand.
+**Next:** score it on real handwriting, collected with the [consent form](../docs/handwriting-consent.md) once its wording is settled (nobody may sign the draft), before building version 13. Also run `formats/validate.mjs` on real readings in the automatic checks once the shared formats are merged. All 285 passed by hand.
 
 **Skills to use:** `tdd`, `diagnosing-bugs`.

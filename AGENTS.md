@@ -4,8 +4,8 @@ If this folder has `private/START.md`, read it first: it holds the newest decisi
 
 1. Build only what `handoff/manager.md` says MananJ has approved.
 2. Work on one feature, on its own branch, tests first.
-3. Fresh reviewers check each change: one if it is simple, two if it is normal, three if it is high risk. One tries to break it, and one reads the code and design. The step checker, notes format, handwriting and sync are never simple.
-4. Merge work that passed its tests and reviews. App work waits on the `ipad/next` branch until MananJ has tried it on an iPad. Each approved version gets a git tag, so we can go back to it.
+3. Fresh reviewers check each change: one if it is simple, two if it is normal, three if it is high risk. High risk means a mistake could lose ink, mark correct work as wrong, or leak something private. Simple means small, and easy to undo. One reviewer tries to break it, and one reads the code and design. A single reviewer does both. The step checker, notes format, handwriting and sync are never simple.
+4. Merge work that passed its tests and reviews. App work waits on the `ipad/next` branch (made from pull request 7 when the first app job starts) until MananJ has tried it on an iPad. Each approved version gets a git tag, so we can go back to it.
 5. Record every license in `docs/licenses.md` before adding a dependency, model or dataset.
 6. Use the words in `GLOSSARY.md`.
 7. Stop at 300k tokens of context, or 180k if you aren't Claude. Commit what works and write your handoff before that.

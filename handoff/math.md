@@ -32,7 +32,7 @@
 - An area that only just has an end is wrongly called `undefined`, such as x^{-0.999999} from 0 to 1, or one that turns closer than 10⁻⁹ to its break. Nobody writes these for homework, but `endless` in `quadrature.mjs` is an estimate, not a proof.
 - Some answers aren't in the tidiest form, mainly higher derivatives of fractions and roots. The fourth derivative of sin(x)/(x²+1) is right but absurdly long.
 
-**Next:** showing it in the app, which waits for the screen design. On the engine side, version 27 (limits, series) can reuse `engine.mjs` and `check.mjs`.
+**Next:** showing it in the app, once the app runs on an iPad. On the engine side, version 27 (limits, series) can reuse `engine.mjs` and `check.mjs`.
 
 ## Step checker (version 16)
 

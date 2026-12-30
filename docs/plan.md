@@ -24,7 +24,7 @@ Decided by MananJ on 2026-12-30. The order here wins over the version numbers.
 
 | Release | What you get | Mostly versions |
 | --- | --- | --- |
-| 1. A notes app | Good enough for class notes, with lasso and highlighter | 1 to 5, 8, 10, 11, and parts of 22 and 31 |
+| 1. A notes app | Good enough for class notes, with lasso, highlighter and typed text | 1 to 5, 8, 10, 11, and parts of 22 and 31 |
 | 2. It calculates | Typed math, PDF export, split view, backup. **One or two testers** | 6, 7, 9, 12, 15 |
 | 3. It reads | Your handwriting becomes math, and can be calculated | 13, 14, 19, 20, 26 |
 | 4. It catches slips | The margin mark, then photos, tags, search and trash. **Friends invited** | 16 to 18, 22 to 25 |
