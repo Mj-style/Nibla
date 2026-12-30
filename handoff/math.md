@@ -14,7 +14,6 @@
 - The formats team added an optional `assuming` to calculated lines and to steps on 2026-12-27, in pull request 2. The checker must copy in the conditions of the answers above a step.
 - `y=` lines are treated as equations, so solving y=2x+3 on its own gives x in terms of y.
 - MathLive's own commands, such as `\exponentialE` outside calculus and `\mleft`, are refused. Teach the reader about them if the typed math box uses MathLive.
-- The problem banks are on the test-set team's branch. Until that merges, `npm test` skips the two bank tests.
 
 ## Calculus (version 12, engine only)
 
@@ -57,10 +56,10 @@
 - It trusts `follows`. If the app links two separate problems, it can mark correct work.
 - When the reader learns something new, run the checker's tests again. It uses the same reader.
 - Nobody has run it on an iPad.
-- Gemini's review is still to do. MananJ has to start it.
+- One more fresh review is still to do, by an agent thinking like a student.
 
 **Tiny or big:** each hint has a `size`. It is `tiny` when one sign, in either line, or one number in the new line makes the step right. A wrong idea can count as tiny too, such as x²+6x = 18, then (x+3)² = 18, where only the 18 is wrong.
 
-**Next:** Gemini's review, then the margin mark (version 17) once the look and feel questions are answered.
+**Next:** that review, then the margin mark (version 17).
 
 **Skills to use:** `tdd`.

@@ -1,6 +1,6 @@
 # Nibla handwriting consent form
 
-> **Draft. Not yet checked by a lawyer.**
+> **Draft. Don't let anyone sign it yet.** A lawyer hasn't checked it. The training line says our models will be public, but since 2026-12-30 the plan is to keep them private for now. It must also say that Nibla may sell extras.
 
 Nibla is a free, open-source math notes app run by MananJ, a student. We need real handwriting to test and improve how well it reads math. Taking part is your choice, and nothing happens if you say no or stop.
 
