@@ -37,8 +37,8 @@
 - With two windows open, neither shows the other's new strokes until the app is opened again.
 - Checks run on a branch as it is, not as it would be after merging. Update a branch from `main` before merging it.
 
-**Next:** MananJ installs the newest build of pull request 7 as a test: scribble, rest a palm, force-quit. They chose this order on 2026-12-30. The build code on screen must match the file name. This doesn't approve version 1.
+**Next:** build the pen, toolbar, eraser, lasso, squeeze ring, notebooks and home page on a side branch, `ipad/next`, that starts from pull request 7. On 2026-12-30 MananJ chose to test once on the iPad, after all of that, and not each step. Until then, test in the simulator and list what only a real iPad can show.
 
-After that, MananJ tries version 1 from pull request 1. Once they approve it, merge pull request 1, tag `v1`, and only then merge pull request 7, so that version 1 stays the empty app. Then do the practice rollback in `docs/install-and-roll-back.md`.
+Nothing from that branch goes into `main` before MananJ has tried it. Merge pull request 1 and tag `v1` before pull request 7, so that version 1 stays the empty app. Then do the practice rollback in `docs/install-and-roll-back.md`.
 
 **Skills to use:** `tdd`, `diagnosing-bugs`
