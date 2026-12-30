@@ -2,9 +2,9 @@
 
 **Written:** 2026-12-28, by the version 1 thread. Updated 2026-12-30, when this branch caught up with `main`.
 
-**Works:** [pull request 1](https://github.com/Mj-style/Nibla/pull/1) builds, and its app opened correctly on a simulated iPad Air. The installer for MananJ is [Nibla-09d5ef2.ipa](https://github.com/Mj-style/Nibla/actions/runs/52146112808/artifacts/17991291220) (needs a GitHub sign-in, kept for 90 days). Nobody has looked at the screenshot from that test, because cloud agents can't download files from a run. The iPad app and the Chrome site show only their name, version and build code. `docs/install-and-roll-back.md` has the steps for people.
+**Works:** [pull request 1](https://github.com/Mj-style/Nibla/pull/1) is version 1: an empty app and a Chrome site that show only their name, version and build code. Its app opened correctly on a simulated iPad Air on 2026-12-28. [Pull request 7](https://github.com/Mj-style/Nibla/pull/7) builds on it and adds the notes core. `docs/install-and-roll-back.md` has the steps for people.
 
-**Notes core:** the app now saves and reopens one trial page through the Rust core. It's a plain test screen, not the design, and draws with a pencil or a finger.
+**Notes core:** with pull request 7, the app saves and reopens one trial page through the Rust core. It's a plain test screen, not the design, and draws with a pencil or a finger.
 
 **How it fits together**
 
@@ -31,13 +31,14 @@
 - Preparing a very long stroke takes time on the main thread: about 90 ms for five minutes of ink, on a cloud machine. The pen for version 2 should do that in the background.
 - Tests of the app itself are slow ones that open it. Faster tests belong in `ios/NiblaCore/Tests`.
 - Once, on a slow GitHub Mac, the force-quit test counted 1 stroke where it had drawn 2, before the force quit. It then passed 6 times in a row with the touches traced, so the touch was probably late, but that isn't proven. If a stroke goes missing again, start in `TrialCanvas.swift`.
+- The trial page follows one touch at a time, and only a pencil can take over from a palm. So with finger writing, a palm that lands first is drawn and the finger's strokes are dropped. The pen for version 2 must handle this.
+- If iPadOS interrupts a finger stroke, the trial page removes all of it, because it may have been a palm. Pencil strokes are kept.
+- If the core hands back rejected ink, the trial page shows "Nibla has a bug" but doesn't keep the ink. The real app must.
+- With two windows open, neither shows the other's new strokes until the app is opened again.
 - Checks run on a branch as it is, not as it would be after merging. Update a branch from `main` before merging it.
 
-**Next:** MananJ installs it, following `docs/install-and-roll-back.md`. It should show "Version 1" and "Build 09d5ef2". Pull request 1 stays open until MananJ says it works on the iPad. Then merge it, tag `v1` before merging pull request 7, and do the practice rollback in `docs/install-and-roll-back.md`.
+**Next:** MananJ installs the newest build of pull request 7 as a test: scribble, rest a palm, force-quit. They chose this order on 2026-12-30. The build code on screen must match the file name. This doesn't approve version 1.
 
-**[Pull request 7](https://github.com/Mj-style/Nibla/pull/7)** connects the app to the core. On 2026-12-30 it was brought up to date with `main` and pull request 1, and the link gained the core's two newer errors and `hasUnsavedChanges`. Look at its checks for whether the newest commit passed.
-
-- MananJ chose to try this one on the iPad first, as a test build: scribble, rest a palm, force-quit. That doesn't approve version 1.
-- Merge pull request 1 and tag `v1` before merging it, so that version 1 stays the empty app.
+After that, MananJ tries version 1 from pull request 1. Once they approve it, merge pull request 1, tag `v1`, and only then merge pull request 7, so that version 1 stays the empty app. Then do the practice rollback in `docs/install-and-roll-back.md`.
 
 **Skills to use:** `tdd`, `diagnosing-bugs`

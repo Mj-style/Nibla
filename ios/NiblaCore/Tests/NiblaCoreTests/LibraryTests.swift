@@ -139,6 +139,7 @@ final class LibraryTests: XCTestCase {
         XCTAssertTrue(library.takeRejected().isEmpty)
     }
 
+    /// The core's own tests cover a page that isn't saved yet, which needs a failing disk.
     func testASavedPageSaysSo() throws {
         let (library, page) = try libraryWithPage()
         library.change(page: page, changes: [.set(field: "bookmark", json: #"{"note":"a"}"#)])

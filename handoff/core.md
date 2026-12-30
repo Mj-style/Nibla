@@ -46,7 +46,7 @@ When you add something to the core that the app needs, add it to `core/swift/src
 - A new page where two entries share an id is refused, unless they are a typed line and the item that draws it. A page stored that way earlier still opens.
 - Call `save` when the app goes to the background, inside an iOS background task so that iOS doesn't pause it halfway.
 - Never save the path that `file` gives. iOS can move the app's folder between launches, so ask again each time.
-- Call everything except `change` off the main thread. Only `change` never waits for the disk.
+- Call everything except `change`, `trouble` and `take_rejected` off the main thread. Only those three never wait for the disk.
 - Check `has_unsaved_changes` on every page that `page` gives back. If it's true, don't keep a picture of that page, because its `changed` time isn't final. Read the page again once `save` works. Don't warn the writer because of it: it can be true for a moment on a healthy device, when a stroke arrives while the page is being read. Warn from `trouble`.
 - Expect `page` to leave out a change that will be rejected, with everything sent in the same call. All of it comes back through `take_rejected` once the device can save.
 - Show `trouble` to the writer. It means changes are only in memory, for example because the iPad is full.

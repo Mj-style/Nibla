@@ -33,7 +33,7 @@ Steps 4 and 5 are normally needed only the first time.
 
 **Code:** undo the bad change with `git revert`. This adds a new change that cancels the old one, so no history is lost.
 
-From version 3 on, notes are saved on the iPad. An older app may not be able to read notes saved by a newer one, so each later version must check that before we rely on this.
+From version 3 on, notes are saved on the iPad. The test build before it already saves one trial page. An older app may not be able to read notes saved by a newer one, so each later version must check that before we rely on this.
 
 ## The practice rollback for version 1
 

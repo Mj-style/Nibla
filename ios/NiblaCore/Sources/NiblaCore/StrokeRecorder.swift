@@ -27,8 +27,9 @@ public struct PenSample {
 
 /// Collects a stroke while the pen is down, in the units of `formats/README.md`.
 ///
-/// It never crashes on an odd value, because a crash could lose ink. Send `unsent()` to the library when the pen lifts, and twice a second until then,
-/// even if the pen holds still. Otherwise a crash could lose a long stroke.
+/// It never crashes on an odd value, because a crash could lose ink. Send `unsent()` to the
+/// library when the pen lifts, and twice a second until then, even if the pen holds still.
+/// Otherwise a crash could lose a long stroke.
 public struct StrokeRecorder {
     public private(set) var stroke: Stroke
     private let began: TimeInterval
