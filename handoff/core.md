@@ -55,7 +55,7 @@
 
 **Broken or unsure**
 
-- Swift can't call the core yet. UniFFI is the usual way, but its license is MPL-2.0, so record that first.
+- Swift can call the core only on pull request 7's branch, not on `main` yet.
 - All speeds were measured on made-up ink on a cloud machine. Measure again on the iPad, where making sure data is on the disk takes longer.
 - Losing power can't be tested here. We rely on SQLite's own promise for that. PDFs and images rely on being fully on the disk before they get their real name.
 - A library can't be opened, even to read, while the device has almost no room at all (under about 32 KB). Nothing is lost, and it opens once there is room.
@@ -65,6 +65,6 @@
 - Which tabs were open isn't stored. Version 8 needs that too, so all PDFs come back after closing the app. The app's own settings are enough, because tabs belong to one device.
 - A stored file is only checked when it is added. If the disk damages one later, the core won't notice, but adding it again repairs it.
 
-**Next:** let Swift call the core, so versions 3 and 5 can be tried on the iPad. `add_file` needs a small wrapper there that takes a path or bytes, because Swift can't pass a Rust reader. After that, search (version 24).
+**Next:** review and merge the finished branches `task/C05`, `task/C12`, `task/C13` and `task/C25`. `add_file` still needs a small wrapper for Swift that takes a path or bytes, because Swift can't pass a Rust reader.
 
 **Skills to use:** `tdd`, `diagnosing-bugs`
