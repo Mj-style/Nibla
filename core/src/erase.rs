@@ -348,7 +348,8 @@ fn segment_under(tip: &Tip, a: Point, b: Point, gap_a: f64, gap_b: f64) -> Optio
     let length = ((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)).sqrt();
     // The gap can't change by more than this on the way.
     let change = length + (b.reach - a.reach).abs();
-    if gap_a + gap_b >= change {
+    // Rounding can put an end that is exactly on the edge a hair under it, so look at both ends too.
+    if gap_a >= 0.0 && gap_b >= 0.0 && gap_a + gap_b >= change {
         return None; // So it can't get below 0. This is true for nearly every segment.
     }
     let gap_at = |part: f64| tip.gap(a.toward(b, part));
@@ -419,18 +420,24 @@ fn without(runs: &[Run], taken: Run) -> Vec<Run> {
 
 /// Where the points of a piece come from: every measured point in the run, and each cut.
 fn places_in(stroke: &Stroke, run: &Run) -> Vec<PlaceOn> {
-    let position = |place| (value_at(stroke, Channel::X, place), value_at(stroke, Channel::Y, place));
+    let ink_at = |place| {
+        let mut width = stroke.width;
+        if stroke.points.contains_key(&Channel::Width) {
+            width = value_at(stroke, Channel::Width, place);
+        }
+        (value_at(stroke, Channel::X, place), value_at(stroke, Channel::Y, place), width)
+    };
     let measured: RangeInclusive<usize> = run.0.ceil() as usize..=run.1.floor() as usize;
     let mut places = vec![];
     for i in measured.clone() {
         places.push(i as f64);
     }
-    // A cut that rounds to the same spot as the point beside it would add nothing.
+    // A cut that rounds to the same spot and width as the point beside it would add nothing.
     let is_cut = |place: PlaceOn| place.fract() != 0.0;
-    if is_cut(run.0) && (places.is_empty() || position(run.0) != position(places[0])) {
+    if is_cut(run.0) && (places.is_empty() || ink_at(run.0) != ink_at(places[0])) {
         places.insert(0, run.0);
     }
-    if is_cut(run.1) && (places.is_empty() || position(run.1) != position(places[places.len() - 1])) {
+    if is_cut(run.1) && (places.is_empty() || ink_at(run.1) != ink_at(places[places.len() - 1])) {
         places.push(run.1);
     }
     places

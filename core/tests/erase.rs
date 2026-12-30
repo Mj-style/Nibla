@@ -559,6 +559,47 @@ fn a_very_large_page_works() {
 
 // ---------- speed ----------
 
+/// Rubs from one place to another and lifts, on one stroke.
+fn rub(stroke: &Stroke, width: i64, from: (i64, i64), to: (i64, i64)) -> Vec<Stroke> {
+    let mut eraser = Eraser::new(&[stroke.to_entry().unwrap()]);
+    eraser.rub(Kind::Precise, width, from, to);
+    pieces(&eraser.lift().unwrap()[0])
+}
+
+#[test]
+fn a_point_exactly_on_the_erasers_edge_does_not_cost_the_rest_of_the_stroke() {
+    // Rounding puts one point of each stroke a hair under the eraser.
+    let ink = through(200, &[(265, 2377), (-188, 2611), (-3356, 3931), (-4000, 6000), (-9000, 9000), (-12000, 9000)]);
+    let left = rub(&ink, 816, (199, 2219), (329, 2531));
+    assert_eq!(places(left.last().unwrap()).last(), Some(&(-12000, 9000)));
+
+    let ink = through(140, &[(48652, -81), (48132, 309), (47908, 477), (45908, 1977), (50908, 1977)]);
+    let left = rub(&ink, 260, (48154, 5), (48646, 661));
+    assert_eq!(places(left.last().unwrap()).last(), Some(&(50908, 1977)));
+}
+
+#[test]
+fn a_blob_where_the_pen_rested_keeps_its_width_when_it_is_only_touched() {
+    let rest = stroke(
+        600,
+        &[
+            (Channel::X, &[0, 0, 0, 3000]),
+            (Channel::Y, &[0, 0, 0, 0]),
+            (Channel::T, &[0, 10, 20, 30]),
+            (Channel::Width, &[20, 20, 600, 600]),
+        ],
+    );
+    let left = tap(&[&rest], Kind::Precise, 400, (0, 490));
+    let mut widest = 0;
+    for piece in &left[0].1 {
+        if places(piece)[0] == (0, 0) {
+            widest = widest.max(*widths(piece).iter().max().unwrap());
+        }
+    }
+    // The eraser reaches up to 290 from the middle of the ink, so what stays there is 580 wide.
+    assert!((578..=580).contains(&widest), "{widest}");
+}
+
 /// A page full of writing: 5,000 strokes of 80 points, in the space of a US Letter page.
 fn full_page() -> Vec<Entry> {
     let mut random = Random(5);
