@@ -234,9 +234,10 @@ fn changes_the_same(older: &Edit, newer: &Edit) -> bool {
     true
 }
 
-/// True if the library is sure to accept both of these edits or to reject both, as long as
-/// no other edit to the page comes in between. Then saving only the newer one is as good as
-/// saving both.
+/// True if the library will accept both of these edits or reject both, as long as no other
+/// edit to the page comes in between. Then saving only the newer one is as good as saving
+/// both. Damage to the file itself is the exception: it can stop one edit and not the other,
+/// because they may differ in length. Then the newer one is handed back.
 ///
 /// Without this, a broken edit could take a good one's place, or a good one could hide that
 /// an older one was broken. Checking a long stroke is slow, so never call this while holding
@@ -373,7 +374,9 @@ impl Library {
     /// Waits until every change so far is on the disk. Call this when the app
     /// goes to the background. After an error, the changes are kept and tried again.
     ///
-    /// Rejected changes count as dealt with, so check [`Library::take_rejected`] too.
+    /// Rejected changes count as dealt with, so check [`Library::take_rejected`] too. Every
+    /// other new or changed entry was read back before this says that it is saved. If the disk
+    /// damages it after that, [`Page::damaged`] reports it, as far as SQLite can still tell.
     pub fn save(&self) -> Result<()> {
         let mut queue = self.shared.queue();
         let (target, failures) = (queue.sent, queue.failures);

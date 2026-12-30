@@ -833,3 +833,295 @@ fn a_copy_of_a_page_keeps_a_body_with_the_wrong_type() {
         assert_eq!(body(&copy, row_of(&copy, List::Items, id)), stored, "{value}");
     }
 }
+
+/// A closed library with one page of small strokes, as the bytes of its file.
+struct Closed {
+    folder: tempfile::TempDir,
+    page: Uuid,
+    ids: Vec<Uuid>,
+    bytes: Vec<u8>,
+}
+
+impl Closed {
+    fn new(count: usize) -> Closed {
+        let folder = tempfile::tempdir().unwrap();
+        let library = Library::open(folder.path()).unwrap();
+        let page = Page::blank("null", PAPER).unwrap();
+        library.new_notebook("Test", None, None, std::slice::from_ref(&page)).unwrap();
+        let mut ids = vec![];
+        let mut changes = vec![];
+        for _ in 0..count {
+            let id = Uuid::new_v4();
+            ids.push(id);
+            changes.push(add(List::Items, stroke(id, 5), Place::End));
+        }
+        assert_eq!(send_all(&library, &page, changes), []);
+        let bytes = close(library, folder.path());
+        Closed { folder, page: page.id(), ids, bytes }
+    }
+
+    /// Opens the library after flipping bits of one byte of its file.
+    fn open_with(&self, at: usize, flip: u8) -> Library {
+        for extra in ["library.sqlite-wal", "library.sqlite-shm"] {
+            let _ = std::fs::remove_file(self.folder.path().join(extra));
+        }
+        let mut bytes = self.bytes.clone();
+        bytes[at] ^= flip;
+        std::fs::write(self.folder.path().join("library.sqlite"), bytes).unwrap();
+        Library::open(self.folder.path()).unwrap()
+    }
+
+    fn page(&self, library: &Library) -> Page {
+        library.page(self.page).unwrap()
+    }
+
+    /// Where the place of a stroke starts in the table's own row. Its id comes right after.
+    fn place_of(&self, i: usize) -> usize {
+        let mut key = ((i as i64 + 1) << 32).to_be_bytes()[2..].to_vec();
+        key.extend(self.ids[i].as_bytes());
+        // Neither index has these two next to each other in this order.
+        self.bytes.windows(key.len()).position(|part| part == key).unwrap()
+    }
+
+    /// Where the row's own number is: before the header, which says how long it is itself.
+    /// Gives back the first byte, and how many there are.
+    fn number_of(&self, i: usize) -> (usize, usize) {
+        let place = self.place_of(i);
+        let mut number = vec![(i as u8 + 1) & 0x7f];
+        if i + 1 > 0x7f {
+            number.insert(0, ((i + 1) >> 7) as u8 | 0x80);
+        }
+        for header in 5..12 {
+            let start = place - header - number.len();
+            // The page's number is 1, and takes up no room after the header.
+            if self.bytes[start..].starts_with(&number) && self.bytes[place - header] as usize == header {
+                return (start, number.len());
+            }
+        }
+        panic!("the row's number isn't where it should be");
+    }
+}
+
+fn ids_of(page: &Page) -> Vec<Uuid> {
+    page.list(List::Items).iter().map(|entry| entry.id().unwrap()).collect()
+}
+
+/// Makes changes one by one, and checks after each one and after opening the library again
+/// that new ink is shown or handed back, and that no other ink disappeared.
+fn check_nothing_vanishes(closed: &Closed, library: Library, changes: Vec<Change>, name: &str) -> usize {
+    let mut expected: Vec<Uuid> = ids_of(&closed.page(&library));
+    let mut handed_back = 0;
+    for change in changes {
+        library.change(closed.page, vec![change.clone()]);
+        library.save().unwrap();
+        assert_eq!(library.trouble(), None, "{name}");
+        let rejected = library.take_rejected();
+        if rejected.is_empty() {
+            match &change {
+                Change::Add { entry, .. } => expected.push(entry.id().unwrap()),
+                Change::Remove { id, .. } => expected.retain(|other| other != id),
+                _ => {}
+            }
+        } else {
+            assert!(matches!(rejected[0].why, Error::Damaged(_)), "{name}: {:?}", rejected[0].why);
+            handed_back += 1;
+        }
+        let shown = ids_of(&closed.page(&library));
+        for id in &expected {
+            assert!(shown.contains(id), "{name}: ink vanished after {change:?}");
+        }
+    }
+    drop(library);
+    let shown = ids_of(&closed.page(&Library::open(closed.folder.path()).unwrap()));
+    for id in &expected {
+        assert!(shown.contains(id), "{name}: ink vanished after opening again");
+    }
+    handed_back
+}
+
+/// SQLite gives a new row the number after the last one. If damage makes that last number
+/// smaller, new ink would land on a number that is taken, or hide its neighbors.
+#[test]
+fn a_damaged_row_number_never_costs_new_or_old_ink() {
+    let mut handed_back = 0;
+    let mut sent = 0;
+    for count in [6, 8, 300] {
+        let closed = Closed::new(count);
+        for row in [count - 1, count - 3] {
+            let (start, length) = closed.number_of(row);
+            for bit in 0..length * 8 {
+                let name = format!("{count} strokes, row {row}, bit {bit}");
+                let library = closed.open_with(start + bit / 8, 1 << (bit % 8));
+                let mut changes = vec![new_ink(), new_ink(), new_ink()];
+                changes.push(Change::Remove { list: List::Items, id: closed.ids[count - 2] });
+                changes.push(Change::Replace { list: List::Items, entry: stroke(closed.ids[count - 4], 9) });
+                changes.extend([new_ink(), new_ink()]);
+                sent += changes.len();
+                handed_back += check_nothing_vanishes(&closed, library, changes, &name);
+            }
+        }
+    }
+    println!("{handed_back} of {sent} changes were handed back");
+    assert!(handed_back * 4 < sent, "most changes can still be made: {handed_back} of {sent} were handed back");
+}
+
+/// The same, with several strokes saved in one go.
+#[test]
+fn a_damaged_row_number_never_costs_ink_that_is_saved_together() {
+    let closed = Closed::new(6);
+    let (start, _) = closed.number_of(5);
+    for bit in 0..8 {
+        let library = closed.open_with(start, 1 << bit);
+        let before = ids_of(&closed.page(&library));
+        let mut sent = vec![];
+        for _ in 0..200 {
+            let id = Uuid::new_v4();
+            sent.push(id);
+            library.change(closed.page, vec![add(List::Items, stroke(id, 5), Place::End)]);
+        }
+        library.save().unwrap();
+        for rejected in library.take_rejected() {
+            assert!(matches!(rejected.why, Error::Damaged(_)));
+            let Change::Add { entry, .. } = &rejected.changes[0] else { panic!() };
+            sent.retain(|id| Some(*id) != entry.id());
+        }
+        drop(library);
+        let shown = ids_of(&closed.page(&Library::open(closed.folder.path()).unwrap()));
+        for id in before.iter().chain(&sent) {
+            assert!(shown.contains(id), "bit {bit}");
+        }
+        assert!(sent.len() > 100, "bit {bit}: only {} of 200 were saved", sent.len());
+    }
+}
+
+#[test]
+fn erasing_a_stroke_never_erases_one_with_the_same_place() {
+    let closed = Closed::new(4);
+    // The second stroke gets the place of the third.
+    let library = closed.open_with(closed.place_of(1) + 1, 1);
+    assert_eq!(ids_of(&closed.page(&library)), closed.ids, "both are still fine");
+    library.change(closed.page, vec![Change::Remove { list: List::Items, id: closed.ids[1] }]);
+    library.save().unwrap();
+    let rejected = library.take_rejected();
+    assert!(rejected.iter().all(|rejected| matches!(rejected.why, Error::Damaged(_))));
+    let shown = ids_of(&closed.page(&library));
+    assert!(shown.contains(&closed.ids[2]), "the other stroke is still there");
+    assert_eq!(shown.contains(&closed.ids[1]), !rejected.is_empty(), "handed back only if it wasn't erased");
+    // Its neighbor can be erased, and nothing else goes with it.
+    let changes = vec![Change::Remove { list: List::Items, id: closed.ids[2] }, new_ink()];
+    assert_eq!(check_nothing_vanishes(&closed, library, changes, "after"), 0);
+}
+
+/// Every bit of the part of the page's row that says what kind of value each column holds.
+#[test]
+fn a_flipped_bit_in_the_type_of_a_page_column_never_closes_the_page() {
+    let closed = Closed::new(3);
+    let library = closed.open_with(0, 0);
+    let good = closed.page(&library);
+    drop(library);
+    // The header has its own length, a type for each of 8 columns, and the last one takes
+    // two bytes. The id comes first after it, because the number of the row isn't in it.
+    let mut start = 0;
+    for (at, part) in closed.bytes.windows(16).enumerate() {
+        if part == closed.page.as_bytes() && at > 10 && closed.bytes[at - 10] == 10 {
+            start = at - 10;
+        }
+    }
+    assert!(start > 0);
+    for (byte, column) in [(3, "notebook"), (4, "place"), (5, "deleted"), (6, "version"), (7, "changed")] {
+        for bit in 0..8 {
+            let name = format!("{column}, bit {bit}");
+            let library = closed.open_with(start + byte, 1 << bit);
+            let page = library.page(closed.page).unwrap_or_else(|error| panic!("{name}: {error}"));
+            assert_eq!(page.list(List::Items), good.list(List::Items), "{name}");
+            Page::parse(&page.to_json()).unwrap();
+            assert_eq!(check_nothing_vanishes(&closed, library, vec![new_ink(), new_ink()], &name), 0, "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_page_whose_version_or_date_is_not_a_number_opens_as_it_was() {
+    for sql in ["version = 'x'", "version = x'01'", "version = 1.5", "version = 0", "changed = 'x'", "changed = -5"] {
+        let setup = Setup::new();
+        without_type_checks(setup.folder.path(), &format!("UPDATE page SET {sql}"));
+        let page = setup.open();
+        assert_eq!(page.damaged_head(), None, "{sql}: its own fields say the same");
+        assert_eq!(page.list(List::Items), setup.page.list(List::Items), "{sql}");
+        Page::parse(&page.to_json()).unwrap();
+        assert_eq!(send_all(&setup.library, &setup.page, vec![new_ink(), new_ink()]), [], "{sql}");
+        assert_eq!(setup.open().list(List::Items).len(), 5, "{sql}");
+    }
+    // A page from a newer Nibla must not turn into one that this version writes on.
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let id = Uuid::new_v4();
+    let page = Page::parse(&format!(r#"{{"format":"nibla.page","version":7,"id":"{id}"}}"#)).unwrap();
+    library.new_notebook("New", None, None, std::slice::from_ref(&page)).unwrap();
+    without_type_checks(folder.path(), "UPDATE page SET version = 'x'");
+    assert!(library.page(id).unwrap().is_newer());
+    assert_eq!(send_all(&library, &page, vec![new_ink()]), [Error::NewerPage]);
+}
+
+/// Two indexes list the entries of a page. One flipped bit in either must not hide ink.
+#[test]
+fn a_flipped_bit_in_an_index_never_hides_ink() {
+    let closed = Closed::new(5);
+    let place = (3_i64 << 32).to_be_bytes()[2..].to_vec();
+    let id = closed.ids[2].as_bytes();
+    // One index ends with the place and the row's number, and the other has the id, the
+    // list (which is 0 and takes up no room) and the row's number.
+    let mut spots = vec![];
+    for key in [[&place[..], &[3]].concat(), [&id[..], &[3]].concat()] {
+        for (at, part) in closed.bytes.windows(key.len()).enumerate() {
+            if part == key {
+                spots.extend(at - 5..at + key.len());
+            }
+        }
+    }
+    assert!(spots.len() >= 30, "both indexes were found");
+    let mut opened = 0;
+    for at in spots {
+        for bit in 0..8 {
+            let library = closed.open_with(at, 1 << bit);
+            let Ok(page) = library.page(closed.page) else { continue };
+            opened += 1;
+            let shown = ids_of(&page);
+            for id in &closed.ids {
+                assert!(shown.contains(id) || !page.damaged().is_empty(), "byte {at}, bit {bit}: hidden");
+            }
+            check_nothing_vanishes(&closed, library, vec![new_ink(), new_ink()], &format!("byte {at}, bit {bit}"));
+        }
+    }
+    println!("{opened} opened");
+}
+
+/// The index of the pages' ids can lead to no page, or to another one. Neither may show as
+/// this page, and ink for this page must not end up on another one.
+#[test]
+fn an_index_that_leads_to_the_wrong_page_gives_an_error() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let pages = [Page::blank("null", PAPER).unwrap(), Page::blank("null", PAPER).unwrap()];
+    library.new_notebook("Test", None, None, &pages).unwrap();
+    for page in &pages {
+        assert_eq!(send_all(&library, page, vec![new_ink()]), []);
+    }
+    let first = shown(&library, &pages[0], List::Items);
+    let good = close(library, folder.path());
+    // In the index the page's number, 2, comes right after its id.
+    let mut key = pages[1].id().as_bytes().to_vec();
+    key.push(2);
+    let at = good.windows(17).position(|part| part == key).unwrap();
+    for number in [1, 3] {
+        let mut bad = good.clone();
+        bad[at + 16] = number;
+        std::fs::write(folder.path().join("library.sqlite"), &bad).unwrap();
+        let library = Library::open(folder.path()).unwrap();
+        assert!(matches!(library.page(pages[1].id()), Err(Error::Damaged(_))), "number {number}");
+        let rejected = send_all(&library, &pages[1], vec![new_ink()]);
+        assert!(matches!(rejected[..], [Error::Damaged(_)]), "{rejected:?}");
+        assert_eq!(shown(&library, &pages[0], List::Items), first);
+        close(library, folder.path());
+    }
+}
