@@ -282,7 +282,7 @@ test('leaves the new symbols to the calculator', () => {
 function nested(outer, depth) {
   let latex = 'x';
   for (let i = 0; i < depth; i++) {
-    latex = outer.replace('@', latex);
+    latex = outer.replaceAll('@', latex);
   }
   return latex;
 }
@@ -298,6 +298,15 @@ function answersInTime(latex, asked) {
   assert.ok(result.latex || result.problem, latex);
   assert.ok(seconds < 6.5, `took ${seconds} s of processor time`);
   return result;
+}
+
+/** (x+1)(x+2)(x+3) and so on. */
+function manyFactors(count) {
+  let latex = '';
+  for (let i = 1; i <= count; i++) {
+    latex += `(x+${i})`;
+  }
+  return latex;
 }
 
 const fraction = '\\frac{1}{1+@}';
@@ -333,7 +342,15 @@ test('refuses squares that Compute Engine would work on for too long', () => {
   }
   assert.equal(answersInTime(`\\int_0^1${nested(square, 7)}dx`, 'simplify').problem, 'too-big');
 });
+test('refuses products of sums however they are written', () => {
+  const twoSums = '(@+1)^2(x+2)';
+  for (const latex of [nested('(-(@+1))^2', 7), nested('(\\frac{@+1}{2})^2', 7), nested('(2(@+1))^2', 6), nested('((@+1)(@+1))', 7), nested(twoSums, 5), manyFactors(40)]) {
+    assert.equal(answersInTime(latex, 'differentiate').problem, 'too-big', latex);
+  }
+});
 test('still answers powers that are not too much', () => {
+  assert.ok(ask(manyFactors(10), 'differentiate').latex);
+  assert.ok(ask(nested('(@+1)^2(x+2)', 2), 'differentiate').latex);
   assert.match(ask(nested(square, 5), 'differentiate').latex, /^32x\^\{31\}\+992x/);
   assert.equal(ask('(x+1)^{128}', 'differentiate').latex, '128(x+1)^{127}');
   assert.equal(ask(nested('(@)^2', 7), 'differentiate').latex, '128x^{127}');
