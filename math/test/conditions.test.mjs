@@ -172,3 +172,67 @@ test('an equation to solve gives no value', () => {
     assert.equal(beside([equation], '2(x+3)', '=2x+3'), 'slip', equation);
   }
 });
+
+// A chain of = lines beside a condition: the wrong third line is still found.
+// A plain x>0 is left out, because it hides these through an older rule in quiet.mjs.
+const besideChains = [
+  '0<x', '\\left|x\\right|<5', '0<x<9', '2x>6', 'x^{2}>1', '5>x', '\\therefore x>0', '\\text{for }x>0', '\\text{Case 1: }x>0', 'x\\in[0,1]', 'x+y>0',
+];
+const wrongChains = [
+  ['3(x-4)+2', '=3x-12+2', '=3x-14'],
+  ['2(x+3)+1', '=2x+6+1', '=2x+8'],
+  ['y=3(x-4)+2', '=3x-12+2', '=3x-14'],
+];
+for (const condition of besideChains) {
+  test(`${condition} on the page hides no wrong line in a longer chain`, () => {
+    for (const [first, second, third] of wrongChains) {
+      assert.equal(onPage([[condition], [first], [second, [1]], [third, [2]]], 3), 'slip', `above: ${third}`);
+      assert.equal(onPage([[first], [second, [0]], [third, [1]], [condition]], 2), 'slip', `below: ${third}`);
+    }
+  });
+}
+
+// A condition with something the checker can't work out hides no step that is wrong everywhere.
+const hardToRead = [
+  '\\ln x>0', '\\cos x>0', '\\sin x>0', '\\left|\\sin x\\right|\\le1', '\\tan x\\ge1', '\\log_{2}x>3', '\\frac{dy}{dx}>0', '-\\infty<x<\\infty',
+  'x^{\\circ}<90', '\\sum x>0',
+];
+for (const condition of hardToRead) {
+  test(`${condition} on the page hides no step that is wrong everywhere`, () => {
+    for (const [from, to] of [['5x+2=12', '5x=14'], ['2(x+3)', '=2x+3'], ['3(x^{2}-4)', '=3x^{2}-4']]) {
+      assert.equal(beside([condition], from, to), 'slip', `${from}  |  ${to}`);
+    }
+  });
+}
+
+// Correct work: each condition rules out another answer, and one of them is not a polynomial.
+// The plain one is written both ways round, because x<4 also follows the older rule in page.mjs.
+const neededTogether = [
+  ['\\left|x-2\\right|>1', 'x<4', '4>x', 'x^{3}-7x^{2}+10x=0', 'x=0'],
+  ['\\left|x\\right|>1', 'x>-2', '-2<x', 'x^{3}=9x', 'x=3'],
+  ['\\left|x\\right|<4', 'x>3', '3<x', '(2x-7)(x-1)(x-5)=0', 'x=\\frac{7}{2}'],
+  ['\\left|x\\right|\\ne2', 'x>1', '1<x', '(x-1)(x-2)(x-5)=0', 'x=5'],
+  ['\\sqrt{x}<2', 'x>1', '1<x', '(x-1)(x-3)(x-5)=0', 'x=3'],
+  ['2^{x}<4', 'x>0', '0<x', 'x(x-1)(x-5)=0', 'x=1'],
+  ['e^{x}>3', 'x<4', '4>x', '(x-1)(x-3)(x-5)=0', 'x=3'],
+];
+for (const [hard, plain, turned, from, to] of neededTogether) {
+  test(`quiet: ${hard} and ${plain} together leave only ${to}`, () => {
+    assert.notEqual(beside([hard, plain], from, to), 'slip');
+    assert.notEqual(beside([hard, turned], from, to), 'slip');
+  });
+}
+
+// Two conditions with only a space between them, and a comma in a number.
+const besideSpaces = [
+  ['x>\\frac{1}{2}\\ x<5', '(x-3)(x-6)=0', 'x=3'],
+  ['x>-\\frac{1}{2}\\ x<5', '(x-3)(x-6)=0', 'x=3'],
+  ['x\\ne\\frac{1}{2}\\ x\\ne3', '(2x-1)(x-3)(x-4)=0', 'x=4'],
+  ['x>1,000\\ x<9000', '(x-2000)(x-9500)=0', 'x=2000'],
+  ['1,000<x<5,000', '(x-2000)(x-9500)=0', 'x=2000'],
+];
+for (const [condition, from, to] of besideSpaces) {
+  test(`quiet: ${condition} leaves only ${to}`, () => {
+    assert.notEqual(beside([condition], from, to), 'slip');
+  });
+}
