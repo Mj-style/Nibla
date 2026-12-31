@@ -128,7 +128,7 @@ final class ToolbarTests: XCTestCase {
         let before = app.staticTexts["strokes"].label
         draw(in: app)
         let count = app.staticTexts["strokes"]
-        waitUntil { XCTAssertTrue(count.label != before })
+        XCTAssertTrue(waitUntil { count.label != before })
         let after = count.label
         let wide = page.frame
 
@@ -143,7 +143,7 @@ final class ToolbarTests: XCTestCase {
         checkNothingIsCovered(in: app, "after a drag to the right")
         XCTAssertEqual(count.label, after)
         draw(in: app, from: 0.5)
-        waitUntil { XCTAssertTrue(count.label != after }, "the page stopped taking ink")
+        XCTAssertTrue(waitUntil { count.label != after }, "the page stopped taking ink")
         keepScreenshot(of: app, named: "ink after moving the tools")
 
         drag(app.buttons["Move tools"], to: 0.5, in: app)
