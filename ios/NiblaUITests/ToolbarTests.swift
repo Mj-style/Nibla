@@ -128,26 +128,26 @@ final class ToolbarTests: XCTestCase {
         let before = app.staticTexts["strokes"].label
         draw(in: app)
         let count = app.staticTexts["strokes"]
-        XCTAssertTrue(count.wait(for: \.label, notEqual: before, timeout: 15))
+        waitUntil { XCTAssertTrue(count.label != before })
         let after = count.label
         let wide = page.frame
 
         drag(app.buttons["Move tools"], to: 0.03, in: app)
-        XCTAssertTrue(app.buttons["Move tools"].wait(for: \.valueText, toEqual: "Left side", timeout: 10))
+        XCTAssertTrue(waitUntil { app.buttons["Move tools"].valueText == "Left side" })
         checkNothingIsCovered(in: app, "after a drag to the left")
         XCTAssertGreaterThan(page.frame.minX, wide.minX, "the page should move over")
         XCTAssertEqual(count.label, after)
 
         drag(app.buttons["Move tools"], to: 0.97, in: app)
-        XCTAssertTrue(app.buttons["Move tools"].wait(for: \.valueText, toEqual: "Right side", timeout: 10))
+        XCTAssertTrue(waitUntil { app.buttons["Move tools"].valueText == "Right side" })
         checkNothingIsCovered(in: app, "after a drag to the right")
         XCTAssertEqual(count.label, after)
         draw(in: app, from: 0.5)
-        XCTAssertTrue(count.wait(for: \.label, notEqual: after, timeout: 15), "the page stopped taking ink")
+        waitUntil { XCTAssertTrue(count.label != after }, "the page stopped taking ink")
         keepScreenshot(of: app, named: "ink after moving the tools")
 
         drag(app.buttons["Move tools"], to: 0.5, in: app)
-        XCTAssertTrue(app.buttons["Move tools"].wait(for: \.valueText, toEqual: "Top", timeout: 10))
+        XCTAssertTrue(waitUntil { app.buttons["Move tools"].valueText == "Top" })
     }
 
     /// Not everyone can drag, and VoiceOver can't.
@@ -160,7 +160,7 @@ final class ToolbarTests: XCTestCase {
         XCTAssertTrue(left.waitForExistence(timeout: 10))
         keepScreenshot(of: app, named: "places for the tools")
         left.tap()
-        XCTAssertTrue(app.buttons["Move tools"].wait(for: \.valueText, toEqual: "Left side", timeout: 10))
+        XCTAssertTrue(waitUntil { app.buttons["Move tools"].valueText == "Left side" })
         putAtTheTop(app)
     }
 
@@ -174,7 +174,7 @@ final class ToolbarTests: XCTestCase {
         if right.waitForExistence(timeout: 10) {
             right.tap()
         }
-        XCTAssertTrue(app.buttons["Move tools"].wait(for: \.valueText, toEqual: "Right side", timeout: 10))
+        XCTAssertTrue(waitUntil { app.buttons["Move tools"].valueText == "Right side" })
         app.terminate()
 
         app = open()
@@ -225,6 +225,19 @@ final class ToolbarTests: XCTestCase {
         return app
     }
 
+    /// GitHub's Macs are slow, so a change can take a while to show.
+    @MainActor
+    private func waitUntil(_ isTrue: () -> Bool) -> Bool {
+        let end = Date.now + 15
+        while Date.now < end {
+            if isTrue() {
+                return true
+            }
+            RunLoop.current.run(until: .now + 0.2)
+        }
+        return isTrue()
+    }
+
     @MainActor
     private func putAtTheTop(_ app: XCUIApplication) {
         let grip = app.buttons["Move tools"]
@@ -235,7 +248,7 @@ final class ToolbarTests: XCTestCase {
             XCTAssertTrue(top.waitForExistence(timeout: 10))
             top.tap()
         }
-        XCTAssertTrue(grip.wait(for: \.valueText, toEqual: "Top", timeout: 10))
+        XCTAssertTrue(waitUntil { grip.valueText == "Top" })
     }
 
     @MainActor
@@ -313,7 +326,7 @@ final class ToolbarTests: XCTestCase {
 
 extension XCUIElement {
     /// What VoiceOver says after the name.
-    @MainActor @objc fileprivate var valueText: String {
+    @MainActor fileprivate var valueText: String {
         value as? String ?? ""
     }
 }
