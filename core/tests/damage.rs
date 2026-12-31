@@ -513,10 +513,9 @@ fn damage_that_stops_a_save_makes_the_page_read_only() {
         // "Invalid utf-8".
         ("UPDATE page SET head = CAST(x'ff' AS TEXT) WHERE num = 1", size.clone()),
         ("UPDATE page SET head = '{' WHERE num = 1", size),
-        // The place after the last one doesn't exist, so the entries can't be spaced out.
-        ("UPDATE entry SET place = 9223372036854775807 WHERE rowid = 3", new_ink()),
-        // The number of the next row doesn't exist.
-        ("UPDATE entry SET rowid = 9223372036854775807 WHERE rowid = 3", new_ink()),
+        // A stroke near the row that a save writes. The first change is fine by itself.
+        ("UPDATE entry SET body = x'00' WHERE rowid = 3", new_ink()),
+        ("UPDATE entry SET id = zeroblob(16) WHERE rowid = 3", new_ink()),
     ] {
         let setup = Setup::new();
         let library = setup.library();
@@ -537,21 +536,34 @@ fn damage_that_stops_a_save_makes_the_page_read_only() {
         lock.execute_batch("COMMIT").unwrap();
         library.save().unwrap();
         let rejected = library.take_rejected();
-        // The first edit may have been on its way already, before the others were sent.
-        assert!(rejected.is_empty() || rejected.len() >= 2, "{sql}");
-        let mut saved = 4 + edits.len();
-        for (sent, rejected) in edits[edits.len() - rejected.len()..].iter().zip(&rejected) {
+        assert_eq!(rejected.len(), edits.len(), "{sql}");
+        for (sent, rejected) in edits.iter().zip(&rejected) {
             assert_eq!((rejected.page, &rejected.changes), (setup.page.id(), sent), "{sql}");
             assert!(matches!(rejected.why, Error::Damaged(_)), "{sql}: {:?}", rejected.why);
-            saved -= 1;
         }
         assert_eq!(library.page(healthy.id()).unwrap().field("bookmark"), Some("true"), "{sql}");
-        if !rejected.is_empty() {
-            assert!(library.page(setup.page.id()).unwrap().damage().is_some(), "{sql}");
+        assert!(library.page(setup.page.id()).unwrap().damage().is_some(), "{sql}");
+    }
+}
+
+/// These numbers are allowed, but nothing comes after them. The next stroke must still find a
+/// place and a row, and nothing may be handed back.
+#[test]
+fn the_largest_numbers_do_not_stop_a_save() {
+    for sql in [
+        "UPDATE entry SET place = 9223372036854775807 WHERE rowid = 3",
+        "UPDATE entry SET rowid = 9223372036854775807 WHERE rowid = 3",
+    ] {
+        let setup = Setup::new();
+        assert_eq!(setup.db().execute(sql, []).unwrap(), 1);
+        let library = setup.library();
+        for _ in 0..3 {
+            assert_eq!(send(&library, setup.page.id(), &[vec![new_ink()]]), [], "{sql}");
         }
         drop(library);
         let page = setup.open();
-        assert_eq!(page.list(List::Items).len() + page.damaged().len(), saved, "{sql}");
+        assert_eq!((page.damage(), page.list(List::Items).len()), (None, 6), "{sql}");
+        assert_eq!(page.list(List::Items)[..3], *setup.page.list(List::Items), "{sql}");
     }
 }
 

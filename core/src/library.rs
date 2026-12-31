@@ -724,7 +724,7 @@ mod tests {
 
     #[test]
     fn save_tries_the_newest_ink_before_giving_an_error() {
-        let (folder, library, bad) = library_with_page();
+        let (_folder, library, bad) = library_with_page();
         let good = Page::blank("null", PAPER).unwrap();
         library.new_notebook("Test", None, None, std::slice::from_ref(&good)).unwrap();
         refuse(&library, bad);

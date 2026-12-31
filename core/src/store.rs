@@ -636,17 +636,10 @@ fn list_entries(db: &Connection, page: i64, touched: Option<&HashSet<i64>>) -> R
         rows.sort_by_key(place_key);
         rest = std::mem::replace(&mut first, rows);
     }
-    let mut near = HashSet::new();
-    let mut near_on_page = vec![];
-    if let Some(touched) = touched {
-        near.extend(touched);
-        for (row, its_page) in rows_near(db, touched)? {
-            near.insert(row);
-            if its_page == Some(page) {
-                near_on_page.push(row);
-            }
-        }
-    }
+    let near = match touched {
+        Some(touched) => rows_near(db, page, touched)?,
+        None => Near::default(),
+    };
 
     let mut by_row: HashMap<i64, &Line> = HashMap::new();
     for line in &second {
@@ -670,7 +663,7 @@ fn list_entries(db: &Connection, page: i64, touched: Option<&HashSet<i64>>) -> R
             }
             continue;
         }
-        if touched.is_some() && !near.contains(&line.row) {
+        if touched.is_some() && !near.has(line.row) {
             agrees = agrees && other.is_some_and(|other| other.list == line.list);
             continue;
         }
@@ -713,7 +706,7 @@ fn list_entries(db: &Connection, page: i64, touched: Option<&HashSet<i64>>) -> R
         listed.push(Listed { list, id, entry });
     }
     // Neither index may have lost a row that was just written, or one beside it.
-    agrees = agrees && near_on_page.iter().all(|row| seen.contains(row));
+    agrees = agrees && near.on_page.iter().all(|row| seen.contains(row));
     let damage = if agrees { None } else { Some("the page's entries and their indexes don't agree".into()) };
     Ok((listed, damage))
 }
@@ -724,9 +717,25 @@ fn are_in_order(one: &Line, other: &Line) -> bool {
     key(one) < key(other) || (one.key == Value::Null && other.key == Value::Null)
 }
 
-/// The rows of any page that are stored near these, which includes all in the same blocks, and
-/// the number of the page each belongs to.
-fn rows_near(db: &Connection, touched: &HashSet<i64>) -> Result<Vec<(i64, Option<i64>)>> {
+/// The part of the table around the rows that a save touched.
+#[derive(Default)]
+struct Near {
+    /// The first and last row of each stretch, in order. A row that is in one of these but not
+    /// in the table any more was lost, so these are numbers and not a list of rows.
+    stretches: Vec<(i64, i64)>,
+    /// The rows in there that say they belong to the page.
+    on_page: Vec<i64>,
+}
+
+impl Near {
+    fn has(&self, row: i64) -> bool {
+        let next = self.stretches.partition_point(|(_, last)| *last < row);
+        self.stretches.get(next).is_some_and(|(first, _)| *first <= row)
+    }
+}
+
+/// Finds all rows that may be in the same blocks as these.
+fn rows_near(db: &Connection, page: i64, touched: &HashSet<i64>) -> Result<Near> {
     let mut touched: Vec<i64> = touched.iter().copied().collect();
     touched.sort_unstable();
     let mut before = db.prepare_cached(
@@ -735,19 +744,29 @@ fn rows_near(db: &Connection, touched: &HashSet<i64>) -> Result<Vec<(i64, Option
     let mut after = db.prepare_cached(
         "SELECT max(rowid) FROM (SELECT rowid FROM entry NOT INDEXED WHERE rowid > ?1 ORDER BY rowid LIMIT ?2)",
     )?;
-    let mut between = db.prepare_cached("SELECT rowid, page FROM entry NOT INDEXED WHERE rowid BETWEEN ?1 AND ?2")?;
-    let mut near = vec![];
+    let mut stretches: Vec<(i64, i64)> = vec![];
     // Rows close together are looked up in one go.
     for group in touched.chunk_by(|one, next| next.saturating_sub(*one) <= NEAR) {
         let (Some(&lowest), Some(&highest)) = (group.first(), group.last()) else { continue };
         let from: Option<i64> = before.query_row([lowest, NEAR], |row| row.get(0))?;
         let to: Option<i64> = after.query_row([highest, NEAR], |row| row.get(0))?;
-        let read = |row: &rusqlite::Row| Ok((row.get(0)?, row.get_ref(1)?.as_i64().ok()));
-        for row in between.query_map([from.unwrap_or(lowest), to.unwrap_or(highest)], read)? {
-            near.push(row?);
+        // If rows are missing from the table, what it says may stop too early.
+        let from = from.unwrap_or(lowest).min(lowest.saturating_sub(NEAR));
+        let to = to.unwrap_or(highest).max(highest.saturating_add(NEAR));
+        match stretches.last_mut() {
+            Some((_, last)) if *last >= from => *last = to.max(*last),
+            _ => stretches.push((from, to)),
         }
     }
-    Ok(near)
+    let mut between =
+        db.prepare_cached("SELECT rowid FROM entry NOT INDEXED WHERE rowid BETWEEN ?1 AND ?2 AND page = ?3")?;
+    let mut on_page = vec![];
+    for (first, last) in &stretches {
+        for row in between.query_map([*first, *last, page], |row| row.get(0))? {
+            on_page.push(row?);
+        }
+    }
+    Ok(Near { stretches, on_page })
 }
 
 /// What an index says about a page, and the damage that stopped it, if any.
@@ -780,12 +799,17 @@ fn read_entry(id: Option<&[u8]>, body: &[u8]) -> Result<Entry> {
     Ok(entry)
 }
 
-/// Finds a page that was checked before, so its row can be trusted.
+/// Finds the row of a page, and checks in the row itself that it is this page.
 fn find_page(db: &Connection, id: Uuid) -> Result<(i64, u64)> {
-    db.prepare_cached("SELECT num, version FROM page WHERE id = ?1")?
-        .query_row([id], |row| Ok((row.get(0)?, row.get::<_, i64>(1)? as u64)))
+    let (num, version, stored_id) = db
+        .prepare_cached("SELECT num, version, id FROM page WHERE num = (SELECT num FROM page WHERE id = ?1)")?
+        .query_row([id], |row| Ok((row.get(0)?, row.get::<_, i64>(1)? as u64, row.get::<_, Uuid>(2)?)))
         .optional()?
-        .ok_or(Error::NoSuchPage(id))
+        .ok_or(Error::NoSuchPage(id))?;
+    if stored_id != id {
+        return Err(Error::Damaged("the index leads to the wrong page".into()));
+    }
+    Ok((num, version))
 }
 
 /// Makes one edit, and gives back the rows it wrote or removed.
