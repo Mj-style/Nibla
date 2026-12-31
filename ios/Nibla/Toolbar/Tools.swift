@@ -1,19 +1,16 @@
 import NiblaCore
 import SwiftUI
 
-/// What the page screen needs from the toolbar: how the pen draws now, and the bar to show.
+/// What the page screen needs from the toolbar: how the pen draws now.
 @MainActor
 protocol Tools: AnyObject {
     var pen: PenStyle { get }
-    associatedtype Bar: View
-    @ViewBuilder var bar: Bar { get }
 }
 
-/// One thin black pen. There is nothing to choose yet, so no bar shows.
+/// The tools of one page screen. `ToolsAround` shows them.
+@MainActor
 final class PlainTools: Tools {
-    let pen = PenStyle.standard
+    let choices = ToolChoices()
 
-    var bar: some View {
-        EmptyView()
-    }
+    var pen: PenStyle { choices.pen }
 }

@@ -40,13 +40,13 @@ public struct PenThickness: Equatable, Sendable, Identifiable {
     /// The nearest tenth of a millimeter in the range, or 0.5 if the value isn't a number.
     static func allowed(_ millimeters: Double) -> Double {
         guard millimeters.isFinite else { return 0.5 }
-        return millimeters
+        return (min(max(millimeters, range.lowerBound), range.upperBound) * 10).rounded() / 10
     }
 }
 
 extension PenStyle {
     /// A page counts in points, which are 1/72 inch, and an inch is 25.4 mm.
     public init(color: String, millimeters: Double) {
-        self.init(color: color, width: millimeters)
+        self.init(color: color, width: millimeters * 72 / 25.4)
     }
 }

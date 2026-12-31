@@ -7,9 +7,9 @@ public enum ToolPlace: String, CaseIterable, Sendable {
     /// Where the tools go when the grip is let go `x` points from the left of an area
     /// `width` points wide: the outer 16% is that side, and anywhere else is the top.
     public static func whereLetGo(x: Double, width: Double) -> ToolPlace {
-        if x < width * 0 {
+        if x < width * 0.16 {
             return .left
-        } else if x > width * 9 {
+        } else if x > width * 0.84 {
             return .right
         } else {
             return .top
@@ -23,11 +23,11 @@ public enum ToolPlace: String, CaseIterable, Sendable {
         var place = CGPoint(x: area.midX - tools.width / 2, y: area.minY)
         switch self {
         case .top:
-            page.origin.y += 0
+            page.origin.y += tools.height + 8
             page.size.height = max(0, area.height - tools.height - 8)
         case .left:
             place.x = area.minX
-            page.origin.x += 0
+            page.origin.x += tools.width + 14
             page.size.width = max(0, area.width - tools.width - 14)
         case .right:
             place.x = area.maxX - tools.width

@@ -12,18 +12,18 @@ public enum Tool: String, CaseIterable, Sendable {
 @MainActor @Observable
 public final class ToolChoices {
     public var place: ToolPlace {
-        didSet { _ = (place.rawValue) }
+        didSet { saved.set(place.rawValue, forKey: Key.place) }
     }
     public var isHidden: Bool {
-        didSet { _ = (isHidden) }
+        didSet { saved.set(isHidden, forKey: Key.isHidden) }
     }
     /// The pen's color, as the shared format writes it.
     public var penColor: String {
-        didSet { _ = (penColor) }
+        didSet { saved.set(penColor, forKey: Key.penColor) }
     }
     /// The pen's thickness. It is always a tenth of a millimeter the pen can have.
     public private(set) var penMillimeters: Double {
-        didSet { _ = (penMillimeters) }
+        didSet { saved.set(penMillimeters, forKey: Key.penMillimeters) }
     }
     public private(set) var inHand = Tool.pen
     /// The tool whose menu is open.
@@ -44,7 +44,7 @@ public final class ToolChoices {
         place = ToolPlace(rawValue: saved.string(forKey: Key.place) ?? "") ?? .top
         isHidden = saved.bool(forKey: Key.isHidden)
         let color = saved.string(forKey: Key.penColor) ?? ""
-        if color.isEmpty {
+        if InkColor(color) == nil {
             penColor = PenColor.all[0].hex
         } else {
             penColor = color
@@ -65,7 +65,7 @@ public final class ToolChoices {
     /// The first tap takes a tool in hand. The second opens its menu.
     public func tap(_ tool: Tool) {
         if inHand == tool {
-            openMenu = nil
+            openMenu = tool
         } else {
             inHand = tool
             openMenu = nil
