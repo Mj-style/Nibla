@@ -19,6 +19,8 @@
 - The reader takes one line at a time. Nothing yet decides which strokes make a line.
 - A usual line takes about 20 ms in the browser build, the slowest test line about 0.3 s, and a scribble of 80 strokes about 0.9 s, all on a cloud computer. Run it off the main thread.
 
-**Next:** score it on real handwriting, collected with the [consent form](../docs/handwriting-consent.md), before building version 13. Also run `formats/validate.mjs` on real readings in the automatic checks once the shared formats are merged. All 285 passed by hand.
+**Our own reader:** we are also training one, which isn't in this repository. It replaces MathNote only if it scores higher on the same real handwriting. MananJ keeps the trained file private for now, so never publish it.
+
+**Next:** score it on real handwriting, collected with the [consent form](../docs/handwriting-consent.md) once its wording is settled (nobody may sign the draft), before building version 13. Also run `formats/validate.mjs` on real readings in the automatic checks once the shared formats are merged. All 285 passed by hand.
 
 **Skills to use:** `tdd`, `diagnosing-bugs`.

@@ -13,7 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         # GitHub is short of Apple Silicon Macs, and jobs that wait too long are cancelled.
-        os: [ubuntu-latest, macos-26-intel, windows-latest]
+        # An iPad has an ARM processor too, so the ARM machine checks that ink is drawn the same there.
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-26-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
