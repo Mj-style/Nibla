@@ -44,6 +44,19 @@ def habit(number, to=None, **fields):
     return ("steps/student-habits", {"id": f"student-habits-{number:03}"}), change
 
 
+def wrong(number, above, to, **fields):
+    """A student-habits step with another line above as well, for a wrong line no real step comes near."""
+    match, change = habit(number, to, **fields)
+
+    def both(r):
+        r["step"]["from"][0]["latex"] = above
+        change(r)
+    return match, both
+
+
+# The fields of a step that is proven as it stands, with no reading of its own.
+PROVEN = {"meant": None, "why": None, "verdict": "holds"}
+
 CASES = {
     "decimal": (("problems/arithmetic-and-systems", {"topic": "arithmetic"}), put("decimal", "123.4")),
     "system": (("problems/arithmetic-and-systems", {"solutions": "one"}), lambda r: r["answer"].__setitem__("x", "99")),
@@ -129,6 +142,30 @@ CASES = {
     "habit, gains a solution": habit(161, adds_solutions=None),
     "habit, constant with an x in it": habit(225, "y=x+C", constant={"C": ["2C+x"]}),
     "habit, condition that isn't on the page": habit(27, "x=7", when=["x>4"], why="It counts.", verdict="unsure"),
+    "habit, rounding with two relations": wrong(123, "3x=7", r"x=\frac{7}{3}=9.99"),
+    "habit, rounding that is an inequality": wrong(123, "3x=7", "x>2.33", **PROVEN),
+    "habit, rounding another letter": wrong(123, "x^{2}=2", r"x\approx1.41\lor y\approx-1.41", **PROVEN),
+    "habit, wrong decimal after or": wrong(288, "x^{2}=2", r"x=\sqrt{2}\approx1.41\lor x=-\sqrt{2}\approx-9.99"),
+    "habit, rounded to a whole number": wrong(107, r"\frac{1}{3}", "=0"),
+    "habit, coefficients out of standard form": wrong(154, "x^{2}=5x-6", r"\text{so }b=-6", about="6"),
+    "habit, bracket round a subtraction": wrong(198, r"5\cdot4", "=5-2^{2}"),
+    "habit, derivative of another letter": wrong(224, "y=x^{2}", "z'=2x"),
+    "habit, derivative inequality": wrong(224, "y=x^{2}", "y'>2x"),
+    "habit, + C without an integral": wrong(250, "3x^{2}", "=3x^{2}+C"),
+    "habit, antiderivative in another letter": wrong(250, r"\int 5\,dt", "=5x+C"),
+    "habit, antiderivative after another value": wrong(250, r"\int 2x\,dx", "5=x^{2}+C"),
+    "habit, definition without let": wrong(148, "3y=9", "x=3"),
+    "habit, x as a constant": wrong(225, "y=3C", "y=3x", constant={"x": ["C"]}),
+    "habit, running with a number from nowhere": wrong(280, r"2+3\cdot4", "=2+3=5+9=14"),
+    "habit, running from inside a number": wrong(281, r"12\cdot2+1", r"=2\cdot2=4+21=25"),
+    "habit, false side work after or": habit(302, r"34\cdot3=102\lor1=2"),
+    "habit, a second statement after a comma": habit(5, r"=x^{3}+4x^{2}+x-6,\ 999=x^{3}+4x^{2}+x-6"),
+    "habit, constant that is squared": habit(250, "=3x^{2}+C^{2}"),
+    "habit, derivative of a function of t": wrong(224, "y=t^{2}", "y'=0"),
+    "habit, new letter for a number": habit(148, r"\text{let }u=2"),
+    "habit, extra answer after two lines": habit(166, r"\text{so }y=3\lor y=999"),
+    "habit, extra answer after squaring": habit(161, r"x+6=x^{2}\lor x=999"),
+    "habit, only a rounded number": habit(166, r"\text{so }2\approx2.00"),
     "misread": (("steps/stay-quiet", {"topic": "misread"}), lambda r: r["symbol"].__setitem__("written", "?")),
 }
 
@@ -144,9 +181,12 @@ def test_a_wrong_record_is_reported(case):
 def test_a_habit_line_is_read_from_the_line_itself():
     """These lines are proven through another way to write them, so changing their first number must still be noticed."""
     steps = [r for r in load("steps/student-habits").values()
-             if "meant" in r or any(re.search(old, r["step"]["to"]["latex"]) for old, _ in NOTATION)]
+             if "meant" in r or "constant" in r or any(re.search(old, r["step"]["to"]["latex"]) for old, _ in NOTATION)]
     assert len(steps) > 20
     for record in steps:
+        assert complaint(record) is None
         latex = record["step"]["to"]["latex"]
         raised = re.sub(r"\d+", lambda m: str(int(m[0]) + 1), latex, count=1)
+        if raised == latex:  # no number to raise, as in y=Ce^{x}
+            raised = latex + "+1"
         assert complaint(spoiled(record, lambda r: r["step"]["to"].__setitem__("latex", raised))), raised

@@ -54,7 +54,7 @@ Three more files:
 
 ### In `student-habits`
 
-An AI agent wrote these steps one by one, from general knowledge of how students write. They aren't copied from real homework. `tools/student_habits.py` proves each one with SymPy, except the 5 that only give a new letter a meaning, and has a note on where the idea for each `habit` comes from. Words in a line aren't checked.
+An AI agent wrote these steps one by one, from general knowledge of how students write. They aren't copied from real homework. `tools/student_habits.py` proves each one with SymPy, except the 5 that only give a new letter a meaning, and has a note on where the idea for each `habit` comes from. Words in a line aren't checked: whatever is inside `\text{...}` is dropped unread, even math or a "not", and so is everything after `\text{ since }`.
 
 - **`holds`** steps are proven as they stand.
 - **`unsure`** steps are right only by convention, such as an equals sign before a rounded decimal. `why` gives the reason, and one of these says how to read the step:
