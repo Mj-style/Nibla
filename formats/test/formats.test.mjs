@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { checkProblems, decode, pageProblems, rangeProblem } from '../validate.mjs';
-import { definition, lettersUsed } from '../latex.mjs';
+import { conditions, definitions, lettersUsed } from '../latex.mjs';
 
 const read = (name) => JSON.parse(readFileSync(new URL(`../examples/${name}.json`, import.meta.url), 'utf8'));
 const otherId = '00000000-0000-4000-8000-000000009999';
@@ -135,6 +135,10 @@ const unlinked = [
   ['{v}_{1}=5', '2v', '=10=11'],
   ['\\text{Let }a=5', '2a', '=10=11'],
   [' a = 5', '2a', '=10=11'],
+  // Turned around, in a list or a system, or with more than one value.
+  ...['5=a', 'b=3,a=5', 'a=5;b=3', 'b=a=5', '\\begin{cases}a=5\\\\b=3\\end{cases}', 'a=\\pm2', 'a=2\\lor a=3', 'a\\approx5', 'a:=5', '\\text{Let }b=3,a=5', '(a=5)', 'a=5\\text{ m}'].map(
+    (written) => [written, '2a', '=10=11'],
+  ),
 ];
 for (const [definition, before, after] of unlinked) {
   test(`catches ${before} when ${definition} is not linked`, () => {
@@ -166,6 +170,11 @@ const unrelated = [
   ['x(x+1)=6', '2x'],
   ['a(b+c)=6', '2a'],
   ['x<5', '2x'],
+  ['5>x', '2x'],
+  ['b=3,x<5', '2x'],
+  ['x+2=x', '2x'],
+  ['P(X=2)=0.3', '2X'],
+  ['\\sum_{x=1}^{5}x=b', '2x'],
   ['a=5\\ne6', '2a'],
   ['\\text{a}=5', '2a'],
 ];
@@ -178,9 +187,37 @@ for (const [definition, before] of unrelated) {
 test('very long or half-written names are not a problem', () => {
   const many = 20000;
   for (const name of ['\\vec'.repeat(many), '\\vec{'.repeat(many), 'x_{'.repeat(2000), '{'.repeat(many), 'x_', 'x^', 'f(', 'f()', '\\vec', '}', '']) {
-    assert.doesNotThrow(() => definition(`${name}=5`));
+    assert.doesNotThrow(() => definitions(`${name}=5`));
+    assert.doesNotThrow(() => conditions(`${name}>5`));
     assert.doesNotThrow(() => lettersUsed([name]));
   }
+});
+
+test('a long list of names or brackets is quick to read', () => {
+  const many = 20000;
+  const start = Date.now();
+  for (const line of [`${'a,'.repeat(many)}a>0`, `${'a='.repeat(many)}5`, `${'('.repeat(many)}a>0${')'.repeat(many)}`, `a=${'\\pm'.repeat(many)}5`, 'a>0,'.repeat(many)]) {
+    definitions(line);
+    conditions(line);
+  }
+  const time = Date.now() - start;
+  assert.ok(time < 5000, `${time} ms`);
+});
+test('a remark in brackets counts', () => {
+  assert.deepEqual(conditions('x=2\\ (x>0)').map(({ latex }) => latex), ['x>0']);
+  assert.deepEqual(conditions('x=2\\quad\\left(x>0\\right)').map(({ latex }) => latex), ['x>0']);
+  assert.deepEqual(definitions('P(X=2)=0.3').map(({ letter }) => letter), ['P']);
+});
+test('a condition says which letters it is about', () => {
+  const about = (latex) => conditions(latex).map(({ letters, latex: plain }) => [letters.map(({ letter }) => letter).join(), plain]);
+  assert.deepEqual(about('\\text{Let }x\\,>0'), [['x', 'x\\,>0']]);
+  assert.deepEqual(about('0\\leqslant x<5'), [['x', '0\\le x<5']]);
+  assert.deepEqual(about('x,y>0'), [['x', 'x>0'], ['y', 'y>0']]);
+  assert.deepEqual(about('x<y'), [['x,y', 'x<y']]);
+  // Not x: f(x) is positive, not x itself.
+  assert.deepEqual(about('f(x)>0'), [['f', 'f(x)>0']]);
+  assert.deepEqual(about('a=5'), []);
+  assert.deepEqual(about('x\\in\\mathbb{R}'), []);
 });
 
 /** The more-slips page, with its a=5 swapped for another definition that its step does not follow. */

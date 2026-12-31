@@ -56,7 +56,7 @@ const name = /^(?:[a-zA-Z]|\\[a-z]+)(?:_(?:\w|\{\w+\}))?(?:\([a-z]\))?$/;
 /**
  * The name on the left of y=2x+3 or f(x)=x+1, if the next line may carry on from it with =2x+5.
  *
- * Don't use this to ask whether a line somewhere on the page says what a letter is: that is `definition`
+ * Don't use this to ask whether a line somewhere on the page says what a letter is: that is `definitions`
  * below. In doubt, both keep the checker quiet. Here that means no name, and there it means a definition.
  */
 export function definedName(latex) {
@@ -192,29 +192,261 @@ function isGiven(all, letter) {
   return true;
 }
 
+// How each relation is written for the step checker, which reads fewer of them.
+const plainSign = new Map(
+  Object.entries({
+    '=': '=', ':=': '=', '\\coloneqq': '=', '\\approx': '\\approx', '\\simeq': '\\approx', '≈': '\\approx',
+    '<': '<', '\\lt': '<', '>': '>', '\\gt': '>',
+    '\\le': '\\le', '\\leq': '\\le', '\\leqslant': '\\le', '≤': '\\le', '\\ge': '\\ge', '\\geq': '\\ge', '\\geqslant': '\\ge', '≥': '\\ge',
+    '\\ne': '\\ne', '\\neq': '\\ne', '\\not=': '\\ne', '≠': '\\ne', '\\in': '\\in',
+  }),
+);
+const words = /^\\(?:text|textrm|textit|textbf|mbox)$/;
+const choice = /^\\(?:lor|vee)$/;
+const between = /^(?:,|;|:|\\\\|\\(?:quad|qquad|land|wedge|Rightarrow|Longrightarrow|implies|iff|Leftrightarrow|therefore|because))$/;
+const systemStart = /^\\begin\{(?:cases|aligned|align\*?|gathered|array)\}$/;
+// A line with more facts than this is no longer a short remark. It also keeps a very long line quick to read.
+const mostFacts = 20;
+
+/** What a line is made of, with := and \not= as one piece each. */
+function piecesWithSigns(latex) {
+  const all = [];
+  for (const token of tokens(latex)) {
+    if (token === '=' && (all.at(-1) === ':' || all.at(-1) === '\\not')) {
+      all.push(all.pop() + token);
+    } else {
+      all.push(token);
+    }
+  }
+  return all;
+}
+
+/** Where the bracket that opens here closes, or -1. */
+function closingOf(all, start) {
+  let depth = 0;
+  for (let at = start; at < all.length; at += 1) {
+    if (/^[([{]$/.test(all[at])) {
+      depth += 1;
+    } else if (/^[)\]}]$/.test(all[at])) {
+      depth -= 1;
+      if (depth === 0) {
+        return at;
+      }
+    }
+  }
+  return -1;
+}
+
+/** A system without its \begin, \end and &, so that its rows read like any other line. */
+function withoutSystem(all) {
+  const start = all.findIndex((token) => !blank.test(token) && token !== '\\{');
+  if (start < 0 || !systemStart.test(all[start])) {
+    return all;
+  }
+  let from = start + 1;
+  // The {l} in \begin{array}{l}.
+  if (/array/.test(all[start]) && all[from] === '{') {
+    from = closingOf(all, from) + 1;
+  }
+  return all.slice(from).filter((token) => token !== '&' && !token.startsWith('\\end{'));
+}
+
 /**
- * What a line such as a=5 or f(x)=2x gives a meaning to, or null: { name, letter, isPlain }. For f(x)=2x that is
- * f(x) and f. Only the letter counts, so y_{1}=5 also says something about y.
+ * The separate facts in a line, as { sides, signs, isChoice }: x=5 and y>0 in \text{Let }x=5,\ y>0. A side is a
+ * list of pieces. Words, commas and the rows of a system keep facts apart, and brackets around one don't count.
+ * `isChoice` is true if only one fact on the line has to be true, as in x=2\lor x=3.
  */
-export function definition(latex) {
-  const { relations } = readLine(latex);
-  if (relations.length !== 1) {
-    return null;
+function factsIn(latex) {
+  const facts = [];
+  let isChoice = false;
+  // Names that share the relation after them, as in x,y>0.
+  let waiting = [];
+  let fact = { sides: [[]], signs: [] };
+
+  const add = (sides, signs) => {
+    if (facts.length < mostFacts) {
+      facts.push({ sides, signs });
+    }
+  };
+  const finish = () => {
+    const { sides, signs } = fact;
+    fact = { sides: [[]], signs: [] };
+    if (signs.length > 0) {
+      for (const name of waiting) {
+        add([name, ...sides.slice(1)], signs);
+      }
+      waiting = [];
+      add(sides, signs);
+      return;
+    }
+    const only = sides[0].filter((token) => !blank.test(token));
+    if (only.length === 0) {
+      return;
+    }
+    // The 3 in x=2,3 is another value of x.
+    const before = facts.at(-1);
+    if (before?.signs.join() === '=' && waiting.length === 0) {
+      add([before.sides[0], sides[0]], ['=']);
+      isChoice = true;
+    }
+    if (waiting.length < mostFacts && nameOf(only) !== null) {
+      waiting.push(sides[0]);
+    }
+  };
+
+  const readPieces = (all, mostInside) => {
+    let depth = 0;
+    let at = 0;
+    while (at < all.length) {
+      const token = all[at];
+      if (depth === 0 && words.test(token) && all[at - 1] !== '_' && all[at - 1] !== '^') {
+        const end = groupEnd(all, at + 1);
+        if (/^\W*or\W*$/.test(all.slice(at + 1, end).join('').replace(/[{}]/g, ''))) {
+          isChoice = true;
+        }
+        finish();
+        at = end;
+        continue;
+      }
+      // x=2\ (x>0) has a remark in brackets. In P(X=2)=0.3, the brackets hold what P is given.
+      if (depth === 0 && /^[([]$/.test(token) && mostInside > 0 && !belongsToLetter(all, at)) {
+        const end = closingOf(all, at);
+        const inside = all.slice(at + 1, Math.max(end, at + 1));
+        if (inside.at(-1) === '\\right') {
+          inside.pop();
+        }
+        if (inside.some((piece) => plainSign.has(piece))) {
+          if (all[at - 1] === '\\left') {
+            fact.sides.at(-1).pop();
+          }
+          finish();
+          readPieces(inside, mostInside - 1);
+          finish();
+          at = end + 1;
+          continue;
+        }
+      }
+      if (/^(?:[{([]|\\begin\{.*)$/.test(token)) {
+        depth += 1;
+      } else if (/^(?:[})\]]|\\end\{.*)$/.test(token)) {
+        depth -= 1;
+      }
+      if (depth === 0 && plainSign.has(token)) {
+        fact.signs.push(plainSign.get(token));
+        fact.sides.push([]);
+      } else if (depth === 0 && (between.test(token) || choice.test(token))) {
+        if (choice.test(token)) {
+          isChoice = true;
+        }
+        finish();
+      } else {
+        fact.sides.at(-1).push(token);
+      }
+      at += 1;
+    }
+  };
+  readPieces(withoutSystem(piecesWithSigns(latex)), 3);
+  finish();
+  return facts.map((one) => ({ ...one, isChoice }));
+}
+
+/** Whether the bracket that opens here belongs to what is before it, as in P(X=2) or P_{1}\left(X=2\right). */
+function belongsToLetter(all, open) {
+  let before = all[open - 1];
+  if (before === '\\left') {
+    before = all[open - 2];
   }
-  const { sides, signs } = relations[0];
-  if (signs.length === 0 || signs.some((sign) => sign !== '=')) {
-    return null;
+  return before !== undefined && (oneLetter.test(before) || /^[}'\d]$/.test(before));
+}
+
+const isPlusMinus = (piece) => piece === '\\pm' || piece === '\\mp';
+
+/**
+ * The values that a line gives, each as { name, letter, isPlain, latex }. For f(x)=2x that is f(x) and f. Only the
+ * letter counts, so y_{1}=5 also says something about y. It doesn't matter how the line is written: 5=a,
+ * b=3,\ a=5, a=\pm2 and a\approx5 all say what a is. `latex` is one value with an equals sign, such as a=+2.
+ */
+export function definitions(latex) {
+  const found = [];
+  for (const { sides, signs } of factsIn(latex)) {
+    if (signs.some((sign) => sign !== '=' && sign !== '\\approx') || sides.length > mostFacts) {
+      continue;
+    }
+    const pieces = sides.map((side) => side.filter((piece) => !blank.test(piece)));
+    // =5 carries on from the line above.
+    if (pieces[0].length === 0) {
+      continue;
+    }
+    for (const [i, side] of pieces.entries()) {
+      if (side.length === 0) {
+        continue;
+      }
+      const named = nameOf(side);
+      if (named === null) {
+        continue;
+      }
+      // x+2=x is an equation to solve. It doesn't say what x is.
+      if (i > 0 && pieces.some((other, j) => j !== i && other.includes(named.letter))) {
+        continue;
+      }
+      const name = sides[i].join('').trim();
+      const written = sides.map((other) => other.join('')).join('=');
+      const values = [written];
+      if (pieces.some((other) => other.some(isPlusMinus))) {
+        values[0] = written.replace(/\\pm(?![a-zA-Z])/g, '+').replace(/\\mp(?![a-zA-Z])/g, '-');
+        values.push(written.replace(/\\pm(?![a-zA-Z])/g, '-').replace(/\\mp(?![a-zA-Z])/g, '+'));
+      }
+      for (const value of values) {
+        found.push({ name, ...named, latex: value });
+      }
+    }
   }
-  let pieces = piecesOf(sides[0]);
-  // The a in \text{Let }a=5.
-  while (pieces[0] === '\\text') {
-    pieces = pieces.slice(groupEnd(pieces, 0));
+  return found;
+}
+
+/**
+ * The conditions in a line, each as { letters, latex, isChoice }: x>0, 0<x<5, x\ne0 or x\in[0,1]. `letters` are
+ * the ones it says something about, each { letter, isPlain }. f(x)>0 is about f, not about x. `latex` is the
+ * condition alone, without words around it.
+ */
+export function conditions(latex) {
+  const found = [];
+  for (const { sides, signs, isChoice } of factsIn(latex)) {
+    if (signs.every((sign) => sign === '=' || sign === '\\approx') || sides.length > mostFacts) {
+      continue;
+    }
+    // Every letter is a real number already, so this rules nothing out.
+    if (signs.join() === '\\in' && /^\s*(?:\\mathbb\{R\}|\\mathbb R|\\R)\s*$/.test(sides[1].join(''))) {
+      continue;
+    }
+    const letters = [];
+    for (const side of sides) {
+      const pieces = side.filter((piece) => !blank.test(piece));
+      if (pieces.length === 0) {
+        continue;
+      }
+      const named = nameOf(pieces);
+      if (named !== null) {
+        letters.push({ letter: named.letter, isPlain: named.isPlain });
+        continue;
+      }
+      for (const letter of lettersUsed([side.join('')]).used) {
+        letters.push({ letter, isPlain: false });
+      }
+    }
+    let written = sides[0].join('');
+    for (const [i, sign] of signs.entries()) {
+      const next = sides[i + 1].join('');
+      written += sign;
+      // \le x, not \lex.
+      if (/[a-zA-Z]$/.test(sign) && /^[a-zA-Z]/.test(next)) {
+        written += ' ';
+      }
+      written += next;
+    }
+    found.push({ letters, latex: written.trim(), isChoice });
   }
-  const found = nameOf(pieces);
-  if (found === null) {
-    return null;
-  }
-  return { name: sides[0], ...found };
+  return found;
 }
 
 /**

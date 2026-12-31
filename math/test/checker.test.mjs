@@ -1132,6 +1132,105 @@ for (const [other, from, to] of otherLines) {
   });
 }
 
+// ---- Conditions and values, however a page writes them ----
+
+// Each condition explains why only the positive answer is kept.
+const positive = [
+  ['x>0', 'x'],
+  ['\\Delta>0', '\\Delta'],
+  ['\\Omega>0', '\\Omega'],
+  ['x_{1}>0', 'x_{1}'],
+  ['0<x', 'x'],
+  ['0\\le x', 'x'],
+  ['x\\,>0', 'x'],
+  ['\\text{Let }x>0', 'x'],
+  ['\\text{where }x>0', 'x'],
+  ['x>0\\text{ m}', 'x'],
+  ['0<x<5', 'x'],
+  ['5>x>0', 'x'],
+  ['(x>0)', 'x'],
+  ['x,y>0', 'x'],
+  ['y,x>0', 'x'],
+  ['y=3,x>0', 'x'],
+  ['x>0\\text{ and }y>0', 'x'],
+  ['x\\geqslant0', 'x'],
+  ['x\\gt0', 'x'],
+  ['x\\neq-2', 'x'],
+  ['x\\not=-2', 'x'],
+  ['x+2\\ne0', 'x'],
+  ['x+1>0', 'x'],
+  ['x\\in(0,5)', 'x'],
+  ['x>y,y>0', 'x'],
+  ['\\begin{cases}x>0\\\\y>0\\end{cases}', 'x'],
+  // A condition on what a function gives. The checker can't read it, so it can't rule it out.
+  ['f(x)>0', 'f'],
+];
+for (const [condition, letter] of positive) {
+  test(`counts ${condition} on the page`, () => {
+    const work = [[`${letter}^{2}=4`], [`${letter}=2`, [0]]];
+    assert.equal(onPage(work, 1), 'slip');
+    assert.equal(onPage([...work, [condition]], 1), 'unsure');
+    assert.equal(onPage([[condition], [work[0][0]], [work[1][0], [1]]], 2), 'unsure');
+  });
+}
+
+// The letter isn't in the step, or the condition doesn't explain it.
+const noExcuse = [
+  ['\\Delta>0', 'x'], ['0<y', 'x'], ['0<y<5', 'x'], ['\\text{Let }y>0', 'x'], ['y,z>0', 'x'], ['y\\ne0', 'x'],
+  // f(x) is positive, but x may be anything.
+  ['f(x)>0', 'x'],
+  // Another x, and only a label.
+  ['x_{2}>0', 'x_{1}'], ['n>0', 'x_{n}'], ['n>0', 'x_n'],
+  // This rules nothing out.
+  ['x\\in\\mathbb{R}', 'x'],
+];
+for (const [condition, letter] of noExcuse) {
+  test(`${condition} on the page does not hide a slip in ${letter}`, () => {
+    assert.equal(onPage([[condition], [`${letter}^{2}=4`], [`${letter}=2`, [1]]], 2), 'slip');
+  });
+}
+test('a condition hides nothing that it does not explain', () => {
+  for (const [condition] of positive.filter(([condition, letter]) => letter === 'x' && !condition.includes('\\in'))) {
+    assert.equal(onPage([[condition], ['2(x+3)'], ['=2x+3', [1]]], 2), 'slip', condition);
+  }
+});
+test('two conditions on a page count together', () => {
+  const work = [['\\sqrt{(x-3)^{2}(x-7)^{2}}'], ['=(x-3)(7-x)', [0]]];
+  assert.equal(onPage(work, 1), 'slip');
+  assert.equal(onPage([...work, ['x>3']], 1), 'slip');
+  assert.equal(onPage([...work, ['x<7']], 1), 'slip');
+  assert.equal(onPage([...work, ['x>3'], ['x<7']], 1), 'unsure');
+  assert.equal(onPage([...work, ['x>3,x<7']], 1), 'unsure');
+  // Here one of the two is enough, so each counts alone.
+  assert.equal(onPage([...work, ['x>3\\lor x<7']], 1), 'slip');
+});
+
+// The value of a, written in other ways than a=5.
+const values = [
+  '5=a', '2+3=a', 'b=3,a=5', 'a=5,b=3', 'a=5;b=3', 'b=3\\text{ and }a=5', 'b=a=5', '\\begin{cases}a=5\\\\b=3\\end{cases}', '\\begin{cases}b=3\\\\5=a\\end{cases}',
+  'a=\\pm5', 'a=\\pm2', 'a=2\\lor a=5', 'a=5\\text{ or }a=2', 'a=5,2', 'a\\approx5', '5\\approx a', 'a:=5', 'a=5\\text{ m}', '\\text{Let }b=3,a=5', '2a=10\\Rightarrow a=5', '(a=5)',
+];
+for (const value of values) {
+  test(`is quiet when ${value} is on the page`, () => {
+    assert.equal(onPage([['a^{2}+2a'], ['=a^{2}+3a', [0]]], 1), 'slip');
+    assert.equal(onPage([[value], ['a^{2}+2a'], ['=a^{2}+3a', [1]]], 2), 'unsure');
+    assert.equal(onPage([['a^{2}+2a'], ['=a^{2}+3a', [0]], [value]], 1), 'unsure');
+    assert.equal(onPage([[value], ['2(x+3)'], ['=2x+3', [1]]], 2), 'slip');
+  });
+}
+test('a value worked out elsewhere counts, however it is written', () => {
+  for (const value of values.filter((value) => value.includes('5') && value !== 'b=a=5')) {
+    const start = [['20=4a'], [value, [0]], ['a^{2}+2a']];
+    assert.equal(onPage([...start, ['=a^{2}+10', [2]]], 3), 'unsure', value);
+    assert.equal(onPage([...start, ['=a^{2}+3a+1', [2]]], 3), 'slip', value);
+  }
+});
+test('an equation to solve gives no value', () => {
+  for (const equation of ['x+6=2x', '9=x^{2}', '\\sqrt{x+2}=x', '10=y(y-3)', '\\begin{cases}x+y=5\\\\x-y=1\\end{cases}']) {
+    assert.equal(onPage([[equation], ['2(x+3)'], ['=2x+3', [1]]], 2), 'slip', equation);
+  }
+});
+
 test('on 2,000 made-up pages with definitions, the page format accepts every hint', () => {
   // The same pages every time, so that a failure can be repeated.
   let seed = 17;
@@ -1156,7 +1255,9 @@ test('on 2,000 made-up pages with definitions, the page format accepts every hin
     const count = pick([1, 1, 2, 3]);
     for (let n = 0; n < count; n++) {
       const name = `${pick(dressed)(pick(letters))}${pick(moreBelow)}${pick(after)}`;
-      lines.push([`${name}=${pick(['5', '5', '-2', 'x', '2x+1'])}`]);
+      const other = pick(['5', '5', '-2', 'x', '2x+1']);
+      const written = [`${name}=${other}`, `${name}=${other}`, `${other}=${name}`, `z=1,${name}=${other}`, `${name}\\approx${other}`, `${name}=\\pm${other}`, `0<${name}`, `\\text{Let }${name}>0`];
+      lines.push([pick(written)]);
     }
     const page = pageOf(lines);
     const answer = checkLine(page, page.lines[1].id);

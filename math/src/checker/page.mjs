@@ -1,5 +1,5 @@
 // Finds the step that ends at one line of a page, and checks it.
-import { definition, isContinued, isStatement, lettersUsed, mattersTo, tokens } from '../../../formats/latex.mjs';
+import { conditions, definitions, isContinued, isStatement, lettersUsed, mattersTo } from '../../../formats/latex.mjs';
 import { attempt, isOutOfSteps } from '../attempt.mjs';
 import { check, idMaker } from './check.mjs';
 import { readLine } from './line.mjs';
@@ -100,7 +100,7 @@ function stepTo(page, id) {
   // If a line of its own says a=5 and this step uses a, the writer may have put the 5 in.
   // validate.mjs refuses a hint for which this is so, with the same rule from latex.mjs.
   const letters = lettersUsed([...first, id].map(latexOf));
-  if (page.lines.some((other) => !other.follows.length && !all.includes(other.id) && defines(other, letters))) return null;
+  if (page.lines.some((other) => !other.follows.length && !all.includes(other.id) && valuesIn(other, letters).length > 0)) return null;
 
   const earlier = above.filter((name) => !first.includes(name) && isStatement(latexOf(name)));
   const assuming = [...new Set(above.flatMap((name) => lines.get(name).assuming ?? []))];
@@ -113,45 +113,78 @@ function stepTo(page, id) {
   };
 }
 
-/** Whether a line says what one of these letters is. For f(x)= or y_{1}=, that is the f or the y. */
-function defines(line, letters) {
+/** The values that a line gives to these letters. For f(x)= or y_{1}=, the letter is the f or the y. */
+function valuesIn(line, letters) {
   if (!line.reading) {
-    return false;
+    return [];
   }
-  const defined = definition(line.reading.latex);
-  return defined !== null && mattersTo(defined, letters);
+  return definitions(line.reading.latex).filter((one) => mattersTo(one, letters));
+}
+
+/** The conditions in a line that say something about these letters. */
+function conditionsIn(line, letters) {
+  return conditions(line.reading.latex).filter((one) => one.letters.some((letter) => mattersTo(letter, letters)));
 }
 
 /** The step again, each time with something else from the page counted in, and the verdicts that would excuse it. */
 function otherReadings(page, step) {
   const quotes = [...step.from, ...(step.earlier ?? []), ...(step.beside ?? []), step.to];
   const letters = lettersUsed([...step.from, step.to].map(({ latex }) => latex));
-  const others = page.lines.filter((line) => line.reading && isStatement(line.reading.latex) && !quotes.some((quote) => quote.line === line.id));
+  const others = page.lines.filter((line) => line.reading && !quotes.some((quote) => quote.line === line.id));
   const quote = (line) => ({ line: line.id, latex: line.reading.latex });
   const readings = [];
+  const withConditions = (line, list) => {
+    const more = list.map(({ latex }) => ({ line, latex }));
+    readings.push({ step: { ...step, earlier: [...(step.earlier ?? []), ...more] }, excuses: ['holds', 'unsure'] });
+  };
 
-  for (const line of others) {
-    const { latex } = line.reading;
-    // x>0 or x\ne0 rules numbers out, wherever it is written.
-    if (/^(?:[a-zA-Z]|\\[a-z]+)\s*(?:<|>|\\[lgn]eq?(?![a-zA-Z]))/.test(latex)) {
-      if (!mattersTo({ letter: tokens(latex)[0], isPlain: true }, letters)) {
-        continue;
-      }
-      readings.push({ step: { ...step, earlier: [...(step.earlier ?? []), quote(line)] }, excuses: ['holds', 'unsure'] });
-    } else if (defines(line, letters) && !isBelow(page, line, step.to.line)) {
-      // a=5, worked out somewhere else, may have been put in.
-      readings.push({ step: { ...step, from: [...step.from, quote(line)] }, excuses: ['holds'] });
+  // The letters as the checker tells them apart: x_{1} is not x_{2}.
+  const known = new Set();
+  for (const { latex } of [...step.from, step.to]) {
+    for (const letter of lettersOf(latex) ?? []) {
+      known.add(letter);
     }
+  }
+
+  // x>0 and x<5 on lines of their own are both given, so they also count together.
+  const given = [];
+  for (const line of others) {
+    // x>0 or x\ne0 rules numbers out, wherever it is written.
+    const ruled = conditionsIn(line, letters).filter(({ latex }) => sharesLetter(latex, known));
+    for (const condition of ruled) {
+      withConditions(line.id, [condition]);
+    }
+    const together = ruled.filter(({ isChoice }) => !isChoice);
+    if (line.follows.length === 0) {
+      given.push(...together);
+    } else if (together.length > 1) {
+      withConditions(line.id, together);
+    }
+    // a=5, worked out somewhere else, may have been put in.
+    if (!isBelow(page, line, step.to.line)) {
+      for (const { latex } of valuesIn(line, letters)) {
+        readings.push({ step: { ...step, from: [...step.from, { line: line.id, latex }] }, excuses: ['holds'] });
+      }
+    }
+  }
+  if (given.length > 1) {
+    withConditions('several', given);
   }
 
   // x=1 and x=-1 under x=0 are the other answers.
   const inStep = lettersOf(step.to.latex);
-  const below = others.filter((line) => isBelow(page, line, step.to.line)).map(quote).filter(({ latex }) => {
+  const below = others.filter((line) => isStatement(line.reading.latex) && isBelow(page, line, step.to.line)).map(quote).filter(({ latex }) => {
     const found = lettersOf(latex);
     return found?.size && [...found].every((letter) => inStep?.has(letter));
   });
   if (below.length) readings.push({ step: { ...step, beside: [...(step.beside ?? []), ...below] }, excuses: ['holds', 'unsure'] });
   return readings;
+}
+
+/** Whether a condition is about one of these letters. If it can't be read, it may be. */
+function sharesLetter(latex, known) {
+  const letters = lettersOf(latex);
+  return letters === null || [...letters].some((letter) => known.has(letter));
 }
 
 /** The letters in a line, or null if it can't be read. */
