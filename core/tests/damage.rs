@@ -1016,3 +1016,46 @@ fn an_added_page_is_read_back_before_it_counts() {
     }
     assert!(refused > 0, "some of this damage was met");
 }
+
+/// A row vanishes from the table after the page was opened, far from the row the edit writes.
+/// The indexes still list it, so only looking it up in the table shows that it is gone.
+#[test]
+fn a_row_that_vanished_far_away_stops_the_save() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let page = Page::blank("null", PAPER).unwrap();
+    library.new_notebook("Notes", None, None, std::slice::from_ref(&page)).unwrap();
+    let mut edits = vec![];
+    for _ in 0..2000 {
+        edits.push(new_ink());
+    }
+    assert!(send(&library, page.id(), &[edits]).is_empty());
+    assert_eq!(library.page(page.id()).unwrap().list(List::Items).len(), 2000);
+
+    // SQLite would remove the row from the indexes too, so they are hidden from it meanwhile.
+    let steps = [
+        "CREATE TABLE kept AS SELECT * FROM sqlite_schema WHERE tbl_name = 'entry';
+         DELETE FROM sqlite_schema WHERE name LIKE 'sqlite_autoindex_entry%';
+         UPDATE sqlite_schema SET sql = 'CREATE TABLE entry (page, list, place, id, body)'
+         WHERE name = 'entry'",
+        "DELETE FROM entry WHERE rowid = 1000",
+        "UPDATE sqlite_schema SET sql = (SELECT sql FROM kept WHERE type = 'table')
+         WHERE name = 'entry';
+         INSERT INTO sqlite_schema SELECT * FROM kept WHERE type = 'index';
+         DROP TABLE kept",
+    ];
+    for step in steps {
+        // Each connection reads the list of tables and indexes anew.
+        let db = Connection::open(folder.path().join("library.sqlite")).unwrap();
+        db.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_DEFENSIVE, false).unwrap();
+        db.pragma_update(None, "writable_schema", true).unwrap();
+        db.execute_batch(step).unwrap();
+    }
+
+    let handed_back = send(&library, page.id(), &[vec![new_ink()]]);
+    assert_eq!(handed_back.len(), 1);
+    assert!(matches!(handed_back[0].1, Error::Damaged(_)), "{:?}", handed_back[0].1);
+    let page = library.page(page.id()).unwrap();
+    assert!(page.damage().is_some());
+    assert_eq!(page.list(List::Items).len(), 1999);
+}

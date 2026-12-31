@@ -3,25 +3,24 @@
 //!
 //! When the disk damages the file, one rule keeps ink safe: a page that is known to be damaged
 //! is never written to. It opens with every entry that can be read, and every edit to it is
-//! handed back. To know about damage in time, a page is read whole and checked before the first
-//! edit to it after the library opens.
+//! handed back. To know about damage in time, a page is read whole before the first edit to it,
+//! unless it was opened already. Before a save counts, each page it wrote is checked again:
+//! every entry must still be found, and those stored near the changed ones are read whole.
 //!
 //! This is what that can't do:
 //!
-//! - A page is checked when it opens and before the first edit to it, not at every edit. If the
-//!   disk damages it after that, the next edit may not notice.
-//! - Pages share the blocks of the file. An edit to a healthy page can rearrange a block that
-//!   also holds a damaged page, and that can cost entries of either page. Once damage is known,
-//!   the page that was written is checked again before each save counts, which finds some of
-//!   this. The other pages in the block aren't checked.
-//! - Each block also says where it has free room. Reading a page doesn't show whether that is
-//!   right. If it's wrong, SQLite can write new ink over an old entry. Before the first save,
-//!   SQLite looks for this in the whole file, and if it finds any, each written page is checked
-//!   again as above. That finds most of these, not all.
+//! - Nothing checks the whole file, because that would make the first save wait. So damage is
+//!   only found on pages that are opened or changed.
+//! - If the disk damages a page after it was read, a save only notices what its check meets.
+//! - Pages share the blocks of the file, and SQLite trusts what a block says about its rows and
+//!   its free room. If that is wrong, an edit to a healthy page can cost entries of another
+//!   page, or stop that page from opening. Only the pages that were written are checked.
+//!   Adding, moving and deleting pages can do the same.
 //! - The page's own fields have no checksum, so a changed letter in them, such as in a color,
 //!   isn't noticed.
 //! - The shelf doesn't follow this rule. Moving, deleting or restoring a page changes that
-//!   page's own row, even if the page is damaged. It never changes the page's entries.
+//!   page's own row, even if the page is damaged. Adding or moving other pages can change its
+//!   place in the notebook. None of these edits the page's entries.
 //! - If the first block of the file is damaged, the library may not open at all. A page whose
 //!   own row can't be found doesn't open, and may look as if it doesn't exist.
 
