@@ -34,7 +34,7 @@ let badJobs = """
       busy: (milliseconds) => { busy(Number(milliseconds)); return `busy ${count}`; },
       break: () => { throw new Error('secretName is not a function at nibla-calculator.js:12'); },
       nothing: () => undefined,
-      hugeText: () => String('a'.repeat(2 ** 30).repeat(8).length),
+      hugeText: () => { let text = 'ab'; for (;;) { text += text; } },
       garbage: () => { let all = []; for (let i = 0; i < 1000000; i += 1) { all.push([i]); } return String(all.length); },
       deep: () => { const down = () => down() + 1; return String(down()); },
     };
@@ -59,7 +59,7 @@ final class JumpingClock: Sendable {
 }
 
 func assertThrows(
-    _ expected: MathError, file: StaticString = #filePath, line: UInt = #line, _ work: () async throws -> String
+    _ expected: MathError, file: StaticString = #filePath, line: UInt = #line, _ work: @Sendable () async throws -> String
 ) async {
     do {
         let answer = try await work()
