@@ -561,7 +561,21 @@ final class PenTouchesTests: XCTestCase {
     }
 
     @MainActor
-    func testAPalmThatSlidBeforeTheFingerLeavesNothing() async {
+    func testAPalmThatSlidALittleBeforeTheFingerLeavesNothing() async {
+        let page = PageOfNotes()
+        let hand = Hand(on: page)
+        hand.land(1, 300, 300, at: 0)
+        hand.move(1, 308, 300, at: 0.3)
+        let line = hand.draw(2, y: 50, at: 1)
+        hand.lift(1)
+        await hand.rest(until: 6)
+        assertInk(page, hand, [line])
+    }
+
+    /// A palm that slid 15 points looks just like a short finger line that is on the page, and
+    /// such a line must never vanish. So it leaves a mark.
+    @MainActor
+    func testAPalmThatSlidFartherIsKeptLikeALine() async {
         let page = PageOfNotes()
         let hand = Hand(on: page)
         hand.land(1, 300, 300, at: 0)
@@ -569,7 +583,7 @@ final class PenTouchesTests: XCTestCase {
         let line = hand.draw(2, y: 50, at: 1)
         hand.lift(1)
         await hand.rest(until: 6)
-        assertInk(page, hand, [line])
+        assertInk(page, hand, [line, [30_000, 31_500]])
     }
 
     /// The finger touches first and the palm follows before the finger has moved.
@@ -597,9 +611,9 @@ final class PenTouchesTests: XCTestCase {
         hand.move(1, 150, 50, at: 0.1)
         hand.land(2, 300, 300, at: 0.15)
         hand.move(1, 200, 50, at: 0.2)
-        hand.move(2, 320, 300, at: 0.25)
+        hand.move(2, 308, 300, at: 0.25)
         hand.lift(1)
-        hand.move(2, 350, 300, at: 0.3)
+        hand.move(2, 338, 300, at: 0.3)
         hand.lift(2)
         await hand.rest(until: 3)
         assertInk(page, hand, [[10_000, 15_000, 20_000]])
@@ -807,6 +821,196 @@ final class PenTouchesTests: XCTestCase {
             await hand.rest(until: 3)
             assertKept(page, hand, [line])
         }
+    }
+
+    // In the next ones a line is on the page, or is written in a small area, and must stay.
+
+    /// The palm lands first, and slides and lifts while the finger draws a short line.
+    @MainActor
+    func testAPalmThatSlidesFarDoesNotTakeAShortLineAway() async {
+        for (drawn, slid, more) in [(30.0, 62.0, 35.0), (39, 79, 40), (12, 100, 1)] {
+            await replay { hand, pass in
+                hand.land(1, 300, 300, at: 0)
+                await pass(0)
+                hand.land(2, 100, 50, at: 0.1)
+                var line: [[Int64]] = [[10_000, 5000]]
+                line += hand.slide(2, from: (100, 50), to: (100 + drawn, 50), at: 0.1, moves: 15)
+                await pass(0.16)
+                hand.slide(1, from: (300, 300), to: (300 + slid, 300), at: 0.2, moves: 20)
+                await pass(0.28)
+                XCTAssertTrue(places(hand.touches.liveInk.map(\.stroke)).contains(line), "it can still be seen")
+                hand.lift(1)
+                await pass(0.28)
+                XCTAssertTrue(places(hand.touches.liveInk.map(\.stroke)).contains(line), "it can still be seen")
+                line += hand.slide(2, from: (100 + drawn, 50), to: (100 + drawn + more, 50), at: 0.3, moves: 15)
+                hand.lift(2)
+                return line
+            }
+        }
+    }
+
+    /// The same, but the finger is there first.
+    @MainActor
+    func testAPalmThatLandsAndSlidesFarDoesNotTakeAShortLineAway() async {
+        await replay { hand, pass in
+            hand.land(1, 100, 50, at: 0)
+            var line: [[Int64]] = [[10_000, 5000]]
+            line += hand.slide(1, from: (100, 50), to: (135, 50), at: 0, moves: 20)
+            await pass(0.1)
+            hand.land(2, 300, 300, at: 0.1)
+            await pass(0.1)
+            hand.slide(2, from: (300, 300), to: (380, 300), at: 0.1, moves: 20)
+            await pass(0.2)
+            hand.lift(2)
+            await pass(0.2)
+            line += hand.slide(1, from: (135, 50), to: (173, 50), at: 0.2, moves: 20)
+            hand.lift(1)
+            return line
+        }
+    }
+
+    /// A finger lands, draws 15 points, draws 15 more and lifts. A palm lands, slides, slides
+    /// again and lifts. In all 70 orders of these the finger's line is kept.
+    @MainActor
+    func testNoOrderOfAFarSlidingPalmLosesAShortLine() async {
+        var orders = 0
+        for order in 0..<256 where order.nonzeroBitCount == 4 {
+            orders += 1
+            for slide in [20.0, 31, 50] {
+                let page = PageOfNotes()
+                let hand = Hand(on: page)
+                var (x, palm, time) = (100.0, 300.0, 0.0)
+                var (fingerSteps, palmSteps) = (0, 0)
+                var line: [[Int64]] = []
+                var length = 15.0
+                for bit in 0..<8 {
+                    time += 0.1
+                    if order >> bit & 1 == 1 {
+                        fingerSteps += 1
+                        if fingerSteps == 1 {
+                            hand.land(1, x, 50, at: time)
+                            line.append([10_000, 5000])
+                        } else if fingerSteps == 4 {
+                            hand.lift(1)
+                        } else {
+                            line += hand.slide(1, from: (x, 50), to: (x + length, 50), at: time, moves: 10)
+                            x += length
+                        }
+                    } else {
+                        palmSteps += 1
+                        if palmSteps == 1 {
+                            hand.land(2, palm, 300, at: time)
+                        } else if palmSteps == 4 {
+                            hand.lift(2)
+                            // The finger only waited while the palm did all this, as a palm
+                            // waits during a stroke. So it takes more than 40 points.
+                            if fingerSteps == 1 {
+                                length = 21
+                            }
+                        } else {
+                            hand.slide(2, from: (palm, 300), to: (palm + slide, 300), at: time, moves: 10)
+                            palm += slide
+                        }
+                    }
+                }
+                await hand.rest(until: 10)
+                assertKept(page, hand, [line], "order \(order), slide \(slide)")
+            }
+        }
+        XCTAssertEqual(orders, 70)
+    }
+
+    /// 300 points of ink, never more than 30 points across, by a finger that waited first.
+    @MainActor
+    func testWritingInASmallAreaIsKept() async {
+        for earlier in [0, 2] {
+            let page = PageOfNotes()
+            let hand = Hand(on: page)
+            var expected: [[[Int64]]] = []
+            hand.land(1, 100, 50, at: 0)
+            for number in 0..<earlier {
+                var stroke: [[Int64]] = []
+                for x in hand.draw(number + 10, y: 90, at: 0.1 + Double(number) * 0.3) {
+                    stroke.append([x, 9000])
+                }
+                expected.append(stroke)
+            }
+            hand.land(2, 300, 300, at: 0.9)
+            hand.lift(2)
+            var line: [[Int64]] = [[10_000, 5000]]
+            for leg in 0..<10 {
+                let (left, right) = ((100.0, 50.0 + Double(leg)), (130.0, 50.0 + Double(leg)))
+                let time = 1 + Double(leg) * 0.1
+                if leg % 2 == 0 {
+                    line += hand.slide(1, from: left, to: right, at: time, moves: 12)
+                } else {
+                    line += hand.slide(1, from: right, to: left, at: time, moves: 12)
+                }
+            }
+            hand.lift(1)
+            await hand.rest(until: 9)
+            assertKept(page, hand, expected + [line], "after \(earlier) strokes")
+        }
+    }
+
+    /// A palm trembles all the time, and that adds up to a very long path. It must not count.
+    @MainActor
+    func testAPalmThatTremblesForAMinuteLeavesNothing() async {
+        // It first lies there alone for this long, in seconds.
+        for alone in [0.0, 10, 50] {
+            var random = Dice(state: 7)
+            let page = PageOfNotes()
+            let hand = Hand(on: page)
+            var expected: [[Int64]] = []
+            var time = 0.0
+            hand.land(0, 300, 300, at: 0)
+            /// A sixtieth of a second, in which it moves by up to 2 points from its place.
+            func tremble() {
+                time += 1.0 / 60
+                let (x, y) = (Double(random.roll(41)) / 10 - 2, Double(random.roll(41)) / 10 - 2)
+                hand.move(0, 300 + x, 300 + y, at: time)
+            }
+            while time < alone {
+                tremble()
+            }
+            while time < 60 {
+                let id = expected.count + 1
+                let length = [100.0, 30, 12][id % 3]
+                hand.land(id, 100, 50, at: time)
+                var line: [Int64] = [10_000]
+                for step in 1...20 {
+                    tremble()
+                    let x = 100 + length * Double(step) / 20
+                    hand.move(id, x, 50, at: time)
+                    line.append(Int64((x * 100).rounded()))
+                }
+                hand.lift(id)
+                expected.append(line)
+                for _ in 0..<random.roll(30) {
+                    tremble()
+                }
+                hand.sender.perform(hand.touches.tick(at: time) + hand.touches.unsent())
+                await Task.yield()
+            }
+            hand.lift(0)
+            await hand.rest(until: 70)
+            XCTAssertGreaterThan(expected.count, 10)
+            assertInk(page, hand, expected)
+        }
+    }
+
+    /// One wrong reading of a very broad touch, with no other touch there.
+    @MainActor
+    func testABroadReadingDoesNotTakeALineAway() async {
+        let page = PageOfNotes()
+        let hand = Hand(on: page)
+        hand.land(1, 100, 50, at: 0)
+        hand.move(1, 120, 50, at: 0.1)
+        hand.move(1, 138, 50, at: 0.2, radius: 60)
+        hand.move(1, 140, 50, at: 0.3)
+        hand.lift(1)
+        await hand.rest(until: 3)
+        assertInk(page, hand, [[10_000, 12_000, 13_800, 14_000]])
     }
 
     /// The page goes away while a line is held back, and after it came back.
@@ -1048,6 +1252,10 @@ final class PenTouchesTests: XCTestCase {
             }
             var next = 0
             var open: [Int] = []
+            // Every second run also leaves the app at random moments. After that the strokes
+            // that are done take no more corrections, so those runs compare only the places.
+            let pauses = seed % 2 == 0
+            var given: [[[Int64]]] = []
             while next < strokes.count || !open.isEmpty {
                 var id = next
                 if !open.isEmpty, next == strokes.count || random.roll(4) > 0 {
@@ -1065,6 +1273,10 @@ final class PenTouchesTests: XCTestCase {
                     late.append(real)
                     var guess = real
                     guess.sample.pencil?.force = 0
+                    if id == given.count {
+                        given.append([])
+                    }
+                    given[id].append([Int64(real.sample.x * 100), Int64(real.sample.y * 100)])
                     if id == next {
                         hand.land(id, guess, pencil: true)
                         open.append(id)
@@ -1084,6 +1296,12 @@ final class PenTouchesTests: XCTestCase {
                     hand.sender.perform(hand.touches.tick(at: time))
                 case 2:
                     await hand.sender.finished()
+                case 3:
+                    if pauses {
+                        hand.sender.perform(hand.touches.pause())
+                        hand.sender.sendNow()
+                        XCTAssertEqual(places(page.saved), given, "seed \(seed)")
+                    }
                 default:
                     break
                 }
@@ -1100,24 +1318,30 @@ final class PenTouchesTests: XCTestCase {
                 }
                 written.append(points)
             }
-            XCTAssertEqual(written, expected, "seed \(seed)")
+            if pauses {
+                XCTAssertEqual(places(page.strokes), given, "seed \(seed)")
+            } else {
+                XCTAssertEqual(written, expected, "seed \(seed)")
+            }
             XCTAssertEqual(page.strokes, page.saved, "seed \(seed)")
             XCTAssertTrue(hand.touches.isIdle, "seed \(seed)")
         }
     }
 
-    /// Up to three palms land, move about by at most 28 points, turn broad and lift, at any
-    /// moment while a finger writes. Every finger line is kept whole, because it ends with 150
-    /// points that no palm lands or lifts in. Shorter ones can be lost, as `PenTouches` says.
+    /// Up to three palms land, slide by up to 100 points, turn broad and lift, at any moment
+    /// while a finger writes. A finger line must be kept whole if it could be seen with a
+    /// length of 10 points or more, or if it ends with 150 points in which no palm lands or
+    /// lifts. Others can be lost, as `PenTouches` says, but never a part of one.
     @MainActor
-    func testNoOrderOfPalmsLosesALongFingerLine() async {
+    func testNoOrderOfPalmsLosesAFingerLineThatCouldBeSeen() async {
+        var shortOnes = 0
         for seed in 1...300 {
             var random = Dice(state: UInt64(seed))
             let page = PageOfNotes()
             let hand = Hand(on: page)
             var palms: [(id: Int, x: Int, y: Int)] = []
             var nextPalm = 100
-            var expected: [[[Int64]]] = []
+            var lines: [(points: [[Int64]], mustStay: Bool)] = []
             var time = 0.0
             /// 0 lands a palm, 1 and 2 move one, 3 lifts one.
             func palm(_ kind: Int) {
@@ -1137,7 +1361,7 @@ final class PenTouchesTests: XCTestCase {
                     let one = palms[index]
                     if kind < 3 {
                         hand.move(
-                            one.id, Double(one.x + random.roll(21)), Double(one.y + random.roll(21)), at: time, radius: radius)
+                            one.id, Double(one.x + random.roll(81)), Double(one.y + random.roll(61)), at: time, radius: radius)
                     } else {
                         hand.lift(one.id)
                         palms.remove(at: index)
@@ -1170,6 +1394,13 @@ final class PenTouchesTests: XCTestCase {
                 var y = 100 + random.roll(200)
                 var line = [[Int64(x * 100), Int64(y * 100)]]
                 hand.land(finger, Double(x), Double(y), at: time)
+                var wasSeen = false
+                func look() {
+                    let far = hypot(Double(line[line.count - 1][0] - line[0][0]), Double(line[line.count - 1][1] - line[0][1]))
+                    if far >= 1000, places(hand.touches.liveInk.map(\.stroke)).contains(line) {
+                        wasSeen = true
+                    }
+                }
                 for _ in 0..<random.roll(25) {
                     time += Double(random.roll(20)) / 100
                     if random.roll(2) == 0 {
@@ -1179,10 +1410,12 @@ final class PenTouchesTests: XCTestCase {
                         y += random.roll(5)
                         hand.move(finger, Double(x), Double(y), at: time)
                         line.append([Int64(x * 100), Int64(y * 100)])
+                        look()
                     }
                     await somethingElse()
                 }
-                for step in 0..<30 {
+                let hasLongEnd = random.roll(2) == 0
+                for step in 0..<30 where hasLongEnd {
                     time += 0.01
                     x += 5
                     y += step % 2
@@ -1194,12 +1427,21 @@ final class PenTouchesTests: XCTestCase {
                     await somethingElse()
                 }
                 hand.lift(finger)
-                expected.append(line)
+                lines.append((line, wasSeen || hasLongEnd))
+                if wasSeen, !hasLongEnd {
+                    shortOnes += 1
+                }
             }
             hand.sender.perform(hand.touches.stop())
             await hand.sender.finished()
+            let written = places(page.strokes)
+            var expected: [[[Int64]]] = []
+            for line in lines where line.mustStay || written.contains(line.points) {
+                expected.append(line.points)
+            }
             assertKept(page, hand, expected, palmsFrom: 100_000, "seed \(seed)")
         }
+        XCTAssertGreaterThan(shortOnes, 300)
     }
 
     // MARK: With a real library
