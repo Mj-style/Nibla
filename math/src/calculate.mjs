@@ -9,7 +9,7 @@ import { evaluate } from './evaluate.mjs';
 import { write, writeMatrix } from './write.mjs';
 import { decimal } from './decimal.mjs';
 import { rowReduce } from './linear.mjs';
-import { highestPower, solvePolynomial, writeSolution } from './roots.mjs';
+import { highestPower, solvePolynomial, withoutForbidden, writeSolution } from './roots.mjs';
 import * as m from './matrix.mjs';
 import { refuseLargeProducts } from './squares.mjs';
 import { hasCalculus, needsCalculus, pickVariable, workOutLine } from './calculus/calculus.mjs';
@@ -46,6 +46,8 @@ class Assumptions {
   parts = [];
   conditions = [];
   add = (value) => this.parts.push(value.top);
+  /** Takes out the conditions that match, once something else has made sure of them. */
+  drop = (matches) => (this.parts = this.parts.filter((part) => !matches(part)));
   /** Remembers any other kind of condition, already written as LaTeX. */
   require = (condition) => this.conditions.push(condition);
   latex() {
@@ -238,7 +240,19 @@ function solve(parsed, variable, onLine) {
   const unknowns = wanted.filter((name) => !known.has(name));
   const givesUnknown = (part) => [...p.atoms(part)].some((atom) => unknowns.includes(atom));
 
-  if (equations.length === 1 && unknowns.length === 1 && !givesUnknown(equations[0].value.bottom) && !assumptions.parts.some(givesUnknown)) {
+  // With one unknown under a division, multiply out, solve, and drop what makes a bottom zero.
+  // No equation is left when it all cancels, as in x/x=1.
+  const isDivided = assumptions.parts.some(givesUnknown) || equations.some(({ value }) => givesUnknown(value.bottom));
+  if (unknowns.length === 1 && equations.length <= 1 && isDivided) {
+    let equation = { value: v.fromNumber(0), line: 0 };
+    if (equations.length) {
+      equation = equations[0];
+    }
+    onLine(equation.line);
+    return solveDivided(equation.value, unknowns[0], wanted, assumptions, givesUnknown);
+  }
+
+  if (equations.length === 1 && unknowns.length === 1 && !isDivided) {
     const { top } = equations[0].value;
     if (highestPower(top, unknowns[0]) > 1) {
       onLine(equations[0].line);
@@ -288,9 +302,36 @@ function solve(parsed, variable, onLine) {
   };
 }
 
+/**
+ * Solves value = 0 where the unknown is under a division, such as 2/x-4 = 0. The top of the
+ * value must be 0, and nothing that was divided by may be.
+ */
+function solveDivided(value, unknown, wanted, assumptions, givesUnknown) {
+  const about = { unknowns: wanted };
+  // It is 0 wherever it has a value at all, so only what was divided by is left out.
+  if (v.isZero(value)) {
+    return { outcome: 'infinite', latex: null, decimal: null, free: [unknown], ...about, assuming: assumptions.latex() };
+  }
+  const forbidden = assumptions.parts.filter(givesUnknown);
+  if (givesUnknown(value.bottom)) {
+    forbidden.push(value.bottom);
+  }
+  // From here on, the solutions themselves are kept clear of these.
+  assumptions.drop(givesUnknown);
+  const left = withoutForbidden(value.top, forbidden, unknown, assumptions.add);
+  if (left.degree > 0) {
+    return presentSolutions(left.polynomial, unknown, assumptions, left.isForbidden);
+  }
+  // The unknown is gone. What is left says 0 = something.
+  if (left.wasFree && p.hasLetters(left.polynomial)) {
+    throw new Problem('depends', 'only has a solution for some values of the other letters');
+  }
+  return { outcome: 'none', latex: null, decimal: null, free: [], ...about, assuming: assumptions.latex() };
+}
+
 /** Solves polynomial = 0, such as x^2-4=0, and writes the solutions as x=-2\lor x=2. */
-function presentSolutions(polynomial, unknown, assumptions) {
-  const solutions = solvePolynomial(polynomial, unknown, assumptions.add, assumptions.require);
+function presentSolutions(polynomial, unknown, assumptions, isForbidden) {
+  const solutions = solvePolynomial(polynomial, unknown, assumptions.add, assumptions.require, isForbidden);
   const about = { free: [], unknowns: [unknown], assuming: assumptions.latex() };
   // The equation may still have complex solutions, so the app shouldn't say that it has none at all.
   if (!solutions.length) {

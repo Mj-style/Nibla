@@ -39,8 +39,9 @@ const standIn = '~';
  * Each also gets a `decimal`, like the ones from decimal() in decimal.mjs, or null if it has none.
  *
  * `assume` is told about values that must not be 0, and `require` about other conditions, as LaTeX.
+ * `isForbidden` says whether a rounded decimal is a value that the unknown may not have.
  */
-export function solvePolynomial(polynomial, letter, assume, require) {
+export function solvePolynomial(polynomial, letter, assume, require, isForbidden = () => false) {
   const parts = coefficientsOf(polynomial, letter);
   const last = parts.at(-1);
   if (v.hasLetters(last)) {
@@ -53,7 +54,7 @@ export function solvePolynomial(polynomial, letter, assume, require) {
       throw new Problem('unsupported', 'a solution that failed its check');
     }
   }
-  tellApart(solutions);
+  tellApart(solutions, isForbidden);
   return inOrder(solutions);
 }
 
@@ -64,6 +65,162 @@ export function highestPower(polynomial, letter) {
     highest = Math.max(highest, Number(p.powerOf(m, letter).n));
   }
   return highest;
+}
+
+// ---- Unknowns under a division ----
+
+/**
+ * Takes every solution out of polynomial = 0 that makes one of the `forbidden` polynomials 0.
+ * Both sides are polynomials in the letter, and any other letters are fixed numbers.
+ *
+ * A solution of both is a solution of their greatest common divisor, so dividing that out until
+ * there is none left removes exactly the forbidden ones. Example: x^2-3x+2 = 0 with x-1 forbidden
+ * shares x-1, which leaves x-2 = 0.
+ *
+ * With other letters there may be a shared solution only for some of their values. The resultant
+ * is 0 exactly then, so `assume` is told about it: x-a = 0 with x-1 forbidden needs a-1 != 0.
+ *
+ * Gives back:
+ *   polynomial   what is left to solve
+ *   degree       its highest power of the letter
+ *   wasFree      whether the letter was already gone before anything was taken out
+ *   isForbidden  says whether a rounded decimal is a forbidden value
+ */
+export function withoutForbidden(polynomial, forbidden, letter, assume) {
+  const start = denseParts(polynomial, letter);
+  const bottoms = [];
+  for (const one of forbidden) {
+    bottoms.push(denseParts(one, letter));
+  }
+  const assumeLetters = (value) => {
+    if (v.hasLetters(value)) {
+      assume(value);
+    }
+  };
+  let parts = start;
+  for (const bottom of bottoms) {
+    let shared = sharedDivisor(parts, bottom);
+    // Dividing is only right while the number in front of the bottom isn't 0.
+    if (shared.length > 1) {
+      assumeLetters(bottom.at(-1));
+    }
+    while (shared.length > 1) {
+      parts = longDivision(parts, shared).quotient;
+      shared = sharedDivisor(parts, bottom);
+    }
+  }
+  const degree = parts.length - 1;
+  if (degree === 0 && start.length > 1) {
+    // Every solution was forbidden, unless the number in front is 0.
+    assumeLetters(parts[0]);
+  }
+  if (degree > 0) {
+    for (const bottom of bottoms) {
+      const hasOtherLetters = parts.some(v.hasLetters) || bottom.some(v.hasLetters);
+      if (hasOtherLetters) {
+        assumeLetters(resultant(parts, bottom));
+      }
+    }
+  }
+  return {
+    polynomial: joinParts(parts, letter),
+    degree,
+    wasFree: start.length === 1,
+    isForbidden: (latex) => {
+      const number = readDecimal(latex);
+      return bottoms.some((bottom) => v.isZero(valueAt(bottom, number)));
+    },
+  };
+}
+
+/** Like coefficientsOf, but stops a power that is too high before making room for it. */
+function denseParts(polynomial, letter) {
+  q.spend(highestPower(polynomial, letter) * polynomial.size);
+  return coefficientsOf(polynomial, letter);
+}
+
+/** a divided by b, both arrays of coefficients, lowest power first. An empty array is 0. */
+function longDivision(a, b) {
+  const left = [...a];
+  const quotient = [];
+  for (let shift = a.length - b.length; shift >= 0; shift--) {
+    q.spend(b.length);
+    const top = left[shift + b.length - 1];
+    let times = zero;
+    if (!v.isZero(top)) {
+      times = v.divide(top, b.at(-1), nothing);
+      for (let n = 0; n < b.length; n++) {
+        left[shift + n] = v.subtract(left[shift + n], v.multiply(times, b[n]));
+      }
+    }
+    quotient.unshift(times);
+  }
+  const remainder = left.slice(0, b.length - 1);
+  while (remainder.length && v.isZero(remainder.at(-1))) {
+    q.spend(1);
+    remainder.pop();
+  }
+  return { quotient, remainder };
+}
+
+/** The greatest common divisor, with 1 in front of its highest power. Euclid's method. */
+function sharedDivisor(a, b) {
+  while (b.length) {
+    [a, b] = [b, longDivision(a, b).remainder];
+  }
+  const divisor = [];
+  for (const part of a) {
+    divisor.push(v.divide(part, a.at(-1), nothing));
+  }
+  return divisor;
+}
+
+/**
+ * A value that is 0 exactly when a and b have a solution in common, while the numbers in front of
+ * their highest powers aren't 0. It is worked out along the steps of Euclid's method, and only
+ * whether it is 0 matters, so its sign is left alone.
+ */
+function resultant(a, b) {
+  const highest = (value, power) => v.power(value, q.rational(BigInt(power)), nothing);
+  if (b.length === 1) {
+    return highest(b[0], a.length - 1);
+  }
+  const { remainder } = longDivision(a, b);
+  if (!remainder.length) {
+    return zero;
+  }
+  return v.multiply(highest(b.at(-1), a.length - remainder.length), resultant(b, remainder));
+}
+
+/** The polynomial that has these coefficients, after multiplying away what is under them. */
+function joinParts(parts, letter) {
+  let sum = zero;
+  for (let n = parts.length - 1; n >= 0; n--) {
+    sum = v.add(v.multiply(sum, v.fromAtom(letter)), parts[n]);
+  }
+  return sum.top;
+}
+
+function valueAt(parts, at) {
+  let sum = zero;
+  for (let n = parts.length - 1; n >= 0; n--) {
+    sum = v.add(v.multiply(sum, at), parts[n]);
+  }
+  return sum;
+}
+
+/** The number that a decimal from fromFraction stands for, such as -1.5\cdot10^{20}. */
+function readDecimal(latex) {
+  const [, sign, whole, after = '', power = '0'] = latex.match(/^(-?)(\d+)(?:\.(\d+))?(?:\\cdot10\^\{(-?\d+)\})?$/);
+  const shift = Number(power) - after.length;
+  let n = BigInt(sign + whole + after);
+  let d = 1n;
+  if (shift > 0) {
+    n *= 10n ** BigInt(shift);
+  } else {
+    d = 10n ** BigInt(-shift);
+  }
+  return v.fromRational(q.rational(n, d));
 }
 
 /** The value in front of each power of the letter, lowest power first. */
@@ -686,18 +843,18 @@ const mostDigits = 40;
  * same. Those get more digits, one at a time, until they differ. If 40 digits aren't enough, exact
  * solutions get no decimal. A rounded solution is nothing but its decimal, so then there is no answer.
  */
-function tellApart(solutions) {
+function tellApart(solutions, isForbidden) {
   for (const solution of solutions) {
     solution.decimal = decimalOf(solution, fewestDigits);
   }
-  let alike = lookingAlike(solutions);
+  let alike = lookingAlike(solutions, isForbidden);
   for (let digits = fewestDigits + 1; digits <= mostDigits && alike.length; digits++) {
     for (const solution of alike) {
       if (!solution.decimal.exact) {
         solution.decimal = decimalOf(solution, digits);
       }
     }
-    alike = lookingAlike(solutions);
+    alike = lookingAlike(solutions, isForbidden);
   }
   for (const solution of alike) {
     if (solution.near) {
@@ -707,10 +864,15 @@ function tellApart(solutions) {
   }
 }
 
-/** The solutions whose decimal is also the decimal of another one. */
-function lookingAlike(solutions) {
+/** The solutions whose decimal is also the decimal of another one, or of a forbidden value. */
+function lookingAlike(solutions, isForbidden) {
   const alike = [];
   for (const solution of solutions) {
+    // An exact decimal is the solution itself, so only a rounded one can land on a forbidden value.
+    if (solution.decimal && !solution.decimal.exact && isForbidden(solution.decimal.latex)) {
+      alike.push(solution);
+      continue;
+    }
     for (const other of solutions) {
       if (solution !== other && solution.decimal && other.decimal && solution.decimal.latex === other.decimal.latex) {
         alike.push(solution);
