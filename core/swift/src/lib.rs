@@ -472,3 +472,100 @@ impl Library {
         self.0.restore_pages(&pages)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nibla_reader::{MadeBy, Stroke as Ink};
+
+    /// A reader with a bug that shows only when a line has two strokes.
+    struct Buggy;
+
+    impl nibla_reader::Reader for Buggy {
+        fn made_by(&self) -> MadeBy {
+            MadeBy { name: "buggy".into(), version: "1".into() }
+        }
+
+        fn read(&self, strokes: &[Ink]) -> Option<nibla_reader::Reading> {
+            if strokes.len() == 2 {
+                panic!("a made-up bug");
+            }
+            None
+        }
+    }
+
+    fn entry(points: &[i64]) -> Arc<Entry> {
+        let values = || Values(points.to_vec());
+        let points = Points {
+            x: values(),
+            y: values(),
+            t: Values((0..points.len() as i64).collect()),
+            force: None,
+            altitude: None,
+            azimuth: None,
+            roll: None,
+            width: None,
+        };
+        let stroke = Stroke {
+            id: Uuid::new_v4(),
+            tool: "pen".into(),
+            color: "#000000ff".into(),
+            width: 100,
+            dash: "solid".into(),
+            start: 0,
+            points,
+        };
+        Arc::new(Entry::from_stroke(stroke).unwrap())
+    }
+
+    #[test]
+    fn a_bug_in_the_reader_is_an_error_and_the_ink_is_still_saved() {
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path().to_str().unwrap();
+        let library = Library::open(folder).unwrap();
+        let size = r#"{"width":61200,"height":79200}"#;
+        let paper = r##"{"kind":"plain","color":"#ffffffff","pattern":"blank"}"##;
+        let page = Arc::new(Page::blank(size, paper).unwrap());
+        library.new_notebook("Test", None, None, vec![page.clone()]).unwrap();
+        let ink = entry(&[1, 2, 3]);
+        library.change(page.id(), vec![Change::Add { list: PageList::Items, entry: ink.clone(), place: Place::End }]);
+
+        let reader = LineReader(Box::new(Buggy));
+        assert_eq!(reader.read(vec![ink.clone(), entry(&[4])]), Err(ReaderError::Crashed));
+        assert_eq!(reader.read(vec![ink.clone()]), Ok(None)); // It can still be used.
+
+        library.save().unwrap();
+        drop(library);
+        let saved = Library::open(folder).unwrap().page(page.id()).unwrap().list(PageList::Items);
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].id(), ink.id());
+    }
+
+    #[test]
+    fn says_what_is_wrong_with_the_weights() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("weights");
+        let open = || LineReader::open(file.to_str().unwrap()).err().unwrap();
+        assert_eq!(open(), ReaderError::MissingWeights);
+        let header = r#"{"a":{"dtype":"F32","shape":[1],"data_offsets":[0,4]}}"#;
+        let whole = [&(header.len() as u64).to_le_bytes(), header.as_bytes(), &[0; 4]].concat();
+        // Empty, cut short, not a weights file, and one without the reader's tables.
+        for bytes in [&[][..], &whole[..20], &[0xff; 100], &whole] {
+            std::fs::write(&file, bytes).unwrap();
+            let error = open();
+            assert!(matches!(error, ReaderError::DamagedWeights(_)), "{error:?}");
+            assert!(describe_reader(error).starts_with("the handwriting reader's file is damaged: "));
+        }
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap(); // It's there, but it can't be read as a file.
+        assert!(matches!(open(), ReaderError::UnreadableWeights(_)));
+    }
+
+    #[test]
+    fn only_strokes_can_be_read() {
+        let text = r#"{"id":"00000000-0000-4000-8000-000000000001","kind":"text"}"#;
+        let reader = LineReader(Box::new(Buggy));
+        let error = reader.read(vec![Arc::new(Entry::parse(text).unwrap())]).unwrap_err();
+        assert!(matches!(error, ReaderError::NotAStroke(_)), "{error:?}");
+    }
+}
