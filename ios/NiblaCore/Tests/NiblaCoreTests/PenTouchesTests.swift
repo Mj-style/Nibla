@@ -119,6 +119,28 @@ private final class Hand {
         return xs
     }
 
+    /// Moves through these places at an even speed and lifts. Gives the points of the stroke.
+    /// `meanwhile` gets the part that is done, from 0 to 1, and the time.
+    func trace(
+        _ id: Int, _ shape: [Place], from start: Double, seconds: Double,
+        meanwhile: @MainActor (Double, Double) -> Void = { _, _ in }
+    ) -> [[Int64]] {
+        var points: [[Int64]] = []
+        for (step, place) in shape.enumerated() {
+            let part = Double(step) / Double(shape.count - 1)
+            let time = start + seconds * part
+            if step == 0 {
+                land(id, place.x, place.y, at: time)
+            } else {
+                move(id, place.x, place.y, at: time)
+            }
+            points.append([Int64((place.x * 100).rounded()), Int64((place.y * 100).rounded())])
+            meanwhile(part, time)
+        }
+        lift(id)
+        return points
+    }
+
     /// Lets the time pass, and waits until the page has everything.
     func rest(until time: Double) async {
         sender.perform(touches.tick(at: time))
@@ -135,6 +157,118 @@ private struct Dice {
         state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
         return Int((state >> 33) % UInt64(sides))
     }
+}
+
+/// A place on the page.
+private struct Place {
+    var x: Double
+    var y: Double
+}
+
+/// Small shapes as a finger draws them. Sizes are in screen points, and the first place is
+/// at about (100, 50).
+private enum Shape {
+    /// Walks along these corners in steps of 1.5 points, the way a finger reports them.
+    static func walk(_ corners: [Place]) -> [Place] {
+        var places = [corners[0]]
+        var now = corners[0]
+        for corner in corners.dropFirst() {
+            var left = hypot(corner.x - now.x, corner.y - now.y)
+            while left > 1.5 {
+                now.x += (corner.x - now.x) * 1.5 / left
+                now.y += (corner.y - now.y) * 1.5 / left
+                places.append(now)
+                left = hypot(corner.x - now.x, corner.y - now.y)
+            }
+        }
+        places.append(corners[corners.count - 1])
+        return places
+    }
+
+    /// An 8 that is 15 points high and 9 wide, started where its lines cross.
+    static var eight: [Place] {
+        var corners: [Place] = []
+        for step in 0...200 {
+            let turn = Double(step) / 200 * 2 * Double.pi
+            corners.append(Place(x: 100 - 4.5 * sin(2 * turn), y: 50 + 7.5 * sin(turn)))
+        }
+        return walk(corners)
+    }
+
+    /// A dot 14 points wide, filled from its middle.
+    static var filledDot: [Place] {
+        var corners: [Place] = []
+        for step in 0...400 {
+            let part = Double(step) / 400
+            let turn = part * 4 * 2 * Double.pi
+            corners.append(Place(x: 100 + 7 * part * cos(turn), y: 50 + 7 * part * sin(turn)))
+        }
+        return walk(corners)
+    }
+
+    static func circle(across: Double) -> [Place] {
+        var corners: [Place] = []
+        for step in 0...100 {
+            let turn = Double(step) / 100 * 2 * Double.pi
+            corners.append(Place(x: 100 + across / 2 * sin(turn), y: 50 - across / 2 * cos(turn)))
+        }
+        return walk(corners)
+    }
+
+    /// Two open loops, 14 points high.
+    static var three: [Place] {
+        var corners: [Place] = []
+        for loop in [50.0, 57] {
+            for step in 0...50 {
+                let turn = Double(step) / 50 * Double.pi
+                corners.append(Place(x: 100 + 4 * sin(turn), y: loop + 3.5 * (1 - cos(turn))))
+            }
+        }
+        return walk(corners)
+    }
+
+    /// With a flag, 12 points high.
+    static var one: [Place] {
+        walk([Place(x: 100, y: 53), Place(x: 103, y: 50), Place(x: 103, y: 62)])
+    }
+
+    /// To and fro, this wide, slowly going down. It can start in the middle.
+    static func zigzag(across: Double, legs: Int, fromMiddle: Bool = false) -> [Place] {
+        var corners = [Place(x: 100, y: 50)]
+        if fromMiddle {
+            corners[0].x += across / 2
+        }
+        for leg in 1...legs {
+            var x = 100.0
+            if leg % 2 == 1 {
+                x += across
+            }
+            corners.append(Place(x: x, y: 50 + 0.3 * Double(leg)))
+        }
+        return walk(corners)
+    }
+
+    /// The same drawing of the hand, on a page that is zoomed.
+    static func zoomed(_ places: [Place], _ zoom: Double) -> [Place] {
+        var smaller: [Place] = []
+        for place in places {
+            smaller.append(Place(x: 100 + (place.x - 100) / zoom, y: 50 + (place.y - 50) / zoom))
+        }
+        return smaller
+    }
+}
+
+/// The width or the height of these points, whichever is more, in points of the page.
+private func size(_ points: ArraySlice<[Int64]>) -> Double {
+    guard let first = points.first else { return 0 }
+    var (left, right, top, bottom) = (first[0], first[0], first[1], first[1])
+    for point in points {
+        left = min(left, point[0])
+        right = max(right, point[0])
+        top = min(top, point[1])
+        bottom = max(bottom, point[1])
+    }
+    return Double(max(right - left, bottom - top)) / 100
 }
 
 private func xs(_ strokes: [Stroke]) -> [[Int64]] {
@@ -514,6 +648,55 @@ final class PenTouchesTests: XCTestCase {
         assertInk(page, hand, [first, second])
     }
 
+    /// A pencil shows that whatever lies on the glass is a palm, also if it drew a long line.
+    @MainActor
+    func testALongFingerLineThatIsStillDrawnGoesWhenThePencilLands() async {
+        let page = PageOfNotes()
+        let hand = Hand(on: page)
+        hand.land(1, 100, 300, at: 0)
+        hand.slide(1, from: (100, 300), to: (180, 300), at: 0, moves: 20)
+        hand.sender.perform(hand.touches.unsent())
+        await hand.sender.finished()
+        XCTAssertEqual(page.saved.count, 1)
+        let line = hand.draw(2, y: 50, at: 0.2, pencil: true)
+        hand.move(1, 200, 300, at: 0.5)
+        hand.lift(1)
+        await hand.rest(until: 3)
+        assertInk(page, hand, [line])
+    }
+
+    /// Finger ink waits one second for a pencil, also if nothing called `tick` since.
+    @MainActor
+    func testShortFingerInkStaysIfThePencilLandsASecondLater() async {
+        for (wait, isInk) in [(0.8, false), (1.2, true)] {
+            let page = PageOfNotes()
+            let hand = Hand(on: page)
+            let short = hand.draw(1, y: 300, at: 0, length: 20)
+            let line = hand.draw(2, y: 50, at: 0.2 + wait, pencil: true)
+            await hand.rest(until: 5)
+            var expected = [line]
+            if isInk {
+                expected = [short, line]
+            }
+            assertInk(page, hand, expected)
+        }
+    }
+
+    /// It makes a long path, but never gets far from where it landed.
+    @MainActor
+    func testAPalmThatCreepsToAndFroBeforeThePencilLeavesNothing() async {
+        let page = PageOfNotes()
+        let hand = Hand(on: page)
+        hand.land(1, 300, 300, at: 0)
+        for step in 1...12 {
+            hand.move(1, 300 + 12 * Double(step % 2), 300, at: 0.1 * Double(step))
+        }
+        hand.lift(1)
+        let line = hand.draw(2, y: 50, at: 1.7, pencil: true)
+        await hand.rest(until: 5)
+        assertInk(page, hand, [line])
+    }
+
     // MARK: Finger mode
 
     @MainActor
@@ -536,12 +719,12 @@ final class PenTouchesTests: XCTestCase {
         hand.move(1, 302, 301, at: 0.3)
         hand.sender.perform(hand.touches.unsent())
         let first = hand.draw(2, y: 50, at: 1)
-        // It stays for the next stroke and for a decimal point, and slides along.
-        hand.move(1, 330, 301, at: 1.5)
+        // It stays for the next stroke and for a decimal point, and slides a little each time.
+        hand.move(1, 308, 301, at: 1.5)
         let second = hand.draw(3, y: 90, at: 2)
         hand.land(4, 7, 7, at: 3)
         hand.lift(4)
-        hand.move(1, 390, 301, at: 3.5)
+        hand.move(1, 314, 301, at: 3.5)
         hand.lift(1)
         await hand.rest(until: 6)
         assertInk(page, hand, [first, second, [700]])
@@ -554,7 +737,7 @@ final class PenTouchesTests: XCTestCase {
         hand.land(1, 300, 300, at: 0)
         hand.land(2, 7, 7, at: 1)
         hand.lift(2)
-        hand.move(1, 340, 300, at: 2)
+        hand.move(1, 308, 300, at: 2)
         hand.lift(1)
         await hand.rest(until: 6)
         assertInk(page, hand, [[700]])
@@ -640,15 +823,15 @@ final class PenTouchesTests: XCTestCase {
     }
 
     @MainActor
-    func testABroadTouchIsAPalmEvenIfItGrows() async {
+    func testABroadTouchIsAPalmUnlessItDrawsALine() async {
         let page = PageOfNotes()
         let hand = Hand(on: page)
         hand.land(1, 300, 300, at: 0, radius: 60)
-        hand.move(1, 400, 300, at: 0.1, radius: 60)
+        hand.move(1, 308, 300, at: 0.1, radius: 60)
         hand.lift(1)
         hand.land(2, 300, 300, at: 1, radius: 12)
         hand.move(2, 305, 300, at: 1.1, radius: 60)
-        hand.move(2, 400, 300, at: 1.2, radius: 60)
+        hand.move(2, 308, 300, at: 1.2, radius: 60)
         hand.lift(2)
         await hand.rest(until: 5)
         assertInk(page, hand, [])
@@ -657,8 +840,13 @@ final class PenTouchesTests: XCTestCase {
         hand.move(3, 200, 300, at: 6.1)
         hand.move(3, 210, 300, at: 6.2, radius: 60)
         hand.lift(3)
+        // One that is flat all the time writes too.
+        hand.land(4, 100, 400, at: 7, radius: 60)
+        hand.move(4, 106, 400, at: 7.1, radius: 60)
+        hand.move(4, 112, 400, at: 7.2, radius: 60)
+        hand.lift(4)
         await hand.rest(until: 9)
-        assertInk(page, hand, [[10_000, 20_000, 21_000]])
+        assertInk(page, hand, [[10_000, 20_000, 21_000], [10_000, 10_600, 11_200]])
     }
 
     /// On a slow device the end of one stroke can arrive after the start of the next.
@@ -890,7 +1078,6 @@ final class PenTouchesTests: XCTestCase {
                 var (x, palm, time) = (100.0, 300.0, 0.0)
                 var (fingerSteps, palmSteps) = (0, 0)
                 var line: [[Int64]] = []
-                var length = 15.0
                 for bit in 0..<8 {
                     time += 0.1
                     if order >> bit & 1 == 1 {
@@ -901,8 +1088,8 @@ final class PenTouchesTests: XCTestCase {
                         } else if fingerSteps == 4 {
                             hand.lift(1)
                         } else {
-                            line += hand.slide(1, from: (x, 50), to: (x + length, 50), at: time, moves: 10)
-                            x += length
+                            line += hand.slide(1, from: (x, 50), to: (x + 15, 50), at: time, moves: 10)
+                            x += 15
                         }
                     } else {
                         palmSteps += 1
@@ -910,11 +1097,6 @@ final class PenTouchesTests: XCTestCase {
                             hand.land(2, palm, 300, at: time)
                         } else if palmSteps == 4 {
                             hand.lift(2)
-                            // The finger only waited while the palm did all this, as a palm
-                            // waits during a stroke. So it takes more than 40 points.
-                            if fingerSteps == 1 {
-                                length = 21
-                            }
                         } else {
                             hand.slide(2, from: (palm, 300), to: (palm + slide, 300), at: time, moves: 10)
                             palm += slide
@@ -926,6 +1108,161 @@ final class PenTouchesTests: XCTestCase {
             }
         }
         XCTAssertEqual(orders, 70)
+    }
+
+    /// The palm rests there, and slides when the shape is nearly done.
+    @MainActor
+    func testASlidingPalmDoesNotTakeASmallShapeAway() async {
+        for shape in [Shape.eight, Shape.filledDot] {
+            await replay { hand, pass in
+                hand.land(9, 300, 300, at: 0)
+                await pass(0)
+                let line = hand.trace(1, shape, from: 1, seconds: 0.6) { part, time in
+                    if part >= 0.8 {
+                        hand.move(9, 300 + (part - 0.8) * 125, 300, at: time)
+                        let isSeen = hand.touches.liveInk.contains { $0.stroke.points.x.first == 10_000 }
+                        XCTAssertTrue(isSeen, "it can be seen")
+                    }
+                }
+                await pass(1.6)
+                hand.lift(9)
+                return line
+            }
+        }
+    }
+
+    /// Every shape here is 10 screen points or more wide or high, so it stays, however long it
+    /// took, and also if a palm slides beside it.
+    @MainActor
+    func testSmallShapesAreKeptAtAnyZoom() async {
+        let shapes = [
+            "eight": Shape.eight, "filled dot": Shape.filledDot, "one": Shape.one, "three": Shape.three,
+            "circle of 12": Shape.circle(across: 12), "circle of 16": Shape.circle(across: 16),
+            "zigzag": Shape.zigzag(across: 30, legs: 5),
+        ]
+        for (name, shape) in shapes {
+            for zoom in [0.5, 1, 3] {
+                for seconds in [0.6, 1.0, 3.0] {
+                    for hasPalm in [false, true] {
+                        let page = PageOfNotes()
+                        let hand = Hand(on: page)
+                        hand.touches.scale = zoom
+                        if hasPalm {
+                            hand.land(9, 300, 300, at: 0)
+                        }
+                        let line = hand.trace(1, Shape.zoomed(shape, zoom), from: 1, seconds: seconds) { part, time in
+                            if hasPalm, part >= 0.8 {
+                                hand.move(9, 300 + (part - 0.8) * 125 / zoom, 300, at: time)
+                            }
+                        }
+                        hand.lift(9)
+                        await hand.rest(until: 9)
+                        assertKept(page, hand, [line], "\(name), zoom \(zoom), \(seconds) s, palm \(hasPalm)")
+                    }
+                }
+            }
+        }
+    }
+
+    /// The limit is 10 screen points. Below it a quick mark is a dot, and a slow one is a
+    /// finger that rests.
+    @MainActor
+    func testASlowMarkStaysFromTenPointsOn() async {
+        for zoom in [0.5, 1, 3] {
+            for (across, seconds, isInk) in [(9.0, 0.5, true), (9, 1.5, false), (11, 0.5, true), (11, 1.5, true)] {
+                for fromMiddle in [false, true] {
+                    let page = PageOfNotes()
+                    let hand = Hand(on: page)
+                    hand.touches.scale = zoom
+                    let shape = Shape.zigzag(across: across, legs: 3, fromMiddle: fromMiddle)
+                    let line = hand.trace(1, Shape.zoomed(shape, zoom), from: 1, seconds: seconds)
+                    await hand.rest(until: 9)
+                    var expected: [[[Int64]]] = []
+                    if isInk {
+                        expected.append(line)
+                    }
+                    assertKept(page, hand, expected, "\(across) points in \(seconds) s, zoom \(zoom), \(fromMiddle)")
+                }
+            }
+        }
+    }
+
+    /// The finger waits, a palm taps, and then the finger writes about 140 points of ink in
+    /// an area 15 points wide. The second tap comes 0.2 seconds after the first.
+    @MainActor
+    func testSmallWritingAfterAPalmTapIsKept() async {
+        for taps in [1, 2] {
+            await replay { hand, pass in
+                hand.land(1, 100, 50, at: 0)
+                await pass(0)
+                for tap in 0..<taps {
+                    let time = 0.9 + Double(tap) * 0.2
+                    hand.land(20 + tap, 300, 300, at: time)
+                    await pass(time)
+                    hand.lift(20 + tap)
+                    await pass(time)
+                }
+                var line: [[Int64]] = [[10_000, 5000]]
+                var time = 1.2
+                for place in Shape.zigzag(across: 15, legs: 9).dropFirst() {
+                    time += 0.01
+                    hand.move(1, place.x, place.y, at: time)
+                    line.append([Int64((place.x * 100).rounded()), Int64((place.y * 100).rounded())])
+                }
+                await pass(time)
+                hand.lift(1)
+                return line
+            }
+        }
+    }
+
+    /// After a touch that landed later has lifted, a waiting finger's drawing is measured from
+    /// there. This is the one way to lose a drawing of 10 points or more to another touch.
+    @MainActor
+    func testAWaitingFingerIsMeasuredAgainAfterATap() async {
+        for (after, isInk) in [(9.0, false), (11, true)] {
+            let page = PageOfNotes()
+            let hand = Hand(on: page)
+            hand.land(1, 100, 50, at: 0)
+            var line: [[Int64]] = [[10_000, 5000]]
+            line += hand.slide(1, from: (100, 50), to: (109, 50), at: 0.1, moves: 6)
+            hand.land(2, 300, 300, at: 0.9)
+            hand.lift(2)
+            line += hand.slide(1, from: (109, 50), to: (109 + after, 50), at: 1, moves: 6)
+            hand.lift(1)
+            await hand.rest(until: 9)
+            var expected: [[[Int64]]] = []
+            if isInk {
+                expected.append(line)
+            }
+            assertKept(page, hand, expected, "\(after) points after the tap")
+        }
+    }
+
+    /// Neither of them landed later, so the finger is measured from where it landed.
+    @MainActor
+    func testTwoTouchesThatLandAtTheSameTimeLoseNothing() async {
+        for fingerIsFirst in [true, false] {
+            await replay { hand, pass in
+                if fingerIsFirst {
+                    hand.land(1, 100, 50, at: 0)
+                    hand.land(2, 300, 300, at: 0)
+                } else {
+                    hand.land(2, 300, 300, at: 0)
+                    hand.land(1, 100, 50, at: 0)
+                }
+                await pass(0)
+                var line: [[Int64]] = [[10_000, 5000]]
+                line += hand.slide(1, from: (100, 50), to: (106, 50), at: 0.1, moves: 4)
+                hand.slide(2, from: (300, 300), to: (312, 300), at: 0.2, moves: 6)
+                await pass(0.3)
+                hand.lift(2)
+                await pass(0.3)
+                line += hand.slide(1, from: (106, 50), to: (113, 50), at: 0.4, moves: 4)
+                hand.lift(1)
+                return line
+            }
+        }
     }
 
     /// 300 points of ink, never more than 30 points across, by a finger that waited first.
@@ -961,7 +1298,7 @@ final class PenTouchesTests: XCTestCase {
         }
     }
 
-    /// A palm trembles all the time, and that adds up to a very long path. It must not count.
+    /// A palm trembles all the time. That makes a long path, but a small drawing.
     @MainActor
     func testAPalmThatTremblesForAMinuteLeavesNothing() async {
         // It first lies there alone for this long, in seconds.
@@ -972,10 +1309,10 @@ final class PenTouchesTests: XCTestCase {
             var expected: [[Int64]] = []
             var time = 0.0
             hand.land(0, 300, 300, at: 0)
-            /// A sixtieth of a second, in which it moves by up to 2 points from its place.
+            /// A sixtieth of a second, in which it moves by up to 3 points from its place.
             func tremble() {
                 time += 1.0 / 60
-                let (x, y) = (Double(random.roll(41)) / 10 - 2, Double(random.roll(41)) / 10 - 2)
+                let (x, y) = (Double(random.roll(61)) / 10 - 3, Double(random.roll(61)) / 10 - 3)
                 hand.move(0, 300 + x, 300 + y, at: time)
             }
             while time < alone {
@@ -1339,12 +1676,13 @@ final class PenTouchesTests: XCTestCase {
     }
 
     /// Up to three palms land, slide by up to 100 points, turn broad and lift, at any moment
-    /// while a finger writes. A finger line must be kept whole if it could be seen with a
-    /// length of 10 points or more, or if it ends with 150 points in which no palm lands or
-    /// lifts. Others can be lost, as `PenTouches` says, but never a part of one.
+    /// while a finger draws a line or a small shape. The drawing must be kept whole if it is 10
+    /// points or more wide or high, counted from where the finger was when a palm that had
+    /// landed after it last lifted. It must also be kept if it could be seen at that size.
+    /// Others can be lost, as `PenTouches` says, but never a part of one.
     @MainActor
-    func testNoOrderOfPalmsLosesAFingerLineThatCouldBeSeen() async {
-        var shortOnes = 0
+    func testNoOrderOfPalmsLosesAFingerDrawingOfTenPoints() async {
+        var smallOnes = 0
         for seed in 1...300 {
             var random = Dice(state: UInt64(seed))
             let page = PageOfNotes()
@@ -1352,6 +1690,10 @@ final class PenTouchesTests: XCTestCase {
             var palms: [(id: Int, x: Int, y: Int)] = []
             var nextPalm = 100
             var lines: [(points: [[Int64]], mustStay: Bool)] = []
+            var line: [[Int64]] = []
+            // Palms from this number on landed after the finger.
+            var firstLaterPalm = 0
+            var measuredFrom = 0
             var time = 0.0
             /// 0 lands a palm, 1 and 2 move one, 3 lifts one.
             func palm(_ kind: Int) {
@@ -1375,6 +1717,9 @@ final class PenTouchesTests: XCTestCase {
                     } else {
                         hand.lift(one.id)
                         palms.remove(at: index)
+                        if one.id >= firstLaterPalm, !line.isEmpty {
+                            measuredFrom = line.count - 1
+                        }
                     }
                 }
             }
@@ -1394,6 +1739,7 @@ final class PenTouchesTests: XCTestCase {
                 }
             }
             for finger in 0..<6 {
+                line = []
                 time += Double(random.roll(60)) / 100
                 for _ in 0..<random.roll(8) {
                     time += 0.05
@@ -1402,25 +1748,40 @@ final class PenTouchesTests: XCTestCase {
                 }
                 var x = 100 + random.roll(200)
                 var y = 100 + random.roll(200)
-                var line = [[Int64(x * 100), Int64(y * 100)]]
+                let (left, top) = (x - 7, y - 7)
+                let isSmall = random.roll(2) == 0
+                line = [[Int64(x * 100), Int64(y * 100)]]
+                measuredFrom = 0
+                firstLaterPalm = nextPalm
                 hand.land(finger, Double(x), Double(y), at: time)
-                var wasSeen = false
-                func look() {
-                    let far = hypot(Double(line[line.count - 1][0] - line[0][0]), Double(line[line.count - 1][1] - line[0][1]))
-                    if far >= 1000, places(hand.touches.liveInk.map(\.stroke)).contains(line) {
-                        wasSeen = true
-                    }
+                var mustStay = false
+                var moves = 25
+                if isSmall {
+                    moves = 60
                 }
-                for _ in 0..<random.roll(25) {
+                for _ in 0..<random.roll(moves) {
                     time += Double(random.roll(20)) / 100
                     if random.roll(2) == 0 {
                         palm(random.roll(4))
                     } else {
-                        x += random.roll(9)
-                        y += random.roll(5)
-                        hand.move(finger, Double(x), Double(y), at: time)
+                        if isSmall {
+                            x = min(max(x + random.roll(9) - 4, left), left + 14)
+                            y = min(max(y + random.roll(9) - 4, top), top + 14)
+                        } else {
+                            x += random.roll(9)
+                            y += random.roll(5)
+                        }
+                        var radius = 15.0
+                        if random.roll(12) == 0 {
+                            radius = 60
+                        }
+                        hand.move(finger, Double(x), Double(y), at: time, radius: radius)
                         line.append([Int64(x * 100), Int64(y * 100)])
-                        look()
+                        if size(line[measuredFrom...]) >= 10 {
+                            mustStay = true
+                        } else if size(line[...]) >= 10, places(hand.touches.liveInk.map(\.stroke)).contains(line) {
+                            mustStay = true
+                        }
                     }
                     await somethingElse()
                 }
@@ -1437,9 +1798,9 @@ final class PenTouchesTests: XCTestCase {
                     await somethingElse()
                 }
                 hand.lift(finger)
-                lines.append((line, wasSeen || hasLongEnd))
-                if wasSeen, !hasLongEnd {
-                    shortOnes += 1
+                lines.append((line, mustStay || hasLongEnd))
+                if mustStay, isSmall, !hasLongEnd {
+                    smallOnes += 1
                 }
             }
             hand.sender.perform(hand.touches.stop())
@@ -1451,7 +1812,7 @@ final class PenTouchesTests: XCTestCase {
             }
             assertKept(page, hand, expected, palmsFrom: 100_000, "seed \(seed)")
         }
-        XCTAssertGreaterThan(shortOnes, 300)
+        XCTAssertGreaterThan(smallOnes, 100)
     }
 
     // MARK: With a real library
