@@ -24,7 +24,6 @@ func known(_ name: String) throws -> [Known] {
 /// Small jobs that go wrong on purpose. `count` shows how many calls this context has had.
 let badJobs = """
     let count = 0;
-    const kept = [];
     const busy = (milliseconds) => {
       const end = Date.now() + milliseconds;
       while (Date.now() < end) {}
