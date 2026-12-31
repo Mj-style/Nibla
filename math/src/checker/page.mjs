@@ -2,10 +2,12 @@
 import { conditions, definitions, insideRootsAndLogs, isContinued, isStatement, lettersUsed, mattersTo, numbersIn, remarks } from '../../../formats/latex.mjs';
 import { attempt, isOutOfSteps } from '../attempt.mjs';
 import { check, idMaker } from './check.mjs';
-import { isEquation, readLine } from './line.mjs';
-import { workOut } from './numbers.mjs';
-import { orderOf, solutions } from './points.mjs';
+import { allNodes, readLine } from './line.mjs';
+import { toNumber, valueOf, workOut } from './numbers.mjs';
+import { fraction, orderOf, solutions } from './points.mjs';
 import { usesEquation } from './quiet.mjs';
+import { rootsOf } from './solve.mjs';
+import * as v from '../value.mjs';
 
 const unsure = { verdict: 'unsure' };
 // All the other readings of a page share this much work, which is about a second. A page can have many lines
@@ -49,7 +51,7 @@ function mayBeExcused(page, step, { onError, explainSteps = mostToExplain } = {}
     if (usesOtherLine(page, step)) {
       return true;
     }
-    for (const { step: other, excuses } of otherReadings(page, step)) {
+    for (const { step: other, excuses } of otherReadings(page, step, readingOptions)) {
       // Explaining is most of the work, and here only the verdict counts.
       let steps = 0;
       if (needsExplaining(other)) {
@@ -192,7 +194,7 @@ function conditionsIn(line, letters) {
 }
 
 /** The step again, each time with something else from the page counted in, and the verdicts that would excuse it. */
-function otherReadings(page, step) {
+function otherReadings(page, step, options) {
   const quotes = [...step.from, ...(step.earlier ?? []), ...(step.beside ?? []), step.to];
   const letters = lettersUsed([...step.from, step.to].map(({ latex }) => latex));
   const others = page.lines.filter((line) => line.reading && !quotes.some((quote) => quote.line === line.id));
@@ -211,21 +213,22 @@ function otherReadings(page, step) {
     }
   }
 
-  const answers = answersOf(step);
   // x>0 and x<5 on lines of their own are both given, so they also count together.
   const given = [];
   for (const line of others) {
     // x>0 or x\ne0 rules numbers out, wherever it is written.
-    const ruled = conditionsIn(line, letters).filter(({ latex }) => sharesLetter(latex, known));
+    const ruled = conditionsIn(line, letters)
+      .filter(({ latex, isKind }) => !isKind || rulesOutAnswer(latex, step, options))
+      .flatMap((condition) => aboutStep(condition.latex, known).map((latex) => ({ ...condition, latex })));
+    for (const condition of ruled) {
+      withConditions(line.id, [condition]);
+    }
     const strict = ruled.filter(({ isChoice }) => !isChoice);
-    if (!leavesNothing(strict, answers)) {
-      for (const condition of ruled) {
-        withConditions(line.id, [condition]);
-      }
-      if (line.follows.length === 0) {
-        given.push(...strict);
-      } else if (strict.length > 1) {
-        withConditions(line.id, strict);
+    if (line.follows.length === 0) {
+      given.push(...strict);
+    } else {
+      for (const group of groupsThatFit(strict)) {
+        withConditions(line.id, group);
       }
     }
     // a=5, worked out somewhere else, may have been put in.
@@ -235,8 +238,8 @@ function otherReadings(page, step) {
       }
     }
   }
-  if (given.length > 1) {
-    withConditions('several', given);
+  for (const group of groupsThatFit(given)) {
+    withConditions('several', group);
   }
 
   // x=1 and x=-1 under x=0 are the other answers.
@@ -247,6 +250,39 @@ function otherReadings(page, step) {
   });
   if (below.length) readings.push({ step: { ...step, beside: [...(step.beside ?? []), ...below] }, excuses: ['holds', 'unsure'] });
   return readings;
+}
+
+/**
+ * Whether n\in\mathbb{Z} may be why an answer is missing, as n=-1/2 is after 2n^2-5n-3=0. It never makes a wrong line
+ * right. With several letters nobody can tell, so then it may.
+ */
+function rulesOutAnswer(condition, step, options) {
+  if (isContinued(step.to.latex)) {
+    return false;
+  }
+  if (step.from.length > 1 || lettersOf(step.to.latex)?.size !== 1) {
+    return true;
+  }
+  if (!leavesOutAnswers(step, options)) {
+    return false;
+  }
+  const lines = step.from.map(({ latex }) => attempt(() => readLine(latex)));
+  const { found, complete } = attempt(() => solutions(lines, orderOf(lines)));
+  if (!complete) {
+    return true;
+  }
+  const [letter] = lettersOf(step.to.latex);
+  return found.some(({ known }) => {
+    const value = known.get(letter) && v.asRational(known.get(letter));
+    if (!value) {
+      return true;
+    }
+    if (condition.includes('Q')) {
+      return false;
+    }
+    // People disagree about whether 0 is in \mathbb{N}.
+    return value.d !== 1n || (condition.includes('N') && value.n <= 0n);
+  });
 }
 
 /** Whether x^2=x+1 or a+b=5, written somewhere else on the page, was put in. */
@@ -266,32 +302,107 @@ function usesOtherLine(page, step) {
   return false;
 }
 
-/** Every answer of the line before, if it is an equation with one letter that can be solved. Otherwise an empty list. */
-function answersOf({ from }) {
-  const lines = from.map(({ latex }) => attempt(() => readLine(latex)));
-  if (lines.length > 1 || lines[0].letters?.size !== 1 || !isEquation(lines[0])) {
+// Trying more combinations of numbers than this would take too long.
+const mostCombinations = 300;
+/**
+ * The conditions that can count together, as groups of two or more. With x>0, x<5 and x<0 on a page, some number
+ * meets the first two and some number the last two, but no number meets all three: that is another problem, or
+ * another case. Only numbers between the edges count, so x\ge0 and x\le0 are two cases, not x=0.
+ */
+function groupsThatFit(list) {
+  // A condition that can't be read already excuses the step alone.
+  const all = list.map(({ latex }) => ({ latex, line: attempt(() => readLine(latex)) })).filter(({ line }) => line.relations);
+  if (all.length < 2) {
     return [];
   }
-  const { found, complete } = attempt(() => solutions(lines, orderOf(lines)));
-  if (!complete) {
-    return [];
+  const letters = orderOf(all.map(({ line }) => line));
+  const numbers = new Map(letters.map((letter) => [letter, numbersBetweenEdges(all.map(({ line }) => line), letter)]));
+  let points = [new Map()];
+  for (const [letter, values] of numbers) {
+    points = points.flatMap((point) => values.map((value) => new Map([...point, [letter, value]])));
+    // Nobody knows which ones fit, so they all count.
+    if (points.length > mostCombinations) {
+      return [all];
+    }
   }
-  return found.map(({ known }) => known);
+  const met = points.map((point) => new Set(all.filter(({ line }) => attempt(() => workOut(line, point))?.true === true)));
+  // These numbers may have missed where such a condition is true, so it goes with every group.
+  const neverMet = all.filter((one) => !met.some((group) => group.has(one)));
+  const groups = [];
+  for (const group of met.sort((a, b) => b.size - a.size)) {
+    const isInside = groups.some((bigger) => [...group].every((one) => bigger.has(one)));
+    if (!isInside) {
+      groups.push(group);
+    }
+  }
+  return groups.map((group) => [...group, ...neverMet]).filter((group) => group.length > 1);
 }
 
-/** Whether the conditions in a line rule out every answer, as x>0 does beside x+7=3. Then they belong to another problem. */
-function leavesNothing(list, answers) {
-  if (answers.length === 0) {
-    return false;
+/** Numbers between and beyond the places where a condition on one letter changes. */
+function numbersBetweenEdges(lines, letter) {
+  const edges = new Set();
+  // For x>y, both letters need the same choice of numbers.
+  const isCompared = lines.some((line) => line.letters.size > 1);
+  for (const line of lines) {
+    for (const { sides } of line.relations) {
+      for (let i = 1; i < sides.length; i += 1) {
+        const [a, b] = [sides[i - 1], sides[i]].map((side) => side && valueOf(side));
+        if (!a || !b) {
+          continue;
+        }
+        const [name] = line.letters;
+        if (line.letters.size === 1 && (isCompared || name === letter)) {
+          for (const root of rootsOf(v.subtract(a, b).top, name).roots) {
+            edges.add(toNumber(root));
+          }
+        }
+      }
+    }
   }
-  const lines = list.map(({ latex }) => attempt(() => readLine(latex))).filter(({ relations }) => relations);
-  return answers.every((known) => lines.some((line) => attempt(() => workOut(line, known))?.true === false));
+  const sorted = [...edges].filter(Number.isFinite).sort((a, b) => a - b);
+  if (sorted.length === 0) {
+    sorted.push(0);
+  }
+  const found = [sorted[0] - 1, sorted.at(-1) + 1];
+  if (isCompared) {
+    found.push(sorted[0] - 2, sorted.at(-1) + 2);
+  }
+  for (let i = 1; i < sorted.length; i += 1) {
+    const gap = sorted[i] - sorted[i - 1];
+    found.push(sorted[i - 1] + gap / 2);
+    if (isCompared) {
+      found.push(sorted[i - 1] + gap / 4);
+    }
+  }
+  return found.map((number) => fraction(Math.round(number * 2 ** 20), 2 ** 20));
 }
 
-/** Whether a condition is about one of these letters. If it can't be read, it may be. */
-function sharesLetter(latex, known) {
-  const letters = lettersOf(latex);
-  return letters === null || [...letters].some((letter) => known.has(letter));
+/**
+ * A condition, written with the letters of the step. For a step with x_{1} and x_{2}, x>0 says something about both.
+ * An empty list if it is about other letters. If it can't be read, it may be about these.
+ */
+function aboutStep(latex, known) {
+  const line = attempt(() => readLine(latex));
+  if (!line.letters) {
+    return [latex];
+  }
+  const found = [];
+  if ([...line.letters].some((letter) => known.has(letter))) {
+    found.push(latex);
+  }
+  const labels = new Set([...known].filter((letter) => letter.includes('_')).map((letter) => letter.slice(letter.indexOf('_'))));
+  for (const label of labels) {
+    let written = latex;
+    // From the back, so that the places further to the front stay right.
+    const places = allNodes(line).filter(({ type, name }) => type === 'letter' && known.has(name + label)).sort((a, b) => b.at[0] - a.at[0]);
+    for (const { name, at } of places) {
+      written = `${written.slice(0, at[0])}${name}${label}${written.slice(at[1])}`;
+    }
+    if (written !== latex) {
+      found.push(written);
+    }
+  }
+  return found;
 }
 
 /** The letters in a line, or null if it can't be read. */

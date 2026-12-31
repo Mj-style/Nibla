@@ -11,7 +11,7 @@ import { allNodes, isEquation, isInequality, lastSide, lettersOfAll, nodes, side
 import { toNumber, valueOf, workOut } from './numbers.mjs';
 import { rootsOf, solve } from './solve.mjs';
 
-const fraction = (n, d) => v.fromRational(q.rational(BigInt(n), BigInt(d)));
+export const fraction = (n, d) => v.fromRational(q.rational(BigInt(n), BigInt(d)));
 
 // What to try for letters that can be anything: small, below 1, negative, mixed and big numbers.
 // Together they show whether a step is right in some part of the number line.
@@ -159,9 +159,9 @@ function rowsForSigns(work, letters) {
     return [];
   }
   const found = [];
-  // Far enough out for x+3 to be negative too.
-  for (const size of [15, 22, 31]) {
-    found.push(letters.map(() => v.fromNumber(-size)));
+  // Far enough out for x+3 to be negative too. No two are the same, because then x-y would be zero.
+  for (const sizes of [[15, 22, 31], [27, 16, 20], [33, 45, 17]]) {
+    found.push(letters.map((_, i) => v.fromNumber(-sizes[i])));
   }
   for (let signs = 1; signs < 2 ** letters.length; signs += 1) {
     for (const sizes of [[2, 3, 5], [7, 4, 3], [3, 11, 2]]) {
@@ -265,7 +265,17 @@ function isRounding(trees, numbers, sizes, { decimals, powers, before }) {
   if (decimals && gap <= 0.15 * size) return true;
   // 1520 for 37\cdot41: rounded the right way, with at least two figures left. But 100 for 98 only looks round.
   // From x-2=250, x+2=250 kept the 250, so nobody rounded to it.
-  const isWholeRounded = (tree, i) => !before.has(plainText(tree)) && lastPlace(tree) >= 10 && /[1-9]\d*[1-9]0+$/.test(plainText(tree)) && gap <= lastPlace(tree) / 2 && !Number.isInteger(numbers[1 - i] / lastPlace(tree));
+  const isWholeRounded = (tree, i) => {
+    const place = lastPlace(tree);
+    if (before.has(plainText(tree)) || place < 10 || !/[1-9]\d*[1-9]0+$/.test(plainText(tree)) || Number.isInteger(numbers[1 - i] / place)) {
+      return false;
+    }
+    // Half goes up: 135 gives 140, and never 130.
+    if (gap === place / 2) {
+      return Math.abs(numbers[i]) > Math.abs(numbers[1 - i]);
+    }
+    return gap < place / 2;
+  };
   if (trees.some(isWholeRounded)) {
     return true;
   }

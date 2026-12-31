@@ -207,7 +207,12 @@ const habits = [
     // These are rounded, so 3 may come out as 3.0000000000000004.
     const isSame = (a, b) => Math.abs(a - b) <= 1e-9 * Math.abs(b);
     const ratios = before.map((number, i) => Math.abs(after[i] / number));
-    return !ratios.some((ratio) => isSame(ratio, 1)) && !isSame(ratios[0], ratios[1]) && !isSame(ratios[0], ratios[2]);
+    // From 4x+8<20, 2x+2<5 divided the 8 and the 20 alike, so it is a step, and only the 4 went wrong. The sign has
+    // to fit too: 3x-2<10 turned the 1 of 2x+1>5 around, but not the 5.
+    const times = after[2] / before[2];
+    const [sign, newSign] = [from[0], to].map((line) => line.relations[0].signs[0][0]);
+    const isStep = isSame(after[1] / before[1], times) && (sign === newSign) === times > 0;
+    return !isStep && !isSame(ratios[0], ratios[1]) && !isSame(ratios[0], ratios[2]) && !ratios.some((ratio) => isSame(ratio, 1));
   },
 
   /** \pi/4, then =45, goes from radians to degrees, and 60, then =\pi/3, goes back. */
@@ -312,10 +317,36 @@ function isPartOfFormula(name, from, to) {
   if (name !== 'D' && solvedFor.includes(name)) {
     return true;
   }
-  return from.some((line) => sidesOf(line).some((side) => {
-    const letters = lettersIn(side);
-    return letters.has(name) && solvedFor.some((other) => other !== name && letters.has(other));
-  }));
+  const sideWith = (line) => {
+    const side = sidesOf(line).find((one) => lettersIn(one).has(name));
+    if (!side) {
+      return new Set();
+    }
+    return new Set(without(lettersIn(side), new Set([name])));
+  };
+  const after = sideWith(to);
+  return from.some((line) => {
+    const before = sideWith(line);
+    if (solvedFor.some((other) => before.has(other))) {
+      return true;
+    }
+    // In y=2x-B, then y-B=2x, the B went from the x to the y. A constant of integration stays beside the x.
+    if (before.size > 0 && after.size > 0 && without(before, after).length === before.size) {
+      return true;
+    }
+    return allNodes(line).some((node) => isTimesDifference(node, name));
+  });
+}
+/** 2(x-A) or \frac{x-A}{3}. Integrating gives +A, so this A was there before. */
+function isTimesDifference({ type, left, right }, name) {
+  if (type !== 'multiply' && type !== 'divide') {
+    return false;
+  }
+  const isDifference = (node) => {
+    const inside = withoutBrackets(node);
+    return inside.type === 'subtract' && withoutBrackets(inside.right).name === name;
+  };
+  return isDifference(left) || (type === 'multiply' && isDifference(right));
 }
 /** A side, or the terms of every sum in it. */
 const termsAnywhere = (side) => [side, ...[...nodes(side)].flatMap(({ type, left, right }) => (/^(?:add|subtract)$/.test(type) ? [left, right] : []))];
@@ -472,6 +503,10 @@ function rightForSomeSigns(work, points, enough) {
       const value = valueOf(inside, values);
       return value && Math.sign(toNumber(value));
     });
+    // Right where x-y is zero says nothing about the numbers beside it.
+    if (letters.length > 1 && inner.includes(0)) {
+      continue;
+    }
     const key = [...signs, ...inner].join();
     const group = groups.get(key) ?? { count: 0, holds: true };
     group.count += 1;

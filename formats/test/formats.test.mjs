@@ -297,6 +297,9 @@ test('remarks says what the words in a line are about', () => {
   assert.deepEqual(about('\\text{length}>0'), ['length', '', true]);
   assert.deepEqual(about('x=-2\\text{ m}'), ['m', '', false]);
   assert.deepEqual(about('x=-2'), ['', '', false]);
+  // These only begin like is or in.
+  assert.deepEqual(about('x\\text{-intercepts}'), ['-intercepts', '', false]);
+  assert.deepEqual(about('x\\text{ increases}'), ['increases', '', false]);
 });
 
 test('numbersIn reads a list, a point or a set, and nothing else', () => {
@@ -320,6 +323,31 @@ test('conditions gives every number that is ruled out', () => {
     assert.deepEqual(about(latex), [['x\\ne2', false], ['x\\ne-2', false]], latex);
   }
   assert.deepEqual(about('x>2\\lor x<-2'), [['x>2', true], ['x<-2', true]]);
+});
+
+test('conditions reads a set as the numbers in it', () => {
+  const about = (latex) => conditions(latex).map(({ latex: plain, isKind }) => [plain.replace(/ /g, ''), isKind]);
+  assert.deepEqual(about('x\\in(0,5]'), [['0<x\\le5', false]]);
+  assert.deepEqual(about('x\\in\\left[0,\\infty\\right)'), [['0\\lex', false]]);
+  assert.deepEqual(about('x\\in(-\\infty,2)'), [['x<2', false]]);
+  assert.deepEqual(about('x\\in(-\\infty,\\infty)'), []);
+  assert.deepEqual(about('x\\notin\\{1,2\\}'), [['x\\ne1', false], ['x\\ne2', false]]);
+  assert.deepEqual(about('n\\in\\mathbb{Z}'), [['n\\in\\mathbb{Z}', true]]);
+  // This is more than a kind of number, and nothing here can read it.
+  assert.deepEqual(about('x\\in\\mathbb{Z}^{+}'), [['x\\in\\mathbb{Z}^{+}', false]]);
+  assert.deepEqual(about('x\\in(0,1)\\cup(2,3)'), [['x\\in(0,1)\\cup(2,3)', false]]);
+});
+
+test('conditions keeps a number whole, and two conditions apart', () => {
+  const about = (latex) => conditions(latex).map(({ latex: plain }) => plain);
+  assert.deepEqual(about('x>1,000'), ['x>1000']);
+  assert.deepEqual(about('x>2,5'), ['x>2.5']);
+  assert.deepEqual(about('x>0,5<y'), ['x>0', '5<y']);
+  assert.deepEqual(about('x>0,y>5'), ['x>0', 'y>5']);
+  assert.deepEqual(about('x\\ne2,300'), ['x\\ne2', 'x\\ne300']);
+  assert.deepEqual(about('x>0\\ y>0'), ['x>0', 'y>0']);
+  // Here the 2 belongs to the x.
+  assert.equal(about('0<2\\ x<5').length, 1);
 });
 
 test('a line of roots that never close is quick to read', () => {

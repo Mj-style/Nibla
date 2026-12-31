@@ -199,6 +199,7 @@ const plainSign = new Map(
     '<': '<', '\\lt': '<', '>': '>', '\\gt': '>',
     '\\le': '\\le', '\\leq': '\\le', '\\leqslant': '\\le', '≤': '\\le', '\\ge': '\\ge', '\\geq': '\\ge', '\\geqslant': '\\ge', '≥': '\\ge',
     '\\nless': '\\ge', '\\ngtr': '\\le', '\\ne': '\\ne', '\\neq': '\\ne', '\\not=': '\\ne', '≠': '\\ne', '\\in': '\\in',
+    '\\ll': '<', '\\gg': '>', '\\notin': '\\notin',
   }),
 );
 const words = /^\\(?:text|textrm|textit|textbf|mbox)$/;
@@ -207,6 +208,8 @@ const between = /^(?:,|;|:|\\\\|\\(?:quad|qquad|land|wedge|Rightarrow|Longrighta
 const systemStart = /^\\begin\{(?:cases|aligned|align\*?|gathered|array)\}$/;
 // A line with more facts than this is no longer a short remark. It also keeps a very long line quick to read.
 const mostFacts = 20;
+// The same for one side of a fact, in pieces.
+const longestSide = 100;
 
 /** What a line is made of, with := and \not= as one piece each. */
 function piecesWithSigns(latex) {
@@ -297,11 +300,39 @@ function factsIn(latex) {
     }
   };
 
+  // In x>0\ y>0, only a space keeps the two apart. The y after it starts a new fact.
+  const splitAtSpace = () => {
+    const side = fact.sides.at(-1);
+    if (side.length > longestSide || fact.sides[0].length > longestSide) {
+      return;
+    }
+    const space = side.findLastIndex((token) => wideSpace.test(token));
+    if (fact.signs.length === 0 || space < 0 || lettersUsed([fact.sides[0].join('')]).used.size === 0) {
+      return;
+    }
+    const [before, after] = [side.slice(0, space), side.slice(space + 1)].map((part) => part.filter((token) => !blank.test(token)));
+    if (/^-?[\d.]+$/.test(before.join('')) && after.length > 0 && nameOf(after) !== null) {
+      side.splice(space);
+      finish();
+      fact.sides[0].push(...after);
+    }
+  };
+
   const readPieces = (all, mostInside) => {
     let depth = 0;
     let at = 0;
     while (at < all.length) {
       const token = all[at];
+      // x>1,000 is one number, and so is x>2,5 for people who write a comma for a point.
+      const digits = digitsAfterComma(all, at);
+      if (depth === 0 && digits !== null && isOrder(fact.signs.at(-1)) && /\d/.test(all[at - 1])) {
+        if (digits.length !== 3) {
+          fact.sides.at(-1).push('.');
+        }
+        fact.sides.at(-1).push(...digits);
+        at += digits.length + 1;
+        continue;
+      }
       if (depth === 0 && words.test(token) && all[at - 1] !== '_' && all[at - 1] !== '^') {
         const end = groupEnd(all, at + 1);
         if (/^\W*or\W*$/.test(all.slice(at + 1, end).join('').replace(/[{}]/g, ''))) {
@@ -335,8 +366,19 @@ function factsIn(latex) {
         depth -= 1;
       }
       if (depth === 0 && plainSign.has(token)) {
+        splitAtSpace();
         fact.signs.push(plainSign.get(token));
         fact.sides.push([]);
+        // The comma in \notin\{1,2\} belongs to the set.
+        if (/^\\(?:not)?in$/.test(token)) {
+          const next = all.slice(at + 1, at + 1 + longestSide);
+          const end = next.indexOf('\\}');
+          if (end > 0 && next.find((piece) => !blank.test(piece)) === '\\{') {
+            fact.sides.at(-1).push(...next.slice(0, end + 1));
+            at += end + 2;
+            continue;
+          }
+        }
       } else if (depth === 0 && (between.test(token) || choice.test(token))) {
         if (choice.test(token)) {
           isChoice = true;
@@ -355,6 +397,61 @@ function factsIn(latex) {
     isChoice = false;
   }
   return facts.map((one) => ({ ...one, isChoice }));
+}
+
+// A space that somebody wrote on purpose.
+const wideSpace = /^(?:~|\\[,;: ])$/;
+const isOrder = (sign) => /^(?:<|>|\\le|\\ge)$/.test(sign);
+
+/** The digits right after a comma, if nothing else belongs to them, as in x>1,000. Null for x>0,5<y. */
+function digitsAfterComma(all, at) {
+  if (all[at] !== ',') {
+    return null;
+  }
+  let end = at + 1;
+  while (/^\d$/.test(all[end])) {
+    end += 1;
+  }
+  let next = end;
+  while (next < all.length && blank.test(all[next])) {
+    next += 1;
+  }
+  const isAlone = next >= all.length || between.test(all[next]) || choice.test(all[next]) || words.test(all[next]) || all[next] === ')';
+  if (end === at + 1 || !isAlone) {
+    return null;
+  }
+  return all.slice(at + 1, end);
+}
+
+/**
+ * The same condition without a set, which the step checker can't read: 0<x\le5 for x\in(0,5], and x\ne1 for
+ * x\notin\{1\}. An empty list if the set rules nothing out, and null if this can't be done.
+ */
+function withoutSet(sides, sign) {
+  const [name, set] = sides.map((side) => side.filter((piece) => !blank.test(piece)).join(''));
+  if (sign === '\\notin') {
+    const inside = /^\\\{(.*)\\\}$/.exec(set)?.[1];
+    if (inside === undefined || /[{}()[\]]/.test(inside)) {
+      return null;
+    }
+    return inside.split(',').map((value) => `${name}\\ne ${value}`);
+  }
+  const interval = /^([([])([^()[\],]+),([^()[\],]+)([)\]])$/.exec(set);
+  if (interval === null) {
+    return null;
+  }
+  const [, open, low, high, close] = interval;
+  let written = name;
+  if (!low.includes('\\infty')) {
+    written = `${low}${{ '(': '<', '[': '\\le ' }[open]}${written}`;
+  }
+  if (!high.includes('\\infty')) {
+    written += `${{ ')': '<', ']': '\\le ' }[close]}${high}`;
+  }
+  if (written === name) {
+    return [];
+  }
+  return [written];
 }
 
 /** Whether the bracket that opens here belongs to what is before it, as in P(X=2) or P_{1}\left(X=2\right). */
@@ -419,9 +516,10 @@ export function definitions(latex) {
 }
 
 /**
- * The conditions in a line, each as { letters, latex, isChoice }: x>0, 0<x<5, x\ne0 or x\in[0,1]. `letters` are
+ * The conditions in a line, each as { letters, latex, isChoice, isKind }: x>0, 0<x<5, x\ne0 or x\in[0,1]. `letters` are
  * the ones it says something about, each { letter, isPlain }. f(x)>0 is about f, not about x. `latex` is the
- * condition alone, without words around it.
+ * condition alone, without words around it. `isKind` is true for n\in\mathbb{Z}, which only says what kind of number
+ * n is.
  */
 export function conditions(latex) {
   const found = [];
@@ -448,6 +546,14 @@ export function conditions(latex) {
         letters.push({ letter, isPlain: false });
       }
     }
+    if (signs.length === 1 && /^\\(?:not)?in$/.test(signs[0])) {
+      const plain = withoutSet(sides, signs[0]);
+      if (plain !== null) {
+        found.push(...plain.map((one) => ({ letters, latex: one, isChoice, isKind: false })));
+        continue;
+      }
+    }
+    const isKind = signs.join() === '\\in' && /^\s*\\mathbb\s*(?:\{\s*[NZQ]\s*\}|[NZQ])\s*$/.test(sides[1].join(''));
     let written = sides[0].join('');
     for (const [i, sign] of signs.entries()) {
       const next = sides[i + 1].join('');
@@ -461,24 +567,40 @@ export function conditions(latex) {
     // x\ne\pm2 rules out both.
     if (signs.join() === '\\ne' && sides.flat().some(isPlusMinus)) {
       for (const [plus, minus] of [['+', '-'], ['-', '+']]) {
-        found.push({ letters, latex: withSigns(written, plus, minus).trim(), isChoice });
+        found.push({ letters, latex: withSigns(written, plus, minus).trim(), isChoice, isKind });
       }
       continue;
     }
-    found.push({ letters, latex: written.trim(), isChoice });
+    found.push({ letters, latex: written.trim(), isChoice, isKind });
   }
   return found;
 }
 
+/** The pieces of some LaTeX without spaces, except for those between words. */
+function piecesAndWords(latex) {
+  const raw = tokens(latex);
+  const all = [];
+  let wordsEnd = 0;
+  for (const [at, token] of raw.entries()) {
+    if (at >= wordsEnd && words.test(token)) {
+      wordsEnd = groupEnd(raw, at + 1);
+    }
+    if (at < wordsEnd || !blank.test(token)) {
+      all.push(token);
+    }
+  }
+  return all;
+}
+
 // In t\text{ is positive} the words are about t. In \text{Find }t\text{.} they aren't.
-const saysMore = /^\W*(?:is|are|be|in|must|can|cannot|has|means|represents|measures|denotes|stands)/;
+const saysMore = /^\W*(?:is|are|be|in|must|can|cannot|has|means|represents|measures|denotes|stands)\b/;
 
 /**
  * What the words in a line are about: { words, letters, hasNoLetter }. `letters` are the ones that words follow, as in
  * t\text{ is positive}. `hasNoLetter` is true for \text{length}>0, where words stand in for the letter.
  */
 export function remarks(latex) {
-  const all = piecesOf(latex);
+  const all = piecesAndWords(latex);
   const said = [];
   const letters = new Set();
   let hasNoLetter = false;
@@ -489,9 +611,10 @@ export function remarks(latex) {
       continue;
     }
     const end = groupEnd(all, at + 1);
-    // piecesOf leaves spaces out, so the words are read from the pieces between the braces.
-    said.push(insideGroup(all, at + 1, end).join(''));
-    if (saysMore.test(said.at(-1)) && oneLetter.test(all[at - 1]) && (at === 1 || words.test(all[at - 2]) || all[at - 2] === '}')) {
+    const written = insideGroup(all, at + 1, end).join('');
+    said.push(written.replace(/\s/g, ''));
+    // With the spaces, because x\text{ increases} doesn't say what x is in.
+    if (saysMore.test(written) && oneLetter.test(all[at - 1]) && (at === 1 || words.test(all[at - 2]) || all[at - 2] === '}')) {
       letters.add(all[at - 1]);
     }
     const sign = plainSign.get(all[end]);
