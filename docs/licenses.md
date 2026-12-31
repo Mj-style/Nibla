@@ -20,6 +20,8 @@ Check and record a license here before adding any code, model or dataset.
 | serde 1.0.230, serde_json 1.0.157 | Reads and writes JSON in the reader | MIT or Apache-2.0 | Checked in the crates, 2026-12-27 |
 | Smaller crates that those bring in | Parts of the reader | MIT, Apache-2.0 or Unlicense, except unicode-ident, which adds Unicode-3.0 and is only used while building | Checked with `cargo tree --format '{p} {l}'`, 2026-12-27. The app must show their notices, and those of serde |
 | Handy | Ideas for lecture recording, no code used yet | MIT | Checked in its repository, 2026-12-27 |
+| GitHub's own build steps (`checkout`, `upload-artifact`, `download-artifact`, `upload-pages-artifact`, `deploy-pages`) | Automatic builds, not shipped in the app | MIT | Checked in their repositories, 2026-12-27 |
+| Sideloadly | Installs test builds from Windows, not shipped in the app | Closed source, free to use | Checked on its site, 2026-12-27 |
 | MathWriting | Not used | Non-commercial | Ruled out |
 | CROHME | Not used | CC BY-NC-SA 3.0 | Ruled out |
 | [UJI Pen Characters, version 2](https://archive.ics.uci.edu/dataset/177), by F. Prat, M. Castro, D. Llorens, A. Marzal and J. Vilar | Training our own handwriting reader: 6,000 of its 11,640 letters, digits and signs. Some of the rest are for testing it | CC BY 4.0 | Checked on its page, 2026-12-29. The app must credit it, link the license and say if we changed the data. Never committed |
@@ -33,6 +35,8 @@ Check and record a license here before adding any code, model or dataset.
 | uuid 1.30.0 | Makes ids | MIT or Apache-2.0 | Checked in the crate, 2026-12-27 |
 | tempfile 3.27.0 | Tests only | MIT or Apache-2.0 | Checked in the crate, 2026-12-27 |
 | Smaller crates that those bring in | Parts of the core | MIT, Apache-2.0 or Zlib, except unicode-ident, which adds Unicode-3.0 and is only used while building | Checked with `cargo tree --format '{p} {l}'`, 2026-12-28 |
+| UniFFI 0.33.0 (`uniffi` and the `uniffi_*` crates) | Writes the link between Swift and Rust. Part of it is inside the app | MPL-2.0 | Checked in the crates and its repository, 2026-12-27. See the note below |
+| Smaller crates that UniFFI brings in | Mostly tools used while building | MIT, Apache-2.0 or Zlib, except unicode-ident, which adds Unicode-3.0, and target-lexicon, which is Apache-2.0 with an LLVM exception | Checked with `cargo tree -p nibla-swift --all-features`, 2026-12-27 |
 | pytest 9.2.0 | Runs the test set tools' own tests | MIT | Checked in the installed package, 2026-12-27 |
 | ReportLab 5.2.0 | Makes the 500-page test PDF | BSD | Checked in the installed package, 2026-12-27 |
 | Bitstream Vera fonts, from ReportLab | Inside the test PDF | Bitstream Vera, free to embed and share | Checked in the installed package, 2026-12-27 |
@@ -46,3 +50,10 @@ Check and record a license here before adding any code, model or dataset.
 | `design-critique` and `accessibility-review` skills, with `.claude/CONNECTORS.md` | Instructions for agents, not part of the app | Apache-2.0. Their license file has a few stray lines after the standard text, so we include the clean standard text | Read at [cda82fc](https://github.com/anthropics/knowledge-work-plugins/tree/cda82fc853026cda5cfac488ea6d931cf5c89859/design), 2026-12-28 |
 | `ipados-design-guidelines` skill | Instructions for agents, not part of the app | MIT | Read at [571fd52](https://github.com/ehmo/platform-design-skills/tree/571fd52e2d9705253a73b8f919a424ff95ad5bbe/skills/ipados), 2026-12-28. No run of eight words matches the copy of Apple's guidelines kept there, which we did not take |
 | `grill-me`, `grilling`, `grill-with-docs` and `domain-modeling` skills | Instructions for agents, not part of the app | MIT | Read at [a4351dd](https://github.com/mattpocock/skills/tree/a4351dd7ce7ab86cc94a183efb05abaccbae2470/skills), 2026-12-28 |
+
+**What MPL-2.0 asks of us.** It covers UniFFI's own files, not ours, so Nibla stays Apache-2.0 and could still charge. We must:
+
+- tell people who get the app that it contains UniFFI, and where its source is: [github.com/mozilla/uniffi-rs](https://github.com/mozilla/uniffi-rs)
+- publish our version of any UniFFI file we change. We haven't changed any
+
+MIT, Apache-2.0 and Zlib ask for something similar: their license texts have to come with the app. The app has no license screen yet, and every tagged version is public on the Releases page. So **add the license texts before tagging any version that contains the core.** This is our own reading, not a lawyer's.

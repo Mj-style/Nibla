@@ -13,6 +13,9 @@
 | `order.rs` | Keeps strokes and pages in order |
 | `page.rs` | A page in memory, kept as the JSON it came with |
 | `ink.rs` | Turns pen points into the shared stroke format and back |
+| [swift/](../core/swift/src/lib.rs) | Lets Swift call all of this. See [decision 10](../docs/adr/0010-swift-calls-the-core-through-uniffi.md) |
+
+When you add something to the core that the app needs, add it to `core/swift/src/lib.rs` too, with a test in `ios/NiblaCore/Tests`.
 
 **Folders and notebooks (version 5)**
 
@@ -43,7 +46,7 @@
 - A new page where two entries share an id is refused, unless they are a typed line and the item that draws it. A page stored that way earlier still opens.
 - Call `save` when the app goes to the background, inside an iOS background task so that iOS doesn't pause it halfway.
 - Never save the path that `file` gives. iOS can move the app's folder between launches, so ask again each time.
-- Call everything except `change` off the main thread. Only `change` never waits for the disk.
+- Call everything except `change`, `trouble` and `take_rejected` off the main thread. Only those three never wait for the disk.
 - Check `has_unsaved_changes` on every page that `page` gives back. If it's true, don't keep a picture of that page, because its `changed` time isn't final. Read the page again once `save` works. Don't warn the writer because of it: it can be true for a moment on a healthy device, when a stroke arrives while the page is being read. Warn from `trouble`.
 - Expect `page` to leave out a change that will be rejected, with everything sent in the same call. All of it comes back through `take_rejected` once the device can save.
 - Show `trouble` to the writer. It means changes are only in memory, for example because the iPad is full.
@@ -55,7 +58,6 @@
 
 **Broken or unsure**
 
-- Swift can call the core only on pull request 7's branch, not on `main` yet.
 - All speeds were measured on made-up ink on a cloud machine. Measure again on the iPad, where making sure data is on the disk takes longer.
 - Losing power can't be tested here. We rely on SQLite's own promise for that. PDFs and images rely on being fully on the disk before they get their real name.
 - A library can't be opened, even to read, while the device has almost no room at all (under about 32 KB). Nothing is lost, and it opens once there is room.
@@ -65,6 +67,6 @@
 - Which tabs were open isn't stored. Version 8 needs that too, so all PDFs come back after closing the app. The app's own settings are enough, because tabs belong to one device.
 - A stored file is only checked when it is added. If the disk damages one later, the core won't notice, but adding it again repairs it.
 
-**Next:** review and merge the finished branches `task/C05`, `task/C12`, `task/C13` and `task/C25`. `add_file` still needs a small wrapper for Swift that takes a path or bytes, because Swift can't pass a Rust reader.
+**Next:** review and merge `task/C05`. Smooth ink (`smooth`), both erasers (`erase`) and the full-device fix are in. After that comes undo and redo. `add_file` and `file` still need a small wrapper for Swift that takes a path or bytes, because Swift can't pass a Rust reader.
 
 **Skills to use:** `tdd`, `diagnosing-bugs`

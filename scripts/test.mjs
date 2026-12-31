@@ -201,10 +201,11 @@ const areas = {
     const names = [...pages, 'new.json']; // resave also writes new.json
     return {
       note: rust.note,
-      skipped: ['the builds for iPad and its simulator (they need a Mac)'],
+      skipped: ['the builds for iPad and its simulator (they need a Mac)', 'the tests of Swift calling the core (GitHub runs them)'],
       checks: [
         cargo('cargo test', ['test', '--locked'], { tests: true }),
-        ...rustStyle(cargo),
+        cargo('cargo fmt', ['fmt', '--all', '--check']),
+        cargo('cargo clippy', ['clippy', '--locked', '--workspace', '--all-targets', '--all-features', '--', '-D', 'warnings']),
         cargo('save the example pages again', ['run', '--locked', '--example', 'resave', '--', resaved, ...pages.map((name) => join(examples, name))]),
         { name: 'the saved pages are still valid', command: process.execPath, args: ['formats/validate.mjs', ...names.map((name) => join(resaved, name))], missing: rust.problem ?? npmProblem('formats') },
       ],

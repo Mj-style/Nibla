@@ -15,9 +15,9 @@
 
 **Waiting on MananJ:** the four questions in the database decision record (branch `task/C07`), the answer wording (branch `task/M19`), and later the iPad test.
 
-**Open pull requests:** 1 (version 1) and 7 (the iPad app) wait for the iPad test. Merge 1 and tag `v1` before merging 7. Pull request 11 (the Chrome viewer that opens saved pages) conflicts with `main`. Finished tasks each have their own pull request from a `task/` branch.
+**Open pull requests:** 1 (version 1) and 7 (the iPad app) wait for the iPad test. Merge 1 and tag `v1` before merging 7. App work goes on in `ipad/next`, which holds all of 7 and `main`. Pull request 11 (the Chrome viewer that opens saved pages) conflicts with `main`. Finished tasks each have their own pull request from a `task/` branch.
 
-**Next:** review those, merge those that pass, then build the app fixes on `ipad/next`.
+**Next:** review and merge the finished tasks, then build the app fixes on `ipad/next`. The order inside the app is at the end of `handoff/ipad.md`.
 
 **Building for iPad:** nobody has a Mac. Build on GitHub's cloud Macs and install with Sideloadly from Windows, using a free Apple ID (each install lasts 7 days).
 
