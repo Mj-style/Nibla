@@ -90,6 +90,8 @@ class PenInput: UIView {
     }
 
     private func record(_ touches: Set<UITouch>, _ event: UIEvent?) {
+        // The page may have changed size since the touch landed.
+        self.touches.scale = scale
         var moves: [TouchMove] = []
         for touch in touches {
             var predicted: [PenSample] = []

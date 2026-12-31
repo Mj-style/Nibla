@@ -59,17 +59,13 @@ public enum InkStep {
 ///   another finger or palm does takes it away, and no reading of how broad it is does either.
 /// - Until then it is held back if it is very broad, or if another touch is there. Its ink is
 ///   off the page, but it is still recorded, so all of it comes back at 10 points.
-/// - The size counts from where the touch landed. If a touch that landed later lifts and
-///   leaves ink, this one may be a resting palm, and its size counts again from there.
-///   Otherwise a palm that creeps a little with every stroke would soon leave a mark.
-///   `holdBackPalms` says when.
+/// - The size always counts from where the touch landed, and never starts again.
 /// - If it lifts before it is writing, `isInk` decides.
 ///
-/// So a palm that slides 10 points leaves a mark. Extra ink can be erased, but lost ink is
-/// gone. What another touch, breadth or time can still cost is a drawing under 10 points, or
-/// one that didn't reach 10 points again after its size began to count anew. A finger's ink
-/// also goes if iPadOS cancels the touch, or if the first pencil stroke begins, which shows
-/// that the finger was a palm: see `makeWayForPencil`.
+/// So a palm that creeps 10 points in all, even over many strokes, leaves a mark. Extra ink
+/// can be erased, but lost ink is gone. What another touch, breadth or time can still cost is
+/// a drawing under 10 points. A bigger one goes only if iPadOS cancels the touch, or if the
+/// first pencil stroke begins, which shows that the finger was a palm: see `makeWayForPencil`.
 public struct PenTouches {
     /// Screen points for each point of the page. A hand doesn't grow when the page is zoomed.
     public var scale = 1.0
@@ -79,6 +75,8 @@ public struct PenTouches {
     // These distances are guesses until someone writes on a real iPad.
     /// A touch whose drawing is this wide or high, in screen points, is writing.
     fileprivate static let visible = 10.0
+    /// Dividing by the zoom and multiplying again can make 10 points a hair less.
+    fileprivate static let rounding = 0.001
     /// Ink that just lifted when the first pencil lands was a palm, unless it got at least
     /// this many screen points away from where it landed.
     private static let sure = 40.0
@@ -382,7 +380,7 @@ public struct PenTouches {
         switch touch.role {
         case .writing:
             return true
-        case .maybeNext, .maybePalm:
+        case .maybePalm:
             return false
         case .new, .heldBack:
             // It is smaller than `visible`, or it would be writing.
@@ -404,12 +402,7 @@ public struct PenTouches {
             if lifted.role != .writing, lifted.latest - down[index].landed < Self.rest {
                 continue
             }
-            if down[index].landed < lifted.landed {
-                steps += holdBack(index, as: .maybePalm)
-                down[index].measureFromHere()
-            } else if down[index].role != .maybePalm {
-                steps += holdBack(index, as: .maybeNext)
-            }
+            steps += holdBack(index, as: .maybePalm)
         }
         return steps
     }
@@ -466,11 +459,8 @@ private struct Touch {
         case new
         /// Another touch is there, and it isn't clear yet which one writes. Not drawn.
         case heldBack
-        /// It landed during a stroke that has ended since, so it is a palm or the next stroke.
-        /// Not drawn.
-        case maybeNext
-        /// It is very broad, or while it lay there another touch landed, left ink and lifted.
-        /// Not drawn.
+        /// It is very broad, or another touch left ink and lifted while it lay there. So it is
+        /// a palm or the next stroke. Not drawn.
         case maybePalm
         /// Its drawing is big enough. It is drawn, and stays in this role until it lifts. A pencil
         /// always has this role.
@@ -491,7 +481,7 @@ private struct Touch {
     private(set) var farthest = 0.0
     /// What it drew since another touch last landed, to compare the two.
     private(set) var moved: Box
-    /// What it drew since it landed, or since it last seemed to be a palm.
+    /// All it drew since it landed. It never starts again, or a drawing could be lost.
     private var written: Box
     /// The points that will be corrected, by the number of the reading.
     var awaited: [Int: Int] = [:]
@@ -543,16 +533,11 @@ private struct Touch {
         moved = Box(around: last)
     }
 
-    /// What it drew until now doesn't show that it is writing.
-    mutating func measureFromHere() {
-        written = Box(around: last)
-    }
-
     /// Whether its ink is on the page.
     var isDrawing: Bool { role == .new || role == .writing }
 
     /// Whether it has drawn enough to be writing.
-    var hasWritten: Bool { written.size >= PenTouches.visible }
+    var hasWritten: Bool { written.size >= PenTouches.visible - PenTouches.rounding }
 }
 
 /// The box around what a touch drew. A palm that trembles stays in a small one.
