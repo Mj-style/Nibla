@@ -1017,6 +1017,25 @@ fn an_added_page_is_read_back_before_it_counts() {
     assert!(refused > 0, "some of this damage was met");
 }
 
+/// Another program may write ids in capitals, dates as 1.4e2 or extra spaces. That isn't damage,
+/// so reading the new page back must not refuse it.
+#[test]
+fn an_oddly_written_page_can_be_added_and_changed() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let ink = stroke(Uuid::new_v4(), 5);
+    let id = ink.id().unwrap().to_string();
+    let odd = ink.json().replace(&id, &id.to_uppercase()).replace(":5", " :  5.0e0").replace(',', " , ");
+    let json = Page::blank("null", PAPER).unwrap().to_json();
+    let json = json.replace("\"items\":[]", &format!("\"items\": [ {odd} ]"));
+    assert!(json.contains(&id.to_uppercase()) && json.contains("5.0e0"), "{json}");
+    let page = Page::parse(&json).unwrap();
+    library.new_notebook("Import", None, None, std::slice::from_ref(&page)).unwrap();
+    assert!(send(&library, page.id(), &[vec![new_ink()]]).is_empty());
+    let read = library.page(page.id()).unwrap();
+    assert_eq!((read.damage(), read.list(List::Items).len()), (None, 2));
+}
+
 /// A row vanishes from the table after the page was opened, far from the row the edit writes.
 /// The indexes still list it, so only looking it up in the table shows that it is gone.
 #[test]

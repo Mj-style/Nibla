@@ -69,6 +69,6 @@
 - Which tabs were open isn't stored. Version 8 needs that too, so all PDFs come back after closing the app. The app's own settings are enough, because tabs belong to one device.
 - A stored file is only checked when it is added. If the disk damages one later, the core won't notice, but adding it again repairs it.
 
-**Next:** review and merge the finished branches `task/C05`, `task/C12`, `task/C13` and `task/C25`. `add_file` still needs a small wrapper for Swift that takes a path or bytes, because Swift can't pass a Rust reader.
+**Next:** `add_file` still needs a small wrapper for Swift that takes a path or bytes, because Swift can't pass a Rust reader.
 
 **Skills to use:** `tdd`, `diagnosing-bugs`
