@@ -1382,6 +1382,7 @@ const found = [
     [1, [['1-2y=Ae^{-2x}'], ['y=\\frac{1}{2}-Ae^{-2x}', [0]]]],
     [1, [['20-T=Ae^{-t}'], ['T=20+Ae^{-t}', [0]]]],
     [1, [['10-2I=Ae^{-4t}'], ['I=5+Ae^{-4t}', [0]]]],
+    [1, [['-y=x+D'], ['y=-x+D', [0]]]],
     [1, [['c-xy=0'], ['c=-xy', [0]]]],
   ]],
   ['an absolute value or root, right between two numbers', [
@@ -1499,6 +1500,7 @@ const stillSlips = [
   // An area or a volume isn't an angle.
   [1, [['A=\\pi\\cdot4^{2}'], ['A=8\\pi', [0]]]],
   [1, [['V=9\\pi-4\\pi'], ['V=13\\pi', [0]]]],
+  [1, [['C=2\\pi\\cdot2'], ['C=2\\pi', [0]]]],
   [1, [['V=3\\pi-\\pi'], ['V=4\\pi', [0]]]],
   // Multiplied by -3, with one wrong sign.
   [1, [['-\\frac{x}{3}+2<5'], ['x-6<-15', [0]]]],
@@ -1515,6 +1517,8 @@ const stillSlips = [
   [3, [['x^{2}-9=0'], ['2x-6=0', [0]], ['2x=6', [1]], ['x=-3', [2]]]],
   // A is what the writer looks for here, not a constant.
   [1, [['A-vt=0'], ['A=-vt', [0]]]],
+  [1, [['y-B=8x'], ['y=8x-B', [0]]]],
+  [1, [['y-A=2x'], ['y=2x-A', [0]]]],
 ];
 for (const [at, lines] of stillSlips) {
   test(`still a slip: ${lines.map(([latex]) => latex).join('  |  ')}`, () => assert.equal(onPage(lines, at), 'slip'));

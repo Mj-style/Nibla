@@ -22,7 +22,7 @@ An iPad's JavaScript may have no `crypto.randomUUID`, so pass `{ newId }` there,
 2. **Rule out** steps that can't be judged, such as an equation that adds a new letter (`cannotJudge` in `quiet.mjs`). These come from "When to answer unsure".
 3. **Try to prove it right.** Solve the old lines (`solve.mjs`) and see whether every solution fits the new one.
 4. **Look for habits** that are fine but look wrong, such as units, a full turn added to an angle, or a second inequality (`looksDeliberate` in `quiet.mjs`). Approximations, such as the first terms of a series, are in `series.mjs`.
-5. **Try numbers** (`points.mjs`). Find numbers that make every old line true, then work out the new line with them, exactly. `solve.mjs` may suggest bad numbers, but they are always tested before they count. Beside an absolute value or a root, it tries numbers on both sides of where the inside changes sign. A number rounded to two or more figures counts as right.
+5. **Try numbers** (`points.mjs`). Find numbers that make every old line true, then work out the new line with them, exactly. `solve.mjs` may suggest bad numbers, but they are always tested before they count. Beside an absolute value or a root, it tries numbers on both sides of where the inside changes sign. A number rounded to two or more figures counts as right, unless the line before had it already.
 6. **Doubt it.** If the step is right in some sensible region, such as all positive numbers, or all numbers that give an absolute value the same sign, stay quiet (`rightSomewhere` in `quiet.mjs`).
 7. **Explain** (`explain.mjs`). Turn one sign around, or two, and see whether the line comes right. That gives the `reason`, the `parts` and the `fix`. The `size` is `tiny` if changing one sign, in either line, or one number in the new line makes the step right, and `big` otherwise. An inequality with a wrong sign that also points the wrong way is `big`. A fix is given only if the checker proves it right.
 
@@ -34,9 +34,9 @@ The whole explanation has one limit on its work, as big as the one for the verdi
 
 `page.mjs` finds the step on a page. It also looks at the rest of the page before it marks anything:
 
-- **A condition**, such as x > 0, 0 < x < 5 or x ≠ 0, however it is written. `conditions` in `formats/latex.mjs` reads them.
+- **A condition**, such as x > 0, 0 < x < 5 or x ≠ 0, however it is written. One that rules out every answer of the line before belongs to another problem, and excuses nothing. `conditions` in `formats/latex.mjs` reads them.
 - **A value**, such as a = 5, 5 = a or a = ±5. If it stands on a line of its own and the step uses that letter, the answer is `unsure`. `definitions` in `formats/latex.mjs` reads them, and `validate.mjs` uses the same rule to refuse a hint.
-- **Another equation** that was put in, such as x² = x + 1.
+- **Another equation** that was put in, such as x² = x + 1. Something like x - 3 = 0 only counts if there is less x afterwards.
 - **A reason for a missing answer**, when the new line gives one right answer of several: words such as "reject" or "positive", a root or logarithm of the letter, or the other answer written elsewhere.
 
 All these other readings share one limit, again as big as the one for the verdict, so a long page can't add up to a long wait. If it runs out before every reading is checked, the answer is `unsure`, because the reading that explains the step may be among the rest.

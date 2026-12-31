@@ -86,7 +86,9 @@ const habits = [
     if (constants.length > 1) return true;
     if (constants.length) return isRenamed(constants[0], work, { orTurned: true }) !== false;
     // If it can't be tested, stay quiet.
-    if (['c', 'k', 'A', 'B', 'D'].some((name) => letters.includes(name) && mayTurn(name, work, letters) && isRenamed(name, work, { orTurned: true }) !== false)) return true;
+    if (['c', 'k', 'A', 'B', 'D'].some((name) => letters.includes(name) && mayTurn(name, work, letters) && isRenamed(name, work, { orTurned: true }) !== false)) {
+      return true;
+    }
     const times = (node) => (node.type === 'multiply' && withoutBrackets(node.left).type === 'number' ? node.right : node);
     const isAdded = (name) => (term) => withoutBrackets(times(term.node)).name === name;
     const sums = lines.flatMap((line) => allNodes(line).filter(({ type }) => /^(?:add|subtract)$/.test(type)).map((node) => termsOf(node, line.latex)));
@@ -156,7 +158,9 @@ const habits = [
     const { sides } = to.relations[0];
     const start = valueOf(lastSide(from[0]));
     const end = valueOf(lastSide(to));
-    if (!to.continued || sides.length < 3 || !start || !end || !v.isZero(end) || !v.hasLetters(start)) return false;
+    if (!to.continued || sides.length < 3 || !start || !end || !v.isZero(end) || !v.hasLetters(start)) {
+      return false;
+    }
     return sides.slice(1, -1).every((side) => {
       const value = valueOf(side);
       return value !== null && v.equal(value, start);
@@ -165,12 +169,20 @@ const habits = [
 
   /** -\pi/4, then =7\pi/4, is the same angle, a full turn further. So is 2x=-\pi/3, then 2x=5\pi/3. */
   function fullTurn({ from, to }) {
-    if (from.length > 1 || [from[0], to].some(({ relations }) => relations.length > 1)) return false;
-    if (!to.continued && text(sidesOf(from[0])[0], from[0]) !== text(sidesOf(to)[0], to)) return false;
+    if (from.length > 1 || [from[0], to].some(({ relations }) => relations.length > 1)) {
+      return false;
+    }
+    if (!to.continued && text(sidesOf(from[0])[0], from[0]) !== text(sidesOf(to)[0], to)) {
+      return false;
+    }
     const [before, after] = [lastSide(from[0]), lastSide(to)].map((side) => valueOf(side));
-    if (!before || !after) return false;
+    if (!before || !after) {
+      return false;
+    }
     const gap = v.subtract(after, before);
-    if (v.hasLetters(gap) || v.isZero(gap) || ![from[0], to].every((line) => isPlainAngle(lastSide(line)))) return false;
+    if (v.hasLetters(gap) || v.isZero(gap) || ![from[0], to].every((line) => isPlainAngle(lastSide(line)))) {
+      return false;
+    }
     // -45, then =315, is in degrees.
     let turn = 360;
     if ([from[0], to].some(({ latex }) => /\\pi/.test(latex))) {
@@ -184,10 +196,14 @@ const habits = [
 
   /** 2x+1>5, then 3x-2<10, is a second condition. A step would have kept the 2, the 1 or the 5, or changed them all alike. */
   function nextInequality({ from, to }) {
-    if (from.length > 1 || to.letters.size !== 1 || ![from[0], to].every(isInequality)) return false;
+    if (from.length > 1 || to.letters.size !== 1 || ![from[0], to].every(isInequality)) {
+      return false;
+    }
     const [letter] = to.letters;
     const [before, after] = [from[0], to].map((line) => numbersOf(line, letter));
-    if (!before || !after) return false;
+    if (!before || !after) {
+      return false;
+    }
     // These are rounded, so 3 may come out as 3.0000000000000004.
     const isSame = (a, b) => Math.abs(a - b) <= 1e-9 * Math.abs(b);
     const ratios = before.map((number, i) => Math.abs(after[i] / number));
@@ -231,11 +247,19 @@ function isTidy(tree, latex) {
   const value = valueOf(tree);
   return value !== null && !v.isZero(value) && p.asRational(value.bottom) !== null && termsOf(tree, latex).length === p.terms(value.top).length;
 }
-/** \frac{7\pi}{4}, or one with +2\pi n behind it. 9\pi-4\pi and \pi\cdot4^2 are sums to work out, not angles. */
+/** \frac{7\pi}{4}, or one with +2\pi n behind it. 9\pi-4\pi, \pi\cdot4^2 and 2\pi\cdot2 still have to be worked out. */
 function isPlainAngle(side) {
   const all = [...nodes(side)];
   const isNumber = (node) => lettersIn(node).size === 0;
-  return !all.some((node) => (/^(?:add|subtract)$/.test(node.type) && isNumber(node.left) && isNumber(node.right)) || (node.type === 'power' && isNumber(node)));
+  return !all.some((node) => {
+    if (/^(?:add|subtract)$/.test(node.type)) {
+      return isNumber(node.left) && isNumber(node.right);
+    }
+    if (node.type === 'multiply') {
+      return isNumber(node.left) && withoutBrackets(node.right).type === 'number';
+    }
+    return node.type === 'power' && isNumber(node);
+  });
 }
 
 /**
@@ -244,11 +268,17 @@ function isPlainAngle(side) {
  */
 function numbersOf(line, letter) {
   const { sides } = line.relations[0];
-  if (line.relations.length > 1 || sides.length !== 2 || !isTidy(sides[0], line.latex)) return null;
+  if (line.relations.length > 1 || sides.length !== 2 || !isTidy(sides[0], line.latex)) {
+    return null;
+  }
   const [left, right] = sides.map((side) => valueOf(side));
-  if (!left || !right || !v.asRational(right) || v.isZero(right) || !isLine(sides[0])) return null;
+  if (!left || !right || !v.asRational(right) || v.isZero(right) || !isLine(sides[0])) {
+    return null;
+  }
   const parts = coefficients(left.top, letter);
-  if (!parts || parts.size !== 2) return null;
+  if (!parts || parts.size !== 2) {
+    return null;
+  }
   return [...[1, 0].map((power) => toNumber(v.divide(parts.get(power), v.fromPolynomial(left.bottom), () => {}))), toNumber(right)];
 }
 /** Whether every term has at most one letter, to the first power. */
@@ -265,12 +295,27 @@ function isLine(tree) {
  */
 function mayTurn(name, { from, to }, letters) {
   const variables = letters.filter((letter) => letter !== name && !/^[abcgkm]$/.test(letter));
-  // A=-vt is solved for A, so A is what the writer looks for. proof.mjs can't check a line that starts with D=, so D
-  // stays quiet.
-  if (/^[AB]$/.test(name) && to.relations.some(({ sides }) => sides.some((side) => side && withoutBrackets(side).name === name))) return false;
+  if (/^[ABD]$/.test(name) && isPartOfFormula(name, from, to)) {
+    return false;
+  }
   if (to.continued || variables.length !== 2 || !from.some(({ latex }) => latex.includes('-'))) return false;
   const others = letters.length > variables.length + 1;
   return from.some((line) => sidesOf(line).some((side) => termsAnywhere(side).some((term) => isConstantTerm(term, name, { isSide: term === side, others }))));
+}
+/**
+ * Whether A, B or D belongs to a formula and doesn't come from integrating. A=-vt is solved for A. In y-B=8x, then
+ * y=8x-B, the B was beside the y, and integrating puts it on the other side.
+ */
+function isPartOfFormula(name, from, to) {
+  const solvedFor = sidesOf(to).map(withoutBrackets).filter(({ type }) => type === 'letter').map((side) => side.name);
+  // proof.mjs can't check a line that starts with D=, so that one stays quiet.
+  if (name !== 'D' && solvedFor.includes(name)) {
+    return true;
+  }
+  return from.some((line) => sidesOf(line).some((side) => {
+    const letters = lettersIn(side);
+    return letters.has(name) && solvedFor.some((other) => other !== name && letters.has(other));
+  }));
 }
 /** A side, or the terms of every sum in it. */
 const termsAnywhere = (side) => [side, ...[...nodes(side)].flatMap(({ type, left, right }) => (/^(?:add|subtract)$/.test(type) ? [left, right] : []))];
@@ -388,7 +433,9 @@ export function rightSomewhere(work, { points, groups, free }) {
     if (isInequality(to) && isLinear(letter, [...from, to])) return false;
   }
   const enough = free.size ? 3 : 1;
-  if (rightForSomeSigns(work, points, enough)) return true;
+  if (rightForSomeSigns(work, points, enough)) {
+    return true;
+  }
   return regions(points[0].letters).some((isIn) => {
     const inside = points.filter(({ values }) => isIn((name) => toNumber(values.get(name))));
     return inside.length >= enough && holds(inside);
@@ -401,9 +448,14 @@ export function rightSomewhere(work, { points, groups, free }) {
  */
 function rightForSomeSigns(work, points, enough) {
   const insides = insidesOf(work);
-  if (insides.length === 0) return false;
+  if (insides.length === 0) {
+    return false;
+  }
   const { letters } = points[0];
-  const places = letters.length === 1 ? turningPlaces(work, letters[0]) : [];
+  let places = [];
+  if (letters.length === 1) {
+    places = turningPlaces(work, letters[0]);
+  }
   const groups = new Map();
   for (const { values, holds } of points) {
     const numbers = letters.map((name) => toNumber(values.get(name)));
@@ -411,7 +463,9 @@ function rightForSomeSigns(work, points, enough) {
     if (letters.length === 1) {
       signs = [places.filter((place) => numbers[0] > place).length];
       // Right on a turning place, both sides fit.
-      if (places.includes(numbers[0])) continue;
+      if (places.includes(numbers[0])) {
+        continue;
+      }
     }
     // Between two places where |x|-2 turns, x may turn too, so both count. Null is a value that can't be worked out.
     const inner = insides.map((inside) => {
@@ -429,10 +483,16 @@ function rightForSomeSigns(work, points, enough) {
 
 /** (2x-1)(x+3)=0, then 2x-1=0, then x+3=0: the new line answers the first one, not the one above it. */
 function answersEarlier({ from, earlier, to }) {
-  if (to.continued || !isEquation(to)) return false;
-  if (earlier.some((line) => isFactorOf(to, line))) return true;
+  if (to.continued || !isEquation(to)) {
+    return false;
+  }
+  if (earlier.some((line) => isFactorOf(to, line))) {
+    return true;
+  }
   const { found, complete } = solutions([to], orderOf([to]));
-  if (!complete || found.length === 0) return false;
+  if (!complete || found.length === 0) {
+    return false;
+  }
   // `earlier` starts with the nearest line. The first case may have been worked out over a few lines, and those say
   // nothing about the second case. A condition such as x\ne0 asks nothing, so there is nothing to answer.
   // From 2x=6, x=-3 is a wrong sign, even if x^2=9 further up has that answer too.
@@ -442,26 +502,36 @@ function answersEarlier({ from, earlier, to }) {
   }
   for (let start = 0; start < last; start += 1) {
     const lines = earlier.slice(start);
-    if (lines.some(isEquation) && found.every(({ known }) => lines.every((line) => isTrueFor(line, known)))) return true;
+    if (lines.some(isEquation) && found.every(({ known }) => lines.every((line) => isTrueFor(line, known)))) {
+      return true;
+    }
   }
   return false;
 }
 /** Whether the new line is x=-3 where the line before, not solved yet, gives x=3. */
 function isTurnedAnswer(from, to) {
   const isSolved = (line) => line.relations[0].sides.some((side) => side && withoutBrackets(side).type === 'letter');
-  if (from.length > 1 || to.letters.size !== 1 || isSolved(from[0]) || !isSolved(to)) return false;
+  if (from.length > 1 || to.letters.size !== 1 || isSolved(from[0]) || !isSolved(to)) {
+    return false;
+  }
   const [name] = to.letters;
   const [right, written] = [from, [to]].map((lines) => solutions(lines, orderOf(lines)).found.map(({ known }) => known.get(name)));
-  if (right.length !== 1 || written.length !== 1 || !right[0] || !written[0]) return false;
+  if (right.length !== 1 || written.length !== 1 || !right[0] || !written[0]) {
+    return false;
+  }
   return v.isZero(v.add(right[0], written[0]));
 }
 
 /** 2^x-4=0, or 2^x=4, comes from (2^x-1)(2^x-4)=0. The checker can't solve for x here, so this looks at what is written. */
 function isFactorOf(line, product) {
-  const [a, b] = [line, product].map(({ relations }) => (relations.length === 1 && relations[0].sides.length === 2 ? relations[0].sides : null));
-  if (!a || !b) return false;
+  if ([line, product].some(({ relations }) => relations.length > 1 || relations[0].sides.length !== 2)) {
+    return false;
+  }
+  const [a, b] = [line, product].map(({ relations }) => relations[0].sides);
   const [end, right] = [b[1], a[1]].map((side) => valueOf(side));
-  if (!end || !v.isZero(end) || !right) return false;
+  if (!end || !v.isZero(end) || !right) {
+    return false;
+  }
   let wanted = text(a[0], line);
   if (!v.isZero(right)) {
     wanted += `-${text(a[1], line)}`;
@@ -472,12 +542,17 @@ function isFactorOf(line, product) {
 /** Whether a line is true for these values, whatever any letters in them are. */
 function isTrueFor(line, known) {
   const worked = workOut(line, known);
-  if (worked) return worked.true;
+  if (worked) {
+    return worked.true;
+  }
   const truths = line.relations.map(({ sides, signs }) => {
     const values = sides.map((side) => side && valueOf(side, known));
     return !values.includes(null) && signs.every((sign, i) => sign === '=' && v.equal(values[i], values[i + 1]));
   });
-  return line.every ? truths.every(Boolean) : truths.some(Boolean);
+  if (line.every) {
+    return truths.every(Boolean);
+  }
+  return truths.some(Boolean);
 }
 
 /**
@@ -486,9 +561,13 @@ function isTrueFor(line, known) {
  */
 export function usesEquation({ from, to }, equation) {
   const isNamed = from[0].name !== null && from[0].name === to.name;
-  if (from.length > 1 || to.relations.length > 1 || equation.relations.length > 1 || !(to.continued || isNamed)) return false;
+  if (from.length > 1 || to.relations.length > 1 || equation.relations.length > 1 || !(to.continued || isNamed)) {
+    return false;
+  }
   const { sides } = equation.relations[0];
-  if (sides.length !== 2 || !isEquation(equation)) return false;
+  if (sides.length !== 2 || !isEquation(equation)) {
+    return false;
+  }
   // I may be the identity matrix, which behaves like 1.
   const letters = [...lettersOfAll([...from, to, equation])];
   const known = new Map();
@@ -497,14 +576,21 @@ export function usesEquation({ from, to }, equation) {
   }
   const gapOf = (a, b) => {
     const values = [a, b].map((side) => valueOf(side, known));
-    return values.includes(null) ? null : v.subtract(...values);
+    if (values.includes(null)) {
+      return null;
+    }
+    return v.subtract(...values);
   };
   const zero = gapOf(...sides);
-  if (!zero || !v.hasLetters(zero)) return false;
+  if (!zero || !v.hasLetters(zero)) {
+    return false;
+  }
   // x-3=0 is only used to make something zero, and then there is less x. (x-3)^2, then =x^2-9, is a slip.
   const [name] = equation.letters;
   const isPlainZero = equation.letters.size === 1 && degreeOf(zero, name) === 1 && sides.some((side) => valueOf(side) && v.isZero(valueOf(side)));
-  if (isPlainZero && degreeOf(valueOf(lastSide(to)), name) >= degreeOf(valueOf(lastSide(from[0])), name)) return false;
+  if (isPlainZero && degreeOf(valueOf(lastSide(to)), name) >= degreeOf(valueOf(lastSide(from[0])), name)) {
+    return false;
+  }
   return to.relations[0].sides.slice(1).every((side) => {
     const change = gapOf(lastSide(from[0]), side);
     return change !== null && (v.isZero(change) || letters.some((letter) => isMultiple(change.top, zero.top, letter)));
@@ -523,9 +609,13 @@ function degreeOf(value, letter) {
 function isMultiple(whole, part, letter) {
   const divisor = coefficients(part, letter);
   let rest = coefficients(whole, letter);
-  if (!divisor || !rest) return false;
+  if (!divisor || !rest) {
+    return false;
+  }
   const size = degree(divisor);
-  if (size < 1 || degree(rest) > 12) return false;
+  if (size < 1 || degree(rest) > 12) {
+    return false;
+  }
   while (rest.size > 0 && degree(rest) >= size) {
     const top = degree(rest);
     const times = v.divide(rest.get(top), divisor.get(size), () => {});
@@ -540,7 +630,9 @@ function isMultiple(whole, part, letter) {
       }
     }
     // The first term always goes. If not, something can't be simplified, and nobody can tell.
-    if (next.has(top)) return false;
+    if (next.has(top)) {
+      return false;
+    }
     rest = next;
   }
   return rest.size === 0;

@@ -119,7 +119,10 @@ export function turningPlaces(work, letter) {
   const places = new Set();
   for (const inside of insidesOf(work)) {
     const value = valueOf(inside);
-    for (const root of value ? rootsOf(value.top, letter).roots : []) {
+    if (!value) {
+      continue;
+    }
+    for (const root of rootsOf(value.top, letter).roots) {
       const place = toNumber(root);
       if (Number.isFinite(place)) {
         places.add(place);
@@ -162,7 +165,15 @@ function rowsForSigns(work, letters) {
   }
   for (let signs = 1; signs < 2 ** letters.length; signs += 1) {
     for (const sizes of [[2, 3, 5], [7, 4, 3], [3, 11, 2]]) {
-      found.push(letters.map((_, i) => v.fromNumber((signs >> i) % 2 === 1 ? -sizes[i] : sizes[i])));
+      const row = [];
+      for (const i of letters.keys()) {
+        let size = sizes[i];
+        if ((signs >> i) % 2 === 1) {
+          size = -size;
+        }
+        row.push(v.fromNumber(size));
+      }
+      found.push(row);
     }
   }
   return found;
@@ -255,7 +266,9 @@ function isRounding(trees, numbers, sizes, { decimals, powers, before }) {
   // 1520 for 37\cdot41: rounded the right way, with at least two figures left. But 100 for 98 only looks round.
   // From x-2=250, x+2=250 kept the 250, so nobody rounded to it.
   const isWholeRounded = (tree, i) => !before.has(plainText(tree)) && lastPlace(tree) >= 10 && /[1-9]\d*[1-9]0+$/.test(plainText(tree)) && gap <= lastPlace(tree) / 2 && !Number.isInteger(numbers[1 - i] / lastPlace(tree));
-  if (trees.some(isWholeRounded)) return true;
+  if (trees.some(isWholeRounded)) {
+    return true;
+  }
   // 4190 for 4188.79: right to the last digit that was written.
   const within = (place) => gap < (place > 1 ? Math.min(place, 0.05 * size) : place);
   if ([0, 1].some((i) => within(lastPlace(trees[i])) && !Number.isInteger(numbers[1 - i]))) return true;

@@ -16,7 +16,9 @@ import { orderOf, solutions } from './points.mjs';
 export function isApproximation({ from, to }) {
   const [before] = from;
   if (from.length > 1 || to.relations.length > 1) return false;
-  if (!to.continued && !(before.name && before.name === to.name)) return isRootApproximation(before, to) || isApproximationInside(before, to);
+  if (!to.continued && !(before.name && before.name === to.name)) {
+    return isRootApproximation(before, to) || isApproximationInside(before, to);
+  }
   const sides = to.relations[0].sides.slice(1);
   let previous = lastSide(before);
   let found = false;
@@ -38,19 +40,29 @@ export function isApproximation({ from, to }) {
  * also solves for a letter.
  */
 function isApproximationInside(before, to) {
-  if (before.relations.length > 1 || !isEquation(before) || !isEquation(to)) return false;
+  if (before.relations.length > 1 || !isEquation(before) || !isEquation(to)) {
+    return false;
+  }
   const [old, now] = [before, to].map((line) => line.relations[0].sides);
-  if (old.length !== 2 || now.length !== 2) return false;
+  if (old.length !== 2 || now.length !== 2) {
+    return false;
+  }
   for (const i of [0, 1]) {
     const [kept, same] = [valueOf(old[1 - i]), valueOf(now[1 - i])];
-    if (kept && same && v.equal(kept, same)) return keepsFirstTerms(old[i], now[i]);
+    if (kept && same && v.equal(kept, same)) {
+      return keepsFirstTerms(old[i], now[i]);
+    }
   }
   const [name, after] = now;
-  if (name.type !== 'letter' || lettersIn(after).has(name.name)) return false;
+  if (name.type !== 'letter' || lettersIn(after).has(name.name)) {
+    return false;
+  }
   const letters = orderOf([before]).filter((letter) => letter !== name.name);
   const height = (known) => rootNear(before, name.name, letters, known, valueOf(after, known));
   return letters.some((letter) => {
-    if (!lettersIn(after).has(letter)) return false;
+    if (!lettersIn(after).has(letter)) {
+      return false;
+    }
     // A plain sum of powers has nothing to approximate, unless it is a long power such as (1+x)^5.
     const sides = old.filter((side) => lettersIn(side).has(letter));
     const mayShorten = sides.some((side) => !powersOf(side, letter) || isLongPower(side, after, letter, { mayCancel: true }));
@@ -70,13 +82,17 @@ export function isSumForE({ from, to }) {
     power = valueOf(exponent);
   }
   const claimed = valueOf(after);
-  if (after.type !== 'add' || !power || !v.asRational(power) || !claimed) return false;
+  if (after.type !== 'add' || !power || !v.asRational(power) || !claimed) {
+    return false;
+  }
   let term = v.fromNumber(1);
   let sum = term;
   for (let n = 1; n <= 10; n += 1) {
     term = v.divide(v.multiply(term, power), v.fromNumber(n), () => {});
     sum = v.add(sum, term);
-    if (n > 1 && v.equal(sum, claimed)) return true;
+    if (n > 1 && v.equal(sum, claimed)) {
+      return true;
+    }
   }
   return false;
 }
