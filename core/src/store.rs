@@ -204,6 +204,8 @@ impl Store {
         db.pragma_update(None, "fullfsync", true)?;
         db.pragma_update(None, "checkpoint_fullfsync", true)?;
         db.pragma_update(None, "foreign_keys", true)?;
+        // Every save looks up all entries of its page. The usual 2 MB is too little for a full one.
+        db.pragma_update(None, "cache_size", -8000)?;
         // Room for every query that a save uses, so that none has to be prepared twice.
         db.set_prepared_statement_cache_capacity(64);
 
@@ -704,8 +706,9 @@ fn are_in_order(one: &Line, other: &Line) -> bool {
 /// Checks a page after a save, before the save counts. `touched` holds the rows that it wrote or
 /// removed.
 ///
-/// This reads the page's own row, all of the page in both indexes, and the entries that are
-/// stored near the touched ones. Reading every entry again would make saving to a full page slow.
+/// This reads the page's own row and all of the page in both indexes, and finds every entry in
+/// the table. Only the entries stored near the touched ones are read whole, because reading all
+/// of them again would make saving to a full page slow.
 fn check_saved(db: &Connection, id: Uuid, touched: &HashSet<i64>) -> Result<()> {
     let row = read_page_row(db, id)?;
     if let Some(why) = row.damage {
@@ -730,7 +733,13 @@ fn check_saved(db: &Connection, id: Uuid, touched: &HashSet<i64>) -> Result<()> 
         places.push((row, list, place));
     }
     let mut ids: Vec<(i64, i64, Option<Uuid>)> = vec![];
-    let mut find = db.prepare_cached(IDS)?;
+    // This looks up every row in the table too. One wrong number in a block above the others can
+    // hide rows that are far from the ones that were written.
+    let mut find = db.prepare_cached(
+        "SELECT i.rowid, i.list, i.id FROM entry i INDEXED BY sqlite_autoindex_entry_2
+         CROSS JOIN entry t NOT INDEXED ON t.rowid = i.rowid
+         WHERE i.page = ?1 AND t.page = i.page AND t.list = i.list AND t.id IS i.id",
+    )?;
     let mut rows = find.query([row.num])?;
     while let Some(line) = rows.next()? {
         let (row, list, id) = (line.get(0)?, line.get(1)?, line.get(2)?);
@@ -740,7 +749,7 @@ fn check_saved(db: &Connection, id: Uuid, touched: &HashSet<i64>) -> Result<()> 
         }
         ids.push((row, list, id));
     }
-    // Both indexes must know the same rows, each of them once.
+    // Both indexes must know the same rows, each of them once, and the table must have them.
     places.sort_unstable();
     ids.sort_unstable();
     if places.len() != ids.len() {
@@ -759,7 +768,11 @@ fn check_saved(db: &Connection, id: Uuid, touched: &HashSet<i64>) -> Result<()> 
         // The table must have exactly the rows that the indexes lead to.
         let start = places.partition_point(|line| line.0 < first);
         let end = places.partition_point(|line| line.0 <= last);
-        let mut known = places[start..end].iter().zip(&ids[start..end]);
+        // Damaged row numbers can put the end before the start.
+        let (Some(places), Some(ids)) = (places.get(start..end), ids.get(start..end)) else {
+            return Err(disagree());
+        };
+        let mut known = places.iter().zip(ids);
         let mut rows = find.query([first, last, row.num])?;
         while let Some(stored) = rows.next()? {
             let (place, id) = known.next().ok_or_else(disagree)?;
