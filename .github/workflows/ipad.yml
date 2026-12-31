@@ -38,6 +38,22 @@ jobs:
           (cd core && rustup toolchain install) # The version in rust-toolchain.toml.
           scripts/build-core.sh ios
 
+      - name: TEMPORARY, measure the library with and without the reader
+        run: |
+          lib=core/target/aarch64-apple-ios/release/libnibla_swift.a
+          ls -l "$lib"
+          nm -gU "$lib" 2>/dev/null | awk '{print $3}' | grep '^_uniffi_nibla_swift_fn' | sort -u >with.txt
+          grep -v -e linereader -e describe_reader with.txt >without.txt
+          wc -l with.txt without.txt
+          for which in with without; do
+            args=()
+            while read -r symbol; do args+=(-u "$symbol"); done <$which.txt
+            xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=18.0 -dynamiclib -o $which.dylib \
+              "${args[@]}" "$lib" -Wl,-dead_strip -Wl,-exported_symbols_list,$which.txt -framework Security -framework CoreFoundation
+            strip -x $which.dylib
+            ls -l $which.dylib
+          done
+
       - name: Get the handwriting reader's weights for the tests
         run: python3 reader/tools/get_mathnote.py
 
@@ -74,6 +90,8 @@ jobs:
             -destination 'generic/platform=iOS' -derivedDataPath build/device \
             CODE_SIGNING_ALLOWED=NO \
             CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" NIBLA_COMMIT="${COMMIT:0:7}"
+          ls -l build/device/Build/Products/Release-iphoneos/Nibla.app/Nibla
+          grep -c "the handwriting reader's file is damaged" build/device/Build/Products/Release-iphoneos/Nibla.app/Nibla || true
           scripts/package-ipa.sh build/device/Build/Products/Release-iphoneos/Nibla.app \
             "${COMMIT:0:7}" "build/ipa/Nibla-${COMMIT:0:7}.ipa"
 
