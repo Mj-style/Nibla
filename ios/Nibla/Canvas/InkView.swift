@@ -1,7 +1,7 @@
 import NiblaCore
 import UIKit
 
-/// Draws the paper, the finished strokes and the stroke under the pen. `PenInput`, which
+/// Draws the paper, the finished strokes and the ink that isn't on the page yet. `PenInput`, which
 /// it builds on, follows the pen.
 final class InkView: PenInput {
     var saved: [Stroke] = [] {
@@ -26,16 +26,16 @@ final class InkView: PenInput {
 
     override func draw(_ rect: CGRect) {
         paper.paint(rect)
-        var strokes = saved
-        if let liveStroke {
-            strokes.append(liveStroke)
-        }
-        for stroke in strokes {
+        for stroke in saved {
             paint(stroke)
+        }
+        for ink in liveInk {
+            paint(ink.stroke, predicted: ink.predicted)
         }
     }
 
-    private func paint(_ stroke: Stroke) {
+    /// `predicted` is where the pen is probably going, so that the ink keeps up with it.
+    private func paint(_ stroke: Stroke, predicted: [PenSample] = []) {
         let path = UIBezierPath()
         for (x, y) in zip(stroke.points.x, stroke.points.y) {
             let point = CGPoint(x: CGFloat(x) / 100 * scale, y: CGFloat(y) / 100 * scale)
@@ -44,6 +44,9 @@ final class InkView: PenInput {
                 path.move(to: point)
             }
             path.addLine(to: point)
+        }
+        for guess in predicted {
+            path.addLine(to: CGPoint(x: guess.x * scale, y: guess.y * scale))
         }
         path.lineWidth = CGFloat(stroke.width) / 100 * scale
         path.lineCapStyle = .round
