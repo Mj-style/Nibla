@@ -6,7 +6,8 @@ import UIKit
 /// replay touches without an iPad. This only translates between them and UIKit.
 class PenInput: UIView {
     /// Fingers stop drawing in every window once a pencil has written, so that a palm can't
-    /// leave marks. Opening the app again lets them draw, in case the pencil is gone or flat.
+    /// leave marks. Opening the app again lets them draw, in case the pencil is gone or flat,
+    /// unless the iPad's own setting says that only the pencil draws.
     private static var pencilHasWritten = false
 
     private let page: any InkTarget

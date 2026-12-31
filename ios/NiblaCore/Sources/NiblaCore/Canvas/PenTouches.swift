@@ -54,12 +54,16 @@ public enum InkStep {
 /// **With a pencil** it is easy: the pencil writes, and from then on no finger does.
 ///
 /// **With a finger** the palm looks the same as the finger, so this goes by what they do.
-/// Every touch is recorded, and one that isn't trusted is only held back, so that a wrong
-/// first guess loses nothing:
-/// - A very broad touch is a palm.
-/// - A touch that stays in place is a palm if another one lands or moves, or if it stays long.
-/// - When a finger lifts, whatever is still resting beside it is a palm.
+/// A touch that may be a palm is held back: its ink is off the page, but it is still recorded.
+/// If it then writes, all of its ink comes back. If not, `isInk` decides when it lifts.
+/// - A very broad touch may be a palm.
+/// - So may one that stays in place while another one lands or moves.
+/// - So may one that is still there when another one lifts, unless it wrote more itself.
+/// - The more strokes others finish beside a touch, the farther it must go to come back.
 /// - When it isn't clear, both are kept. Extra ink can be erased, but lost ink is gone.
+///
+/// These are guesses, so they can be wrong. A short finger stroke can still be lost if a
+/// palm slides or lifts at the same moment, and a palm that slides far can leave a mark.
 public struct PenTouches {
     /// Screen points for each point of the page. A hand doesn't grow when the page is zoomed.
     public var scale = 1.0
@@ -68,16 +72,17 @@ public struct PenTouches {
 
     // These distances are guesses until someone writes on a real iPad.
     /// A touch that stays within this many screen points hasn't moved.
-    private static let still = 10.0
+    fileprivate static let still = 10.0
     /// A palm can slide a little. A touch that goes farther than this is surely ink.
-    private static let sure = 40.0
+    fileprivate static let sure = 40.0
     /// A touch this broad, in screen points, is a palm. A finger is about 10 to 25.
-    private static let broad = 40.0
+    fileprivate static let broad = 40.0
     /// A finger that stays in place for this many seconds is resting, and didn't mean a dot.
     private static let rest = 0.8
     /// How long finger ink waits for a pencil, which would show that it was a palm.
     private static let hold = 1.0
-    /// How long to wait for late corrections. They normally take less than a tenth of this.
+    /// How long to wait for late corrections, which normally take less than a tenth of this,
+    /// and for the end of a pencil stroke after the next one has begun.
     private static let patience = 1.0
 
     private var down: [Touch] = []
@@ -110,11 +115,11 @@ public struct PenTouches {
         guard let first = readings.first else { return [] }
         var steps: [InkStep] = []
         // Its end never arrived. Keep what it wrote.
-        if let index = down.firstIndex(where: { $0.id == id }) {
-            steps += lift(index)
+        if let index = find(id) {
+            steps += end(index)
         }
         if isPencil {
-            steps += makeWayForPencil()
+            steps += makeWayForPencil(at: first.sample.time)
         } else if !fingersDraw {
             return steps
         }
@@ -124,7 +129,9 @@ public struct PenTouches {
             touch.add(reading, scale: scale)
         }
         if !isPencil {
-            if touch.radius >= Self.broad {
+            if touch.palmSigns > 0 {
+                touch.isDrawing = false
+                down.append(touch)
                 return steps
             }
             for index in down.indices {
@@ -146,26 +153,29 @@ public struct PenTouches {
     /// Give it every touch that moved in one go, so that they are compared fairly.
     public mutating func moved(_ moves: [TouchMove]) -> [InkStep] {
         for move in moves {
-            guard let index = down.firstIndex(where: { $0.id == move.id }) else { continue }
+            guard let index = find(move.id) else { continue }
             for reading in move.readings {
                 down[index].add(reading, scale: scale)
             }
-            down[index].predicted = move.predicted
+            // The pencil is somewhere else by now if its next stroke has begun.
+            if down[index].replaced == nil {
+                down[index].predicted = move.predicted
+            }
         }
-        return removeBroadTouches() + wakeTouchesThatWrite()
+        return holdBackBroadTouches() + wakeTouchesThatWrite()
     }
 
     public mutating func ended(_ id: Int) -> [InkStep] {
-        guard let index = down.firstIndex(where: { $0.id == id }) else { return [] }
-        return lift(index)
+        guard let index = find(id) else { return [] }
+        return end(index)
     }
 
     /// iPadOS cancels a touch when a call or a system gesture interrupts it. What a pencil
     /// wrote until then was meant, so it stays. A finger may have been a palm or a swipe.
     public mutating func cancelled(_ id: Int) -> [InkStep] {
-        guard let index = down.firstIndex(where: { $0.id == id }) else { return [] }
+        guard let index = find(id) else { return [] }
         if down[index].isPencil {
-            return lift(index)
+            return end(index)
         } else {
             return drop(index)
         }
@@ -202,6 +212,10 @@ public struct PenTouches {
 
     /// Finishes what has waited long enough. Call it about twice a second.
     public mutating func tick(at now: TimeInterval) -> [InkStep] {
+        finishPencilStrokes(at: now) + finishWaitingInk(at: now)
+    }
+
+    private mutating func finishWaitingInk(at now: TimeInterval) -> [InkStep] {
         var steps: [InkStep] = []
         while let first = held.first, now - first.lifted >= Self.hold {
             steps.append(.finish(first.recorder.stroke))
@@ -224,10 +238,10 @@ public struct PenTouches {
         return steps
     }
 
-    /// Waits for nothing any more, because the app may be paused now. Touches that are still
-    /// down can go on.
+    /// Hands over all the ink on the page, because the app may be paused now. Touches that
+    /// are still down can go on, and so can a pencil stroke whose end hasn't arrived.
     public mutating func pause() -> [InkStep] {
-        unsent() + tick(at: .infinity)
+        unsent() + finishWaitingInk(at: .infinity)
     }
 
     /// Ends every touch, because the page goes away.
@@ -239,17 +253,54 @@ public struct PenTouches {
         return steps + pause()
     }
 
+    // MARK: Pencil strokes that overlap
+
+    /// The touch with this number that hasn't ended. iPadOS may use a number again.
+    private func find(_ id: Int) -> Int? {
+        down.firstIndex { $0.id == id && !$0.hasEnded }
+    }
+
+    private mutating func end(_ index: Int) -> [InkStep] {
+        if !down[index].isPencil {
+            return lift(index)
+        }
+        down[index].hasEnded = true
+        down[index].predicted = []
+        let steps = finishPencilStrokes()
+        // If it has to wait for the stroke before it, at least the core has it.
+        return steps + unsent()
+    }
+
+    /// Finishes pencil strokes in the order they began. One that is still waiting for its
+    /// last points keeps the later ones waiting too, but not for long.
+    private mutating func finishPencilStrokes(at now: TimeInterval = -.infinity) -> [InkStep] {
+        var steps: [InkStep] = []
+        while let index = down.firstIndex(where: { $0.isPencil }) {
+            var isDone = down[index].hasEnded
+            if let replaced = down[index].replaced, now - max(replaced, down[index].latest) >= Self.patience {
+                isDone = true
+            }
+            if !isDone {
+                break
+            }
+            steps += lift(index)
+        }
+        return steps
+    }
+
     // MARK: Palms
 
-    private mutating func makeWayForPencil() -> [InkStep] {
+    private mutating func makeWayForPencil(at time: TimeInterval) -> [InkStep] {
         var steps: [InkStep] = []
         fingersDraw = false
-        while let touch = down.first {
-            if touch.isPencil {
-                // There is one pencil, so the end of its last stroke never arrived.
-                steps += lift(0)
-            } else {
-                steps += drop(0)
+        // Backwards, because removing one moves those after it.
+        for index in down.indices.reversed() {
+            if !down[index].isPencil {
+                steps += drop(index)
+            } else if down[index].replaced == nil {
+                // There is one pencil, so this stroke is over. Its last points may still come.
+                down[index].replaced = time
+                down[index].predicted = []
             }
         }
         for one in held {
@@ -263,14 +314,10 @@ public struct PenTouches {
         return steps
     }
 
-    private mutating func removeBroadTouches() -> [InkStep] {
+    private mutating func holdBackBroadTouches() -> [InkStep] {
         var steps: [InkStep] = []
-        // Backwards, because removing one moves those after it.
-        for index in down.indices.reversed() {
-            let touch = down[index]
-            if !touch.isPencil, touch.radius >= Self.broad, touch.farthest < Self.sure {
-                steps += drop(index)
-            }
+        for index in down.indices where down[index].isDrawing && down[index].palmSigns > 0 {
+            steps += holdBack(index)
         }
         return steps
     }
@@ -281,13 +328,14 @@ public struct PenTouches {
         for index in down.indices where !down[index].isDrawing {
             let moved = down[index].moved
             let isOutdone = down.contains { $0.isDrawing && $0.moved * 2 >= moved }
-            if moved < Self.still || isOutdone {
+            if !down[index].hasWritten || isOutdone {
                 continue
             }
             for other in down.indices where down[other].isDrawing && down[other].farthest < Self.still {
                 steps += holdBack(other)
             }
             down[index].isDrawing = true
+            down[index].trust()
         }
         return steps
     }
@@ -304,12 +352,17 @@ public struct PenTouches {
         }
         if !touch.isPencil {
             held.append(Held(recorder: touch.recorder, farthest: touch.farthest, lifted: touch.latest))
-            return steps + removePalms(beside: touch)
+            return steps + holdBackPalms(beside: touch)
         }
         steps.append(.finish(touch.recorder.stroke))
         if !touch.awaited.isEmpty {
+            // From here on its last force corrections have as long as those of any stroke.
+            var lifted = touch.latest
+            if let replaced = touch.replaced {
+                lifted = max(lifted, replaced)
+            }
             settling.append(
-                Settling(recorder: touch.recorder, was: touch.recorder.stroke, awaited: touch.awaited, lifted: touch.latest))
+                Settling(recorder: touch.recorder, was: touch.recorder.stroke, awaited: touch.awaited, lifted: lifted))
         }
         return steps
     }
@@ -325,26 +378,43 @@ public struct PenTouches {
         if touch.isDrawing {
             return true
         }
+        if touch.isDoubted, !touch.hasWritten {
+            return false
+        }
         // It was held back. It is ink unless another touch was clearly the one writing.
         return !down.contains { $0.isDrawing && $0.moved >= max(Self.still, touch.moved * 2) }
     }
 
-    /// A finger lifts between strokes and a palm stays, so what is left lying is a palm. A
-    /// touch that has only just landed may be the next stroke, so that one stays.
-    private mutating func removePalms(beside finger: Touch) -> [InkStep] {
+    /// A finger lifts between strokes and a palm stays, so what is left lying may be a palm.
+    /// But the touch that lifted may have been the palm, so the others are still recorded.
+    private mutating func holdBackPalms(beside lifted: Touch) -> [InkStep] {
         var steps: [InkStep] = []
-        for index in down.indices.reversed() {
+        for index in down.indices {
             let other = down[index]
-            let isPalm: Bool
-            if other.farthest < Self.still {
-                isPalm = finger.moved >= Self.still || finger.latest - other.landed >= Self.rest
-            } else if other.farthest < Self.sure {
-                isPalm = finger.moved >= max(Self.still, other.moved * 2)
-            } else {
-                isPalm = false
+            // A palm creeps along, so one that is known already is judged by this stroke only.
+            var size = other.farthest
+            if other.palmSigns > 0 {
+                size = other.moved
             }
-            if isPalm {
-                steps += drop(index)
+            let mayBePalm: Bool
+            if size < Self.still {
+                mayBePalm = lifted.moved >= Self.still || lifted.latest - other.landed >= Self.rest
+            } else if other.isDrawing {
+                // Its ink is on the page, so it takes a clear stroke to doubt it.
+                mayBePalm = size < Self.sure && lifted.moved >= max(Self.sure, size * 2)
+            } else {
+                mayBePalm = (size < Self.sure || other.palmSigns > 0) && lifted.moved >= size * 2
+            }
+            if !mayBePalm {
+                continue
+            }
+            if other.isDrawing {
+                steps += holdBack(index)
+            }
+            if other.landed > lifted.landed, other.farthest < Self.still, other.palmSigns == 0 {
+                down[index].mayBeNext = true
+            } else {
+                down[index].addPalmSign()
             }
         }
         return steps
@@ -360,7 +430,8 @@ public struct PenTouches {
         return steps
     }
 
-    /// Forgets a touch and its ink. Its later moves are ignored.
+    /// Forgets a touch and its ink, and its later moves are ignored. Only for a finger that
+    /// iPadOS cancelled, or that a pencil showed to be a palm.
     private mutating func drop(_ index: Int) -> [InkStep] {
         takeBack(down.remove(at: index).recorder)
     }
@@ -388,15 +459,25 @@ private struct Touch {
     let id: Int
     let isPencil: Bool
     var recorder: StrokeRecorder
-    /// False while it may be a palm. It is still recorded.
+    /// False while it is held back because it may be a palm. It is still recorded.
     var isDrawing = true
     let landed: TimeInterval
     var latest: TimeInterval
+    /// When the next pencil stroke began, if the end of this one hadn't arrived by then.
+    var replaced: TimeInterval?
+    /// True for a pencil stroke that only waits for the one before it.
+    var hasEnded = false
+    /// It landed during a stroke that has ended since, so it is a palm or the next stroke.
+    var mayBeNext = false
+    /// How many strokes others finished while it lay there. A very broad touch has one too.
+    private(set) var palmSigns = 0
+    /// How far it has gone since the last of these signs, in screen points.
+    private var sinceSign = 0.0
+    private var signedAt: PenSample
     /// The farthest it has been from where it landed, in screen points.
     var farthest = 0.0
     /// The same since the last time another touch landed, to compare the two.
     var moved = 0.0
-    var radius: Double
     /// The points that will be corrected, by the number of the reading.
     var awaited: [Int: Int] = [:]
     var predicted: [PenSample] = []
@@ -410,13 +491,14 @@ private struct Touch {
         self.recorder = recorder
         landed = first.sample.time
         latest = first.sample.time
-        radius = first.radius
         origin = first.sample
+        signedAt = first.sample
         comparedFrom = first.sample
         last = first.sample
         if let estimate = first.estimate {
             awaited[estimate] = 0
         }
+        notice(first.radius)
     }
 
     mutating func add(_ reading: TouchReading, scale: Double) {
@@ -426,14 +508,53 @@ private struct Touch {
         }
         last = reading.sample
         latest = max(latest, last.time)
-        radius = max(radius, reading.radius)
         farthest = max(farthest, distance(from: origin, to: last) * scale)
         moved = max(moved, distance(from: comparedFrom, to: last) * scale)
+        sinceSign = max(sinceSign, distance(from: signedAt, to: last) * scale)
+        notice(reading.radius)
+    }
+
+    /// A finger can flatten at the end of a long stroke, so then being broad means nothing.
+    private mutating func notice(_ radius: Double) {
+        if !isPencil, radius >= PenTouches.broad, farthest < PenTouches.sure || palmSigns > 0 {
+            palmSigns = max(palmSigns, 1)
+            startSign()
+        }
     }
 
     mutating func compareFromHere() {
         comparedFrom = last
         moved = 0
+    }
+
+    mutating func addPalmSign() {
+        palmSigns += 1
+        startSign()
+    }
+
+    private mutating func startSign() {
+        signedAt = last
+        sinceSign = 0
+    }
+
+    var isDoubted: Bool { mayBeNext || palmSigns > 0 }
+
+    /// Whether a touch that was held back has gone far enough to be writing.
+    var hasWritten: Bool {
+        if palmSigns > 0 {
+            // Two strokes beside it are as clear as it gets, and a long line still comes back.
+            return sinceSign > PenTouches.sure * Double(min(palmSigns, 2))
+        } else if mayBeNext {
+            return farthest >= PenTouches.still
+        } else {
+            return moved >= PenTouches.still
+        }
+    }
+
+    /// It wrote, so the doubts were wrong.
+    mutating func trust() {
+        mayBeNext = false
+        palmSigns = 0
     }
 }
 
