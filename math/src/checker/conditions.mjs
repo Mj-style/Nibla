@@ -1,9 +1,9 @@
 // Whether a condition elsewhere on the page, such as 0<x, explains a step that looks wrong.
 //
 // A condition excuses a step that is right for every number we try that meets it. If part of the condition
-// can't be read, one number for which the step is right is enough.
+// can't be read, one number for which the step is right is enough, except for an inequality.
 import * as v from '../value.mjs';
-import { allNodes, lettersOfAll, readLine } from './line.mjs';
+import { allNodes, isInequality, lettersOfAll, readLine } from './line.mjs';
 import { maybe, valueOf } from './numbers.mjs';
 import { pointsFor } from './points.mjs';
 import { rightSomewhere } from './quiet.mjs';
@@ -73,13 +73,17 @@ function explains(work, conditions, isPartlyRead) {
   const fits = ({ values }) => conditions.every(({ line, isWhole }) => !isWhole || isWholeNumber(valueOf(line.relations[0].sides[0], values)));
   const tried = { points: points.filter(fits), groups: groups.map((group) => group.filter(fits)), free };
   if (tried.points.length === 0) {
-    // This case has no answer, or the condition was too hard to work out.
-    return conditions.length < 2;
+    // This case has no answer, or the condition was too hard to work out. A plain inequality has no such cases.
+    return conditions.length < 2 && (!isInequality(work.to) || hasCases(work));
   }
   if (!tried.points.some((point) => point.holds)) {
     return false;
   }
-  if (isPartlyRead || tried.points.every((point) => !point.proof)) {
+  if (tried.points.every((point) => !point.proof)) {
+    return true;
+  }
+  // Nearly every wrong inequality is right for some number, so there one number isn't enough.
+  if (isPartlyRead && !isInequality(work.to)) {
     return true;
   }
   return rightSomewhere(work, tried);

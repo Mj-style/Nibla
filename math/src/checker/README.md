@@ -34,6 +34,14 @@ The whole explanation has one limit on its work, as big as the one for the verdi
 
 `page.mjs` finds the step on a page. It also looks at the rest of the page before it marks anything: a condition such as x > 0, a value worked out elsewhere, or the other answer written further down. All these other readings share one limit, again as big as the one for the verdict, so a long page can't add up to a long wait. If it runs out before every reading is checked, the answer is `unsure`, because the reading that explains the step may be among the rest.
 
+A condition on the page excuses a step that is right for every number we try that meets it (`conditions.mjs`). If part of the condition can't be read, such as words or a set, one number for which the step is right is enough. So a step that is wrong for every number stays a slip. There are three exceptions:
+
+- An equation that has a root or an absolute value, or that only leaves out an answer, is excused if no number we try meets the condition. In work by cases, a case may have no answer.
+- Several conditions count together only if some number we try meets them all.
+- `x>0` and `x\ne0`, with a plain letter in front, also follow an older and wider rule in `page.mjs`: any answer that meets the condition is excused.
+
+`conditions` and `definitions` in `formats/latex.mjs` read the ways to write a condition or a value. `validate.mjs` uses the same `definitions`.
+
 [Decision 7](../../../docs/adr/0007-the-checker-stays-quiet-about-habits.md) explains steps 4 and 6 with examples.
 
 ## What the caller must do
