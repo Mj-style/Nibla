@@ -45,9 +45,16 @@ use crate::{Error, Result, Stroke};
 /// "Nibl" in ASCII. It marks the file as ours.
 const APPLICATION_ID: i64 = 0x4e69_626c;
 
-/// How many rows on each side of a changed one are read again. A block has room for fewer
-/// entries than this, because the smallest takes about 80 of its 4096 bytes.
-const NEAR: i64 = 50;
+/// How many bytes of rows on each side of a changed one are read again. SQLite moves rows
+/// between a block of 4096 bytes and the two beside it, so this is three blocks.
+const NEAR: i64 = 3 * 4096;
+
+/// The entries of a page, as the index on places has them.
+const PLACES: &str =
+    "SELECT rowid, list, place FROM entry INDEXED BY sqlite_autoindex_entry_1 WHERE page = ?1 ORDER BY list, place";
+
+/// The entries of a page, as the index on ids has them.
+const IDS: &str = "SELECT rowid, list, id FROM entry INDEXED BY sqlite_autoindex_entry_2 WHERE page = ?1";
 
 /// Each entry upgrades a library by one version. Never edit an entry that has shipped.
 const UPGRADES: [&str; 1] = ["
@@ -225,7 +232,7 @@ impl Store {
     pub fn page(&mut self, id: Uuid) -> Result<Page> {
         // One transaction, so the page can't change between two reads.
         let tx = self.db.unchecked_transaction()?;
-        let mut read = read_page(&tx, id, None);
+        let mut read = read_page(&tx, id);
         drop(tx);
         match &mut read {
             Ok(page) => match &page.damage {
@@ -333,14 +340,9 @@ impl Store {
         // SQLite trusts what a block says about its free room. If that is wrong, it may have
         // written over other entries, so look before this counts.
         for (page, rows) in touched {
-            let damage = match read_page(&tx, page, Some(&rows)) {
-                Ok(page) => page.damage,
-                Err(Error::Damaged(why)) => Some(why),
-                Err(Error::NoSuchPage(_)) => None,
+            match check_saved(&tx, page, &rows) {
+                Ok(()) | Err(Error::NoSuchPage(_)) => {}
                 Err(error) => return Err((Some(page), error)),
-            };
-            if let Some(why) = damage {
-                return Err((Some(page), Error::Damaged(why)));
             }
         }
         tx.commit().map_err(unclear)?;
@@ -389,7 +391,7 @@ impl Store {
 /// may be committed.
 pub(crate) fn insert_page(db: &Connection, notebook: i64, place: i64, page: &Page) -> Result<()> {
     write_page(db, notebook, place, page)?;
-    let stored = read_page(db, page.id(), None)?;
+    let stored = read_page(db, page.id())?;
     // The stored date may be spelled another way, such as 140 for 1.4e2.
     let has_field = |(name, json): (&String, &String)| name == "changed" || stored.head.get(name) == Some(json);
     if stored.damage.is_none() && stored.lists == page.lists && page.head.iter().all(has_field) {
@@ -425,10 +427,7 @@ fn write_page(db: &Connection, notebook: i64, place: i64, page: &Page) -> Result
 
 /// Reads a page and checks all of it: every entry, whether both indexes agree with the
 /// entries, and the page's own row. What can't be read or doesn't agree goes in `damage`.
-///
-/// After a save, `touched` holds the rows that it wrote or removed. Then only the entries stored
-/// near those are read, and the rest are left out. That keeps saving to a full page fast.
-fn read_page(db: &Connection, id: Uuid, touched: Option<&HashSet<i64>>) -> Result<Page> {
+fn read_page(db: &Connection, id: Uuid) -> Result<Page> {
     let row = read_page_row(db, id)?;
     let text =
         std::str::from_utf8(&row.head).map_err(|error| Error::Damaged(format!("the page's own fields: {error}")));
@@ -454,7 +453,7 @@ fn read_page(db: &Connection, id: Uuid, touched: Option<&HashSet<i64>>) -> Resul
     };
     head.insert("changed".into(), changed.to_string());
 
-    let (listed, disagreement) = list_entries(db, row.num, touched)?;
+    let (listed, disagreement) = list_entries(db, row.num)?;
     let mut lists = [vec![], vec![], vec![]];
     let mut damaged = vec![];
     for Listed { list, id, entry } in listed {
@@ -615,14 +614,9 @@ struct Line {
 ///
 /// It also says so if the indexes and the rows don't agree on everything. Then the entries may
 /// be fine, but writing could lose some of them.
-fn list_entries(db: &Connection, page: i64, touched: Option<&HashSet<i64>>) -> Result<(Vec<Listed>, Option<String>)> {
-    let (mut first, first_damage) = read_index(
-        db,
-        page,
-        "SELECT rowid, list, place FROM entry INDEXED BY sqlite_autoindex_entry_1 WHERE page = ?1 ORDER BY list, place",
-    )?;
-    let (second, second_damage) =
-        read_index(db, page, "SELECT rowid, list, id FROM entry INDEXED BY sqlite_autoindex_entry_2 WHERE page = ?1")?;
+fn list_entries(db: &Connection, page: i64) -> Result<(Vec<Listed>, Option<String>)> {
+    let (mut first, first_damage) = read_index(db, page, PLACES)?;
+    let (second, second_damage) = read_index(db, page, IDS)?;
     let place_of = |line: &Line| if let Value::Integer(place) = line.key { place } else { 0 };
     let place_key = |line: &Line| (line.list, place_of(line));
     // SQLite finds things by halving, so it only finds all of them if they're in order.
@@ -636,10 +630,6 @@ fn list_entries(db: &Connection, page: i64, touched: Option<&HashSet<i64>>) -> R
         rows.sort_by_key(place_key);
         rest = std::mem::replace(&mut first, rows);
     }
-    let near = match touched {
-        Some(touched) => rows_near(db, page, touched)?,
-        None => Near::default(),
-    };
 
     let mut by_row: HashMap<i64, &Line> = HashMap::new();
     for line in &second {
@@ -661,10 +651,6 @@ fn list_entries(db: &Connection, page: i64, touched: Option<&HashSet<i64>>) -> R
                 listed.push(Listed { list: line.list, id: None, entry });
                 agrees = false;
             }
-            continue;
-        }
-        if touched.is_some() && !near.has(line.row) {
-            agrees = agrees && other.is_some_and(|other| other.list == line.list);
             continue;
         }
         let mut list = line.list;
@@ -705,8 +691,6 @@ fn list_entries(db: &Connection, page: i64, touched: Option<&HashSet<i64>>) -> R
         };
         listed.push(Listed { list, id, entry });
     }
-    // Neither index may have lost a row that was just written, or one beside it.
-    agrees = agrees && near.on_page.iter().all(|row| seen.contains(row));
     let damage = if agrees { None } else { Some("the page's entries and their indexes don't agree".into()) };
     Ok((listed, damage))
 }
@@ -717,56 +701,126 @@ fn are_in_order(one: &Line, other: &Line) -> bool {
     key(one) < key(other) || (one.key == Value::Null && other.key == Value::Null)
 }
 
-/// The part of the table around the rows that a save touched.
-#[derive(Default)]
-struct Near {
-    /// The first and last row of each stretch, in order. A row that is in one of these but not
-    /// in the table any more was lost, so these are numbers and not a list of rows.
-    stretches: Vec<(i64, i64)>,
-    /// The rows in there that say they belong to the page.
-    on_page: Vec<i64>,
-}
-
-impl Near {
-    fn has(&self, row: i64) -> bool {
-        let next = self.stretches.partition_point(|(_, last)| *last < row);
-        self.stretches.get(next).is_some_and(|(first, _)| *first <= row)
+/// Checks a page after a save, before the save counts. `touched` holds the rows that it wrote or
+/// removed.
+///
+/// This reads the page's own row, all of the page in both indexes, and the entries that are
+/// stored near the touched ones. Reading every entry again would make saving to a full page slow.
+fn check_saved(db: &Connection, id: Uuid, touched: &HashSet<i64>) -> Result<()> {
+    let row = read_page_row(db, id)?;
+    if let Some(why) = row.damage {
+        return Err(Error::Damaged(why));
     }
+    if row.version > page::VERSION {
+        return Ok(()); // It has no entries, and every edit to it was refused.
+    }
+    let text =
+        std::str::from_utf8(&row.head).map_err(|error| Error::Damaged(format!("the page's own fields: {error}")))?;
+    page::stored_head(text, id, row.version)?;
+
+    let disagree = || Error::Damaged("the page's entries and their indexes don't agree".into());
+    let mut places: Vec<(i64, i64, i64)> = vec![];
+    let mut find = db.prepare_cached(PLACES)?;
+    let mut rows = find.query([row.num])?;
+    while let Some(line) = rows.next()? {
+        let (row, list, place) = (line.get(0)?, line.get(1)?, line.get(2)?);
+        if places.last().is_some_and(|(_, last_list, last_place)| (*last_list, *last_place) >= (list, place)) {
+            return Err(disagree());
+        }
+        places.push((row, list, place));
+    }
+    let mut ids: Vec<(i64, i64, Option<Uuid>)> = vec![];
+    let mut find = db.prepare_cached(IDS)?;
+    let mut rows = find.query([row.num])?;
+    while let Some(line) = rows.next()? {
+        let (row, list, id) = (line.get(0)?, line.get(1)?, line.get(2)?);
+        // Only entries without an id may be equal.
+        if ids.last().is_some_and(|(_, last_list, last_id)| last_id.is_some() && (*last_id, *last_list) >= (id, list)) {
+            return Err(disagree());
+        }
+        ids.push((row, list, id));
+    }
+    // Both indexes must know the same rows, each of them once.
+    places.sort_unstable();
+    ids.sort_unstable();
+    if places.len() != ids.len() {
+        return Err(disagree());
+    }
+    for (one, other) in places.iter().zip(&ids) {
+        if (one.0, one.1) != (other.0, other.1) {
+            return Err(disagree());
+        }
+    }
+
+    let mut find = db.prepare_cached(
+        "SELECT rowid, list, place, id, body FROM entry NOT INDEXED WHERE rowid BETWEEN ?1 AND ?2 AND page = ?3",
+    )?;
+    for (first, last) in stretches_near(db, touched)? {
+        // The table must have exactly the rows that the indexes lead to.
+        let start = places.partition_point(|line| line.0 < first);
+        let end = places.partition_point(|line| line.0 <= last);
+        let mut known = places[start..end].iter().zip(&ids[start..end]);
+        let mut rows = find.query([first, last, row.num])?;
+        while let Some(stored) = rows.next()? {
+            let (place, id) = known.next().ok_or_else(disagree)?;
+            if (stored.get(0)?, stored.get(1)?, stored.get(2)?) != *place || stored.get::<_, Option<Uuid>>(3)? != id.2 {
+                return Err(disagree());
+            }
+            check_entry(id.2, stored.get_ref(4)?.as_blob().map_err(rusqlite::Error::from)?)?;
+        }
+        if known.next().is_some() {
+            return Err(disagree());
+        }
+    }
+    Ok(())
 }
 
-/// Finds all rows that may be in the same blocks as these.
-fn rows_near(db: &Connection, page: i64, touched: &HashSet<i64>) -> Result<Near> {
+/// The first and last row of each part of the table that a save may have rearranged, in order.
+fn stretches_near(db: &Connection, touched: &HashSet<i64>) -> Result<Vec<(i64, i64)>> {
     let mut touched: Vec<i64> = touched.iter().copied().collect();
     touched.sort_unstable();
     let mut before = db.prepare_cached(
-        "SELECT min(rowid) FROM (SELECT rowid FROM entry NOT INDEXED WHERE rowid < ?1 ORDER BY rowid DESC LIMIT ?2)",
+        "SELECT rowid, octet_length(body) FROM entry NOT INDEXED WHERE rowid < ?1 ORDER BY rowid DESC",
     )?;
-    let mut after = db.prepare_cached(
-        "SELECT max(rowid) FROM (SELECT rowid FROM entry NOT INDEXED WHERE rowid > ?1 ORDER BY rowid LIMIT ?2)",
-    )?;
+    let mut after =
+        db.prepare_cached("SELECT rowid, octet_length(body) FROM entry NOT INDEXED WHERE rowid > ?1 ORDER BY rowid")?;
     let mut stretches: Vec<(i64, i64)> = vec![];
-    // Rows close together are looked up in one go.
-    for group in touched.chunk_by(|one, next| next.saturating_sub(*one) <= NEAR) {
-        let (Some(&lowest), Some(&highest)) = (group.first(), group.last()) else { continue };
-        let from: Option<i64> = before.query_row([lowest, NEAR], |row| row.get(0))?;
-        let to: Option<i64> = after.query_row([highest, NEAR], |row| row.get(0))?;
-        // If rows are missing from the table, what it says may stop too early.
-        let from = from.unwrap_or(lowest).min(lowest.saturating_sub(NEAR));
-        let to = to.unwrap_or(highest).max(highest.saturating_add(NEAR));
-        match stretches.last_mut() {
-            Some((_, last)) if *last >= from => *last = to.max(*last),
-            _ => stretches.push((from, to)),
+    for (i, &row) in touched.iter().enumerate() {
+        if stretches.last().is_none_or(|(_, last)| *last < row) {
+            // Where the table ends, the indexes may still know a row that it has lost.
+            stretches.push((last_row_near(&mut before, row)?.unwrap_or(i64::MIN), row));
+        }
+        let last = match touched.get(i + 1) {
+            // Many rows close together, such as after erasing a lot, are looked up in one go.
+            Some(&next) if next.saturating_sub(row) <= 16 => next,
+            _ => last_row_near(&mut after, row)?.unwrap_or(i64::MAX),
+        };
+        if let Some(stretch) = stretches.last_mut() {
+            stretch.1 = last.max(stretch.1);
         }
     }
-    let mut between =
-        db.prepare_cached("SELECT rowid FROM entry NOT INDEXED WHERE rowid BETWEEN ?1 AND ?2 AND page = ?3")?;
-    let mut on_page = vec![];
-    for (first, last) in &stretches {
-        for row in between.query_map([*first, *last, page], |row| row.get(0))? {
-            on_page.push(row?);
+    // Two of them may overlap a little. Then a few rows are read twice, which does no harm.
+    Ok(stretches)
+}
+
+/// Goes from one row in the direction of the query, until it has passed enough bytes. It gives
+/// back nothing if the table ends before that.
+fn last_row_near(query: &mut rusqlite::CachedStatement<'_>, start: i64) -> Result<Option<i64>> {
+    let mut rows = query.query([start])?;
+    let mut bytes = 0;
+    while let Some(row) = rows.next()? {
+        // Most of a long body is in blocks of its own. Then at least 489 bytes are in this one.
+        let size: i64 = row.get(1)?;
+        if size > 4000 {
+            bytes += 489;
+        } else {
+            bytes += size;
+        }
+        if bytes >= NEAR {
+            return Ok(Some(row.get(0)?));
         }
     }
-    Ok(Near { stretches, on_page })
+    Ok(None)
 }
 
 /// What an index says about a page, and the damage that stopped it, if any.
@@ -787,6 +841,18 @@ fn read_index(db: &Connection, page: i64, sql: &str) -> Result<(Vec<Line>, Optio
         };
         lines.push(Line { row: row.get(0)?, list: row.get_ref(1)?.as_i64().unwrap_or(-1), key });
     }
+}
+
+/// The same check as `read_entry`, but faster. The checksum already shows that the text is the one
+/// that was stored, so it only has to have the right id in it.
+fn check_entry(id: Option<Uuid>, body: &[u8]) -> Result<()> {
+    if let Some(id) = id
+        && unpack(body)?.contains(&id.to_string())
+    {
+        return Ok(());
+    }
+    // An id can also be written in capitals.
+    read_entry(id.as_ref().map(|id| id.as_bytes().as_slice()), body).map(|_| ())
 }
 
 fn read_entry(id: Option<&[u8]>, body: &[u8]) -> Result<Entry> {
