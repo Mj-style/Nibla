@@ -89,14 +89,30 @@ private final class Hand {
         sender.perform(touches.ended(id))
     }
 
+    /// Goes on in a straight line, in this many moves. Gives the points it added.
+    @discardableResult
+    func slide(_ id: Int, from: (Double, Double), to: (Double, Double), at time: Double, moves: Int) -> [[Int64]] {
+        var points: [[Int64]] = []
+        for step in 1...moves {
+            let part = Double(step) / Double(moves)
+            let x = from.0 + (to.0 - from.0) * part
+            let y = from.1 + (to.1 - from.1) * part
+            move(id, x, y, at: time + 0.004 * Double(step))
+            points.append([Int64((x * 100).rounded()), Int64((y * 100).rounded())])
+        }
+        return points
+    }
+
     /// A line to the right, 100 points long, in a fifth of a second. Gives its x values.
     @discardableResult
-    func draw(_ id: Int, y: Double, at time: Double, pencil: Bool = false, length: Double = 100) -> [Int64] {
+    func draw(
+        _ id: Int, y: Double, at time: Double, pencil: Bool = false, length: Double = 100, rise: Double = 0
+    ) -> [Int64] {
         land(id, 100, y, at: time, pencil: pencil)
         var xs: [Int64] = [10_000]
         for step in 1...10 {
             let x = 100 + length * Double(step) / 10
-            move(id, x, y, at: time + 0.02 * Double(step), pencil: pencil)
+            move(id, x, y + rise * Double(step), at: time + 0.02 * Double(step), pencil: pencil)
             xs.append(Int64((x * 100).rounded()))
         }
         lift(id)
@@ -125,6 +141,19 @@ private func xs(_ strokes: [Stroke]) -> [[Int64]] {
     var all: [[Int64]] = []
     for stroke in strokes {
         all.append(stroke.points.x)
+    }
+    return all
+}
+
+/// Every point of every stroke, as x and y.
+private func places(_ strokes: [Stroke]) -> [[[Int64]]] {
+    var all: [[[Int64]]] = []
+    for stroke in strokes {
+        var points: [[Int64]] = []
+        for (x, y) in zip(stroke.points.x, stroke.points.y) {
+            points.append([x, y])
+        }
+        all.append(points)
     }
     return all
 }
@@ -163,6 +192,24 @@ final class PenTouchesTests: XCTestCase {
         XCTAssertTrue(hand.touches.isIdle, "still waiting", line: line)
         XCTAssertTrue(hand.touches.liveInk.isEmpty, line: line)
         XCTAssertTrue(hand.sender.unfinished.isEmpty, line: line)
+    }
+
+    /// These lines are on the page once each, whole and in this order. A palm may have left a
+    /// mark too, at `palmsFrom` or farther right. The page and the core must agree.
+    @MainActor
+    private func assertKept(
+        _ page: PageOfNotes, _ hand: Hand, _ lines: [[[Int64]]], palmsFrom: Int64 = 30_000, _ note: String = "",
+        line: UInt = #line
+    ) {
+        var written: [Stroke] = []
+        for stroke in page.strokes where (stroke.points.x.first ?? 0) < palmsFrom {
+            written.append(stroke)
+        }
+        XCTAssertEqual(places(written), lines, note, line: line)
+        let shown = page.strokes.sorted { $0.id.uuidString < $1.id.uuidString }
+        let saved = page.saved.sorted { $0.id.uuidString < $1.id.uuidString }
+        XCTAssertEqual(shown, saved, note, line: line)
+        XCTAssertTrue(hand.touches.isIdle, "still waiting " + note, line: line)
     }
 
     // MARK: The pencil
@@ -291,6 +338,125 @@ final class PenTouchesTests: XCTestCase {
         hand.lift(2)
         await hand.rest(until: 4)
         assertInk(page, hand, [[100, 200], [500, 600], [800]])
+    }
+
+    // MARK: A pencil stroke that begins before the last one has ended
+
+    /// The first stroke has two points, then the second one lands.
+    @MainActor
+    private func overlap(_ hand: Hand) {
+        hand.land(1, hand.reading(1, 1, 0, pencil: true, force: 0.1, estimate: 1), pencil: true)
+        hand.move(1, 2, 1, at: 0.01, pencil: true)
+        hand.land(2, 5, 5, at: 0.05, pencil: true)
+    }
+
+    @MainActor
+    func testTheLastPointsOfAPencilStrokeMayComeAfterTheNextOneBegan() async {
+        let page = PageOfNotes()
+        let hand = Hand(on: page)
+        overlap(hand)
+        hand.move(1, 3, 1, at: 0.02, pencil: true)
+        hand.move(2, 6, 5, at: 0.06, pencil: true)
+        hand.sender.perform(hand.touches.unsent())
+        hand.move(1, 4, 1, at: 0.03, pencil: true)
+        hand.lift(1)
+        hand.move(2, 7, 5, at: 0.07, pencil: true)
+        hand.lift(2)
+        await hand.rest(until: 3)
+        assertInk(page, hand, [[100, 200, 300, 400], [500, 600, 700]])
+    }
+
+    @MainActor
+    func testTheNextPencilStrokeMayEvenEndFirst() async {
+        let page = PageOfNotes()
+        let hand = Hand(on: page)
+        overlap(hand)
+        hand.move(2, 6, 5, at: 0.06, pencil: true)
+        hand.lift(2)
+        await hand.sender.finished()
+        XCTAssertEqual(xs(page.saved), [[100, 200], [500, 600]], "both are safe already")
+        XCTAssertEqual(hand.touches.liveInk.count + page.strokes.count, 2, "both can be seen")
+        // iPadOS may use the number of the second one again.
+        hand.land(2, 8, 8, at: 0.1, pencil: true)
+        hand.move(1, 3, 1, at: 0.02, pencil: true)
+        hand.move(2, 9, 8, at: 0.11, pencil: true)
+        hand.lift(1)
+        hand.lift(2)
+        await hand.rest(until: 3)
+        assertInk(page, hand, [[100, 200, 300], [500, 600], [800, 900]])
+    }
+
+    @MainActor
+    func testAPencilStrokeWhoseEndNeverComesWaitsOnlyASecond() async {
+        let page = PageOfNotes()
+        let hand = Hand(on: page)
+        overlap(hand)
+        hand.move(1, 3, 1, at: 0.02, pencil: true)
+        hand.lift(2)
+        // It is saved while it waits, and leaving the app doesn't cut it off.
+        hand.sender.perform(hand.touches.pause())
+        hand.sender.sendNow()
+        XCTAssertEqual(xs(page.saved), [[100, 200, 300], [500]])
+        hand.move(1, 4, 1, at: 0.03, pencil: true)
+        await hand.rest(until: 0.9)
+        XCTAssertFalse(hand.touches.isIdle)
+        await hand.rest(until: 1.1)
+        assertInk(page, hand, [[100, 200, 300, 400], [500]])
+        hand.move(1, 9, 1, at: 1.2, pencil: true)
+        hand.lift(1)
+        await hand.rest(until: 3)
+        assertInk(page, hand, [[100, 200, 300, 400], [500]])
+    }
+
+    @MainActor
+    func testAPencilStrokeCancelledAfterTheNextOneBeganIsKept() async {
+        let page = PageOfNotes()
+        let hand = Hand(on: page)
+        overlap(hand)
+        hand.move(1, 3, 1, at: 0.02, pencil: true)
+        hand.sender.perform(hand.touches.cancelled(1))
+        hand.move(1, 4, 1, at: 0.03, pencil: true)
+        hand.move(2, 6, 5, at: 0.06, pencil: true)
+        hand.lift(2)
+        await hand.rest(until: 3)
+        assertInk(page, hand, [[100, 200, 300], [500, 600]])
+    }
+
+    @MainActor
+    func testLateCorrectionsReachTheRightOneOfTwoPencilStrokes() async {
+        for endsFirst in [true, false] {
+            let page = PageOfNotes()
+            let hand = Hand(on: page)
+            overlap(hand)
+            hand.move(1, [hand.reading(3, 1, 0.02, pencil: true, force: 0.1, estimate: 2)])
+            hand.move(2, [hand.reading(6, 5, 0.06, pencil: true, force: 0.1, estimate: 3)])
+            let first = hand.reading(1, 1, 0, pencil: true, force: 0.7).sample
+            let second = hand.reading(3, 1, 0.02, pencil: true, force: 0.8).sample
+            let other = hand.reading(6, 5, 0.06, pencil: true, force: 0.9).sample
+            hand.sender.perform(hand.touches.corrected(1, with: first, isFinal: true))
+            if endsFirst {
+                hand.lift(1)
+            }
+            hand.sender.perform(hand.touches.corrected(2, with: second, isFinal: true))
+            hand.lift(2)
+            hand.sender.perform(hand.touches.corrected(3, with: other, isFinal: true))
+            await hand.rest(until: 3)
+            assertInk(page, hand, [[100, 200, 300], [500, 600]])
+            XCTAssertEqual(page.strokes.first?.points.force, [700, 500, 800])
+            XCTAssertEqual(page.strokes.last?.points.force, [500, 900])
+        }
+    }
+
+    @MainActor
+    func testClosingThePageKeepsBothPencilStrokes() async {
+        let page = PageOfNotes()
+        let hand = Hand(on: page)
+        overlap(hand)
+        hand.move(1, 3, 1, at: 0.02, pencil: true)
+        hand.lift(2)
+        hand.sender.perform(hand.touches.stop())
+        hand.sender.sendNow()
+        assertInk(page, hand, [[100, 200, 300], [500]])
     }
 
     // MARK: A palm and a pencil
@@ -491,6 +657,204 @@ final class PenTouchesTests: XCTestCase {
         XCTAssertEqual(page.strokes.count, 3)
     }
 
+    // In the next ones a palm lifts before the finger that is writing.
+
+    /// Runs the touches with something else happening after every step: a tick, the app being
+    /// left, or nothing. A line that is held back and comes back must still be saved once.
+    @MainActor
+    private func replay(
+        line: UInt = #line, _ play: @MainActor (Hand, @MainActor (Double) async -> Void) async -> [[Int64]]
+    ) async {
+        for kind in ["nothing", "unsent", "tick", "pause"] {
+            let page = PageOfNotes()
+            let hand = Hand(on: page)
+            let written = await play(hand) { time in
+                if kind == "unsent" {
+                    hand.sender.perform(hand.touches.unsent())
+                    await hand.sender.finished()
+                } else if kind == "tick" {
+                    hand.sender.perform(hand.touches.tick(at: time) + hand.touches.unsent())
+                } else if kind == "pause" {
+                    hand.sender.perform(hand.touches.pause())
+                    hand.sender.sendNow()
+                }
+            }
+            await hand.rest(until: 100)
+            assertKept(page, hand, [written], kind, line: line)
+        }
+    }
+
+    @MainActor
+    func testAPalmThatSlidesAndLiftsDoesNotStopTheFinger() async {
+        await replay { hand, pass in
+            hand.land(1, 300, 300, at: 0)
+            await pass(0)
+            hand.land(2, 100, 50, at: 0.5)
+            var line: [[Int64]] = [[10_000, 5000]]
+            await pass(0.5)
+            line += hand.slide(2, from: (100, 50), to: (104, 50), at: 0.5, moves: 4)
+            await pass(0.52)
+            hand.slide(1, from: (300, 300), to: (312, 300), at: 0.52, moves: 12)
+            await pass(0.57)
+            hand.lift(1)
+            await pass(0.57)
+            line += hand.slide(2, from: (104, 50), to: (109, 53), at: 0.57, moves: 5)
+            await pass(0.6)
+            line += hand.slide(2, from: (109, 53), to: (200, 50), at: 0.6, moves: 20)
+            await pass(0.7)
+            line += hand.slide(2, from: (200, 50), to: (400, 50), at: 0.7, moves: 40)
+            await pass(0.9)
+            hand.lift(2)
+            return line
+        }
+    }
+
+    @MainActor
+    func testAPalmTapDoesNotStopAFingerThatWaits() async {
+        await replay { hand, pass in
+            hand.land(1, 100, 50, at: 0)
+            await pass(0.5)
+            hand.land(2, 300, 300, at: 0.8)
+            await pass(0.8)
+            hand.move(2, 300, 300, at: 0.9)
+            hand.lift(2)
+            await pass(0.9)
+            var line: [[Int64]] = [[10_000, 5000]]
+            line += hand.slide(1, from: (100, 50), to: (120, 50), at: 1, moves: 20)
+            await pass(1.1)
+            line += hand.slide(1, from: (120, 50), to: (400, 80), at: 1.1, moves: 280)
+            hand.lift(1)
+            return line
+        }
+    }
+
+    @MainActor
+    func testAPalmThatBrushesThePageCostsTheFingerNothing() async {
+        await replay { hand, pass in
+            hand.land(1, 100, 50, at: 0)
+            var line: [[Int64]] = [[10_000, 5000]]
+            line += hand.slide(1, from: (100, 50), to: (130, 50), at: 0, moves: 30)
+            await pass(0.15)
+            hand.land(2, 300, 300, at: 0.15)
+            hand.slide(2, from: (300, 300), to: (308, 300), at: 0.15, moves: 8)
+            await pass(0.19)
+            line += hand.slide(1, from: (130, 50), to: (136, 50), at: 0.19, moves: 6)
+            hand.slide(2, from: (308, 300), to: (315, 300), at: 0.22, moves: 7)
+            await pass(0.25)
+            hand.lift(2)
+            await pass(0.25)
+            line += hand.slide(1, from: (136, 50), to: (300, 50), at: 0.3, moves: 40)
+            hand.lift(1)
+            return line
+        }
+    }
+
+    @MainActor
+    func testAPalmThatShiftsAsTheFingerLandsDoesNotStopIt() async {
+        await replay { hand, pass in
+            hand.land(1, 300, 300, at: 0)
+            hand.land(2, 100, 50, at: 1)
+            await pass(1)
+            hand.move(1, 312, 300, at: 1.02)
+            await pass(1.02)
+            hand.lift(1)
+            await pass(1.02)
+            var line: [[Int64]] = [[10_000, 5000]]
+            line += hand.slide(2, from: (100, 50), to: (200, 50), at: 1.03, moves: 25)
+            hand.lift(2)
+            return line
+        }
+    }
+
+    /// The end of one stroke arrives after the start of the next, and it still moves.
+    @MainActor
+    func testAStrokeThatStartsWhileTheLastOneMovesIsKept() async {
+        for more in [10.0, 30.0, 80.0] {
+            for length in [12.0, 50.0] {
+                let page = PageOfNotes()
+                let hand = Hand(on: page)
+                hand.land(1, 100, 50, at: 0)
+                var first: [[Int64]] = [[10_000, 5000]]
+                first += hand.slide(1, from: (100, 50), to: (200, 50), at: 0, moves: 20)
+                hand.land(2, 100, 90, at: 0.1)
+                first += hand.slide(1, from: (200, 50), to: (200 + more, 50), at: 0.1, moves: 5)
+                hand.lift(1)
+                var second: [[Int64]] = [[10_000, 9000]]
+                second += hand.slide(2, from: (100, 90), to: (100 + length, 95), at: 0.13, moves: 10)
+                hand.lift(2)
+                await hand.rest(until: 3)
+                assertKept(page, hand, [first, second], "\(more) and \(length)")
+            }
+        }
+    }
+
+    /// A finger can land flat, or be broad for a moment, and then write.
+    @MainActor
+    func testAFingerThatIsBroadForAMomentLosesNothing() async {
+        for startsBroad in [true, false] {
+            let page = PageOfNotes()
+            let hand = Hand(on: page)
+            if startsBroad {
+                hand.land(1, 100, 50, at: 0, radius: 60)
+            } else {
+                hand.land(1, 100, 50, at: 0)
+            }
+            hand.sender.perform(hand.touches.unsent())
+            hand.move(1, 105, 50, at: 0.01, radius: 60)
+            var line: [[Int64]] = [[10_000, 5000], [10_500, 5000]]
+            line += hand.slide(1, from: (105, 50), to: (200, 60), at: 0.01, moves: 20)
+            hand.lift(1)
+            await hand.rest(until: 3)
+            assertKept(page, hand, [line])
+        }
+    }
+
+    /// The page goes away while a line is held back, and after it came back.
+    @MainActor
+    func testClosingThePageKeepsALineThatWasHeldBack() async {
+        for isBack in [true, false] {
+            let page = PageOfNotes()
+            let hand = Hand(on: page)
+            hand.land(1, 300, 300, at: 0)
+            hand.land(2, 100, 50, at: 0.1)
+            hand.sender.perform(hand.touches.unsent())
+            await hand.sender.finished()
+            hand.slide(1, from: (300, 300), to: (320, 300), at: 0.1, moves: 5)
+            var line: [[Int64]] = [[10_000, 5000]]
+            if isBack {
+                hand.lift(1)
+            }
+            line += hand.slide(2, from: (100, 50), to: (130, 50), at: 0.2, moves: 10)
+            XCTAssertEqual(places(hand.touches.liveInk.map(\.stroke)).contains(line), isBack)
+            hand.sender.perform(hand.touches.stop())
+            hand.sender.sendNow()
+            // Too late, the page is closed.
+            hand.move(2, 140, 50, at: 0.3)
+            hand.lift(2)
+            assertKept(page, hand, [line])
+        }
+    }
+
+    /// Several strokes beside a palm that lies still, then it lifts. It leaves no mark, also
+    /// when ink is sent in the middle.
+    @MainActor
+    func testAPalmThatStaysForShortStrokesLeavesNothing() async {
+        let page = PageOfNotes()
+        let hand = Hand(on: page)
+        var expected: [[Int64]] = []
+        hand.land(1, 300, 300, at: 0)
+        for number in 0..<6 {
+            let time = 0.1 + Double(number) * 0.4
+            hand.sender.perform(hand.touches.unsent())
+            expected.append(hand.draw(number + 2, y: 50, at: time, length: 12))
+            hand.move(1, 300 + Double(number), 300, at: time + 0.3)
+            hand.sender.perform(hand.touches.tick(at: time + 0.3))
+        }
+        hand.lift(1)
+        await hand.rest(until: 9)
+        assertInk(page, hand, expected)
+    }
+
     @MainActor
     func testAnInterruptedFingerStrokeIsTakenBack() async {
         let page = PageOfNotes()
@@ -594,13 +958,14 @@ final class PenTouchesTests: XCTestCase {
             var random = Dice(state: UInt64(seed))
             let page = PageOfNotes()
             let hand = Hand(on: page)
-            var pencil: [Int64] = []
-            var expected: [[Int64]] = []
+            var pencil: [[Int64]] = []
+            var expected: [[[Int64]]] = []
             var time = 0.0
             for _ in 0..<120 {
                 time += Double(random.roll(30)) / 100
                 let finger = random.roll(3)
                 let x = random.roll(500)
+                let y = random.roll(700)
                 // The first part has only fingers.
                 var kinds = 5
                 if time >= 4 {
@@ -624,12 +989,12 @@ final class PenTouchesTests: XCTestCase {
                     if !pencil.isEmpty {
                         expected.append(pencil)
                     }
-                    hand.land(9, Double(x), 50, at: time, pencil: true)
-                    pencil = [Int64(x * 100)]
+                    hand.land(9, Double(x), Double(y), at: time, pencil: true)
+                    pencil = [[Int64(x * 100), Int64(y * 100)]]
                 case 6, 7:
                     if !pencil.isEmpty {
-                        hand.move(9, Double(x), 50, at: time, pencil: true)
-                        pencil.append(Int64(x * 100))
+                        hand.move(9, Double(x), Double(y), at: time, pencil: true)
+                        pencil.append([Int64(x * 100), Int64(y * 100)])
                     }
                 default:
                     if !pencil.isEmpty {
@@ -647,10 +1012,193 @@ final class PenTouchesTests: XCTestCase {
             await hand.sender.finished()
             XCTAssertFalse(expected.isEmpty)
             let written = page.strokes.filter { $0.points.altitude != nil }
-            XCTAssertEqual(xs(written), expected, "seed \(seed)")
+            XCTAssertEqual(places(written), expected, "seed \(seed)")
             let shown = page.strokes.sorted { $0.id.uuidString < $1.id.uuidString }
             let saved = page.saved.sorted { $0.id.uuidString < $1.id.uuidString }
             XCTAssertEqual(shown, saved, "seed \(seed)")
+        }
+    }
+
+    /// The same for the end of one pencil stroke mixed with the start of the next, as if
+    /// iPadOS reported them late. Corrections come late too, and in any order.
+    @MainActor
+    func testNoOrderOfOverlappingPencilStrokesLosesInk() async {
+        for seed in 1...200 {
+            var random = Dice(state: UInt64(seed))
+            let page = PageOfNotes()
+            let hand = Hand(on: page)
+            var strokes: [[TouchReading]] = []
+            var expected: [[[Int64]]] = []
+            var late: [TouchReading] = []
+            var time = 0.0
+            for number in 0..<8 {
+                var readings: [TouchReading] = []
+                var points: [[Int64]] = []
+                for index in 0...random.roll(6) {
+                    time += 0.01
+                    let (x, y, force) = (random.roll(500), random.roll(700), 1 + random.roll(1000))
+                    readings.append(
+                        hand.reading(
+                            Double(x), Double(y), time, pencil: true, force: Double(force) / 1000,
+                            estimate: number * 10 + index))
+                    points.append([Int64(x * 100), Int64(y * 100), Int64(force)])
+                }
+                strokes.append(readings)
+                expected.append(points)
+            }
+            var next = 0
+            var open: [Int] = []
+            while next < strokes.count || !open.isEmpty {
+                var id = next
+                if !open.isEmpty, next == strokes.count || random.roll(4) > 0 {
+                    id = open[random.roll(open.count)]
+                }
+                if id < next, strokes[id].isEmpty {
+                    if random.roll(5) == 0 {
+                        hand.sender.perform(hand.touches.cancelled(id))
+                    } else {
+                        hand.lift(id)
+                    }
+                    open.removeAll { $0 == id }
+                } else {
+                    let real = strokes[id].removeFirst()
+                    late.append(real)
+                    var guess = real
+                    guess.sample.pencil?.force = 0
+                    if id == next {
+                        hand.land(id, guess, pencil: true)
+                        open.append(id)
+                        next += 1
+                    } else {
+                        hand.move(id, [guess])
+                    }
+                }
+                if !late.isEmpty, random.roll(2) == 0 {
+                    let real = late.remove(at: random.roll(min(late.count, 4)))
+                    hand.sender.perform(hand.touches.corrected(real.estimate ?? 0, with: real.sample, isFinal: true))
+                }
+                switch random.roll(8) {
+                case 0:
+                    hand.sender.perform(hand.touches.unsent())
+                case 1:
+                    hand.sender.perform(hand.touches.tick(at: time))
+                case 2:
+                    await hand.sender.finished()
+                default:
+                    break
+                }
+            }
+            for real in late {
+                hand.sender.perform(hand.touches.corrected(real.estimate ?? 0, with: real.sample, isFinal: true))
+            }
+            await hand.rest(until: time + 5)
+            var written: [[[Int64]]] = []
+            for stroke in page.strokes {
+                var points: [[Int64]] = []
+                for index in stroke.points.x.indices {
+                    points.append([stroke.points.x[index], stroke.points.y[index], stroke.points.force?[index] ?? -1])
+                }
+                written.append(points)
+            }
+            XCTAssertEqual(written, expected, "seed \(seed)")
+            XCTAssertEqual(page.strokes, page.saved, "seed \(seed)")
+            XCTAssertTrue(hand.touches.isIdle, "seed \(seed)")
+        }
+    }
+
+    /// Up to three palms land, move about by at most 28 points, turn broad and lift, at any
+    /// moment while a finger writes. Every finger line is kept whole, because it ends with 150
+    /// points that no palm lands or lifts in. Shorter ones can be lost, as `PenTouches` says.
+    @MainActor
+    func testNoOrderOfPalmsLosesALongFingerLine() async {
+        for seed in 1...300 {
+            var random = Dice(state: UInt64(seed))
+            let page = PageOfNotes()
+            let hand = Hand(on: page)
+            var palms: [(id: Int, x: Int, y: Int)] = []
+            var nextPalm = 100
+            var expected: [[[Int64]]] = []
+            var time = 0.0
+            /// 0 lands a palm, 1 and 2 move one, 3 lifts one.
+            func palm(_ kind: Int) {
+                var radius = 15.0
+                if random.roll(12) == 0 {
+                    radius = 60
+                }
+                if kind == 0 {
+                    if palms.count < 3 {
+                        palms.append((nextPalm, 1000 + random.roll(500), 500 + random.roll(200)))
+                        nextPalm += 1
+                        let new = palms[palms.count - 1]
+                        hand.land(new.id, Double(new.x), Double(new.y), at: time, radius: radius)
+                    }
+                } else if !palms.isEmpty {
+                    let index = random.roll(palms.count)
+                    let one = palms[index]
+                    if kind < 3 {
+                        hand.move(
+                            one.id, Double(one.x + random.roll(21)), Double(one.y + random.roll(21)), at: time, radius: radius)
+                    } else {
+                        hand.lift(one.id)
+                        palms.remove(at: index)
+                    }
+                }
+            }
+            func somethingElse() async {
+                switch random.roll(10) {
+                case 0:
+                    hand.sender.perform(hand.touches.tick(at: time))
+                case 1:
+                    hand.sender.perform(hand.touches.unsent())
+                case 2:
+                    hand.sender.perform(hand.touches.pause())
+                    hand.sender.sendNow()
+                case 3:
+                    await hand.sender.finished()
+                default:
+                    break
+                }
+            }
+            for finger in 0..<6 {
+                time += Double(random.roll(60)) / 100
+                for _ in 0..<random.roll(8) {
+                    time += 0.05
+                    palm(random.roll(4))
+                    await somethingElse()
+                }
+                var x = 100 + random.roll(200)
+                var y = 100 + random.roll(200)
+                var line = [[Int64(x * 100), Int64(y * 100)]]
+                hand.land(finger, Double(x), Double(y), at: time)
+                for _ in 0..<random.roll(25) {
+                    time += Double(random.roll(20)) / 100
+                    if random.roll(2) == 0 {
+                        palm(random.roll(4))
+                    } else {
+                        x += random.roll(9)
+                        y += random.roll(5)
+                        hand.move(finger, Double(x), Double(y), at: time)
+                        line.append([Int64(x * 100), Int64(y * 100)])
+                    }
+                    await somethingElse()
+                }
+                for step in 0..<30 {
+                    time += 0.01
+                    x += 5
+                    y += step % 2
+                    hand.move(finger, Double(x), Double(y), at: time)
+                    line.append([Int64(x * 100), Int64(y * 100)])
+                    if random.roll(3) == 0 {
+                        palm(1)
+                    }
+                    await somethingElse()
+                }
+                hand.lift(finger)
+                expected.append(line)
+            }
+            hand.sender.perform(hand.touches.stop())
+            await hand.sender.finished()
+            assertKept(page, hand, expected, palmsFrom: 100_000, "seed \(seed)")
         }
     }
 
@@ -742,6 +1290,7 @@ final class PenTouchesTests: XCTestCase {
         let page = PageOfNotes()
         let hand = Hand(on: page)
         var expected: [[Int64]] = []
+        var ys: [[Int64]] = []
         for number in 0..<1500 {
             let time = Double(number) * 0.4
             let palm = 100_000 + number / 10
@@ -750,7 +1299,13 @@ final class PenTouchesTests: XCTestCase {
             }
             // Long, short and very short ones.
             let length = [100.0, 30.0, 12.0][number % 3]
-            expected.append(hand.draw(number, y: 50, at: time + 0.05, length: length))
+            let y = 50 + number % 600
+            expected.append(hand.draw(number, y: Double(y), at: time + 0.05, length: length, rise: 1))
+            var stroke: [Int64] = []
+            for step in 0...10 {
+                stroke.append(Int64((y + step) * 100))
+            }
+            ys.append(stroke)
             hand.move(palm, 300 + Double(number % 10) * 6, 500, at: time + 0.3)
             if number % 10 == 9 {
                 hand.lift(palm)
@@ -760,6 +1315,7 @@ final class PenTouchesTests: XCTestCase {
         }
         await hand.rest(until: 1000)
         assertInk(page, hand, expected)
+        XCTAssertEqual(page.strokes.map(\.points.y), ys)
     }
 
     @MainActor
