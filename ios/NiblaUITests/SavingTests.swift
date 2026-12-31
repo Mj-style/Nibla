@@ -26,6 +26,32 @@ final class SavingTests: XCTestCase {
         keepScreenshot(of: app, named: "after the force quit")
     }
 
+    /// Strokes one right after another, and leaving the app straight after the last one. iPadOS
+    /// pauses the app, so what counts is what was saved on the way out.
+    @MainActor
+    func testQuickStrokesAreAllKeptWhenLeavingTheApp() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        let before = try strokes(in: app)
+        let page = app.descendants(matching: .any)["page"]
+        for row in 1...4 {
+            let height = 0.15 * Double(row)
+            page.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: height))
+                .press(
+                    forDuration: 0, thenDragTo: page.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: height + 0.05)),
+                    withVelocity: .fast, thenHoldForDuration: 0)
+            page.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: height)).tap()
+        }
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 15))
+        // Gives the save its time. The app asks iPadOS for it.
+        Thread.sleep(forTimeInterval: 3)
+        app.terminate()
+        app.launch()
+        XCTAssertEqual(try strokes(in: app), before + 8)
+    }
+
     /// The number on screen, once the page is open.
     @MainActor
     private func strokes(in app: XCUIApplication) throws -> Int {
