@@ -260,3 +260,251 @@ export function lettersUsed(latexes) {
 export function mattersTo({ letter, isPlain }, { used, labels }) {
   return used.has(letter) || (isPlain && labels.has(letter));
 }
+
+// ---- Conditions and values, however a page writes them ----
+
+const comparison = /^(?:<|>|\\(?:le|ge|ne|in|notin))$/;
+const compares = /[<>]|\\(?:[lg]t|[lg]eq?|[lg]eqslant|neq?|gg|ll|not|in|notin)(?![a-zA-Z])/;
+// Other ways to write the same sign.
+const usualSign = new Map([
+  ['\\lt', '<'], ['\\gt', '>'], ['\\ll', '<'], ['\\gg', '>'], ['\\leq', '\\le'], ['\\geq', '\\ge'], ['\\leqslant', '\\le'], ['\\geqslant', '\\ge'], ['\\neq', '\\ne'],
+]);
+const between = /^(?:[,;]|\\\\|\\q?quad|\\land|\\wedge|\\Rightarrow|\\implies|\\iff|\\Leftrightarrow|\\therefore|\\because)$/;
+// Words that add nothing to what is said.
+const plainWord = /^(?:let|for|if|when|where|with|as|since|assume|assuming|suppose|given|case|say|so|then|hence|thus|domain|condition|and|or|\d*)$/;
+
+/**
+ * What a line says, piece by piece: { parts, isUnclear }. 'y=3,\ x>0' has two parts. `isUnclear` is true when
+ * the line also has words that may matter, such as "is an integer".
+ */
+function partsOf(latex) {
+  let written = latex.trim().replace(/[.:]$/, '');
+  const system = written.match(/^\\begin\{cases\}(.*)\\end\{cases\}$/);
+  if (system) {
+    written = system[1];
+  }
+  const all = tokens(written);
+  const parts = [''];
+  let isUnclear = false;
+  let depth = 0;
+  let at = 0;
+  while (at < all.length) {
+    const token = all[at];
+    const isLabel = all[at - 1] === '_' || all[at - 1] === '^';
+    if (token === '\\text' && depth === 0 && !isLabel) {
+      const end = groupEnd(all, at);
+      const words = all.slice(at + 1, end).join('').toLowerCase().split(/[^a-z\d]+/);
+      if (!words.every((word) => plainWord.test(word))) {
+        isUnclear = true;
+      }
+      if (words.includes('or') && parts.at(-1).trim() !== '') {
+        parts[parts.length - 1] += '\\lor ';
+      } else {
+        parts.push('');
+      }
+      at = end;
+      continue;
+    }
+    if (/^(?:[{([]|\\\{)$/.test(token)) {
+      depth += 1;
+    } else if (/^(?:[})\]]|\\\})$/.test(token)) {
+      depth -= 1;
+    }
+    if (depth === 0 && between.test(token)) {
+      parts.push('');
+    } else if (token === '\\not' && all[at + 1] === '=') {
+      parts[parts.length - 1] += '\\ne ';
+      at += 1;
+    } else if (usualSign.has(token)) {
+      parts[parts.length - 1] += `${usualSign.get(token)} `;
+    } else if (token !== '&') {
+      parts[parts.length - 1] += token;
+    }
+    at += 1;
+  }
+  const found = [];
+  for (const part of parts) {
+    // The brackets in (x>0) say nothing.
+    const inside = part.trim().match(/^(?:\\left)?\(([^()]*)\)$/);
+    if (inside && compares.test(inside[1].replace(/\\right$/, ''))) {
+      found.push(inside[1].replace(/\\right$/, '').trim());
+    } else if (inside && inside[1].includes('=')) {
+      found.push(inside[1].replace(/\\right$/, '').trim());
+    } else if (part.trim() !== '') {
+      found.push(part.trim());
+    }
+  }
+  return { parts: found, isUnclear };
+}
+
+/** The two sides of x\in A or 0<x, or more, and the signs between them. */
+const compared = (part) => split(part, (token) => comparison.test(token));
+const isNumber = (latex) => latex.trim() !== '' && lettersUsed([latex.replaceAll('\\pi', '')]).used.size === 0;
+
+/**
+ * The values that a line gives, as a list of { name, letter, isPlain, latex }. Besides a line that is a
+ * `definition`, that is every definition in a list such as b=3,\ a=5, and a letter and a number on either side
+ * of an equals sign: 5=a, a=\pm2, a=2\lor a=3, a\approx5, or a row of a system.
+ */
+export function definitions(latex) {
+  const found = [];
+  const whole = definition(latex);
+  if (whole !== null) {
+    found.push({ ...whole, latex });
+  }
+  const addOnce = (value) => {
+    if (!found.some(({ name }) => name === value.name)) {
+      found.push(value);
+    }
+  };
+  const isSystem = /^\s*\\begin\{cases\}/.test(latex);
+  const { parts } = partsOf(latex);
+  for (const written of parts) {
+    const part = written.replace(/\\approx(?![a-zA-Z])/g, '=');
+    const single = definition(part);
+    // A row such as y=2x+1 belongs to a system to solve. It doesn't say what y is.
+    if (single !== null && (!isSystem || isNumber(part.slice(part.indexOf('=') + 1)))) {
+      addOnce({ ...single, latex: part });
+    }
+    for (const { sides, signs } of readLine(part).relations) {
+      if (signs.length === 0 || signs.some((sign) => sign !== '=') || !sides.some(isNumber)) {
+        continue;
+      }
+      for (const side of sides) {
+        const name = nameOf(piecesOf(side));
+        if (name !== null) {
+          addOnce({ name: side, ...name, latex: part });
+        }
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * The conditions in a line, or null if it has none: { parts, isUnclear }. Each part is { latex, letters, isWhole }:
+ * `latex` uses only the signs the step checker reads, or is null if the part can't be written that way.
+ * `letters` is what `mattersTo` needs. With `isWhole`, `latex` is a letter that stands for a whole number.
+ * `isUnclear` is true when words or a set in the line may rule out more numbers.
+ */
+export function conditions(latex) {
+  if (!compares.test(latex)) {
+    return null;
+  }
+  const line = partsOf(latex);
+  const found = [];
+  let isUnclear = line.isUnclear;
+  // The x in x,y>0, until its sign comes.
+  let waiting = [];
+  let last = null;
+  const add = (part, about = part) => found.push({ latex: part, letters: lettersUsed([about]), isWhole: false });
+  for (const part of line.parts) {
+    const { pieces, splitters } = compared(part);
+    if (splitters.length === 0) {
+      if (last?.splitters.at(-1) === '\\ne' && isNumber(part)) {
+        add(`${last.pieces[0]}\\ne ${part}`);
+      } else if (nameOf(piecesOf(part)) !== null) {
+        waiting.push(part);
+      } else if (!part.includes('=')) {
+        isUnclear = true;
+      }
+      continue;
+    }
+    last = { pieces, splitters };
+    if (pieces.includes('') || part.startsWith('\\{')) {
+      add(null, part);
+      continue;
+    }
+    const givenTo = pieces.map((piece) => piecesOf(piece)).filter((piece) => piece.includes('(') && nameOf(piece) !== null);
+    if (givenTo.length > 0) {
+      // f(x)>0 is about f, and says nothing about x.
+      add(null, nameOf(givenTo[0]).letter);
+      continue;
+    }
+    const subjects = [pieces[0]];
+    if (nameOf(piecesOf(pieces[0])) !== null) {
+      subjects.push(...waiting);
+    }
+    waiting = [];
+    for (const subject of subjects) {
+      if (splitters.includes('\\in') || splitters.includes('\\notin')) {
+        addSet(subject, splitters[0], pieces.slice(1).join(' '), add, found);
+      } else if (splitters[0] === '\\ne' && splitters.length === 1) {
+        addExcluded(subject, pieces[1], add);
+      } else {
+        add(subject + part.slice(pieces[0].length));
+      }
+    }
+  }
+  if (waiting.length > 0) {
+    isUnclear = true;
+  }
+  if (found.length === 0) {
+    return null;
+  }
+  return { parts: found, isUnclear };
+}
+
+/** x\ne\pm2 and x\ne2\lor-2 rule out both numbers, although the signs say that one is enough. */
+function addExcluded(subject, numbers, add) {
+  for (const choice of split(numbers, (token) => token === '\\lor').pieces) {
+    if (/\\(?:pm|mp)(?![a-zA-Z])/.test(choice)) {
+      add(`${subject}\\ne ${choice.replace(/\\(?:pm|mp)(?![a-zA-Z])/g, '+')}`);
+      add(`${subject}\\ne ${choice.replace(/\\(?:pm|mp)(?![a-zA-Z])/g, '-')}`);
+    } else {
+      add(`${subject}\\ne ${choice}`);
+    }
+  }
+}
+
+/** Writes x\in(0,5] as 0<x\le5. A union gives a choice, and \mathbb{R} says nothing. */
+function addSet(subject, sign, written, add, found) {
+  const set = piecesOf(written).join('');
+  const without = set.match(/^(?:\\mathbb\{?R\}?(?:\\setminus|\\backslash))?\\\{([^{}]*)\\\}$/);
+  if (without && (sign === '\\notin' || set.startsWith('\\mathbb'))) {
+    for (const number of without[1].split(',')) {
+      addExcluded(subject, number, add);
+    }
+    return;
+  }
+  if (sign === '\\in') {
+    if (/^\\mathbb\{?[RC]\}?$/.test(set)) {
+      return;
+    }
+    const whole = set.match(/^\\mathbb\{?[ZN]\}?(\^\{?\+\}?|_\{>0\})?$/);
+    if (whole) {
+      found.push({ latex: subject, letters: lettersUsed([subject]), isWhole: true });
+      if (whole[1]) {
+        add(`${subject}>0`);
+      } else if (set.includes('N')) {
+        add(`${subject}\\ge0`);
+      }
+      return;
+    }
+    const ranges = [];
+    for (const range of set.split('\\cup')) {
+      const ends = range.match(/^([[(])([^,]+),([^,]+)([\])])$/);
+      if (!ends) {
+        break;
+      }
+      const [, open, from, to, close] = ends;
+      let text = subject;
+      if (from !== '-\\infty') {
+        const least = { '(': '<', '[': '\\le ' }[open];
+        text = `${from}${least}${text}`;
+      }
+      if (!/^\+?\\infty$/.test(to)) {
+        const most = { ')': '<', ']': '\\le ' }[close];
+        text = `${text}${most}${to}`;
+      }
+      ranges.push(text);
+    }
+    if (ranges.length === set.split('\\cup').length) {
+      if (!ranges.includes(subject)) {
+        add(ranges.join('\\lor '));
+      }
+      return;
+    }
+  }
+  add(null, subject);
+}

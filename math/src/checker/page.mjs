@@ -1,7 +1,8 @@
 // Finds the step that ends at one line of a page, and checks it.
-import { definition, isContinued, isStatement, lettersUsed, mattersTo, tokens } from '../../../formats/latex.mjs';
+import { conditions, definitions, isContinued, isStatement, lettersUsed, mattersTo, tokens } from '../../../formats/latex.mjs';
 import { attempt, isOutOfSteps } from '../attempt.mjs';
 import { check, idMaker } from './check.mjs';
+import { excusedByConditions } from './conditions.mjs';
 import { readLine } from './line.mjs';
 
 const unsure = { verdict: 'unsure' };
@@ -21,7 +22,7 @@ export function checkLine(page, id, options) {
   if (answer.verdict !== 'slip') return answer;
   // Something else on the page may show what the writer had in mind. If the step isn't a slip
   // once that is counted, stay quiet.
-  if (mayBeExcused(page, step, options)) {
+  if (mayBeExcused(page, step, options) || mayBeExplained(page, step)) {
     return unsure;
   }
   return answer;
@@ -63,6 +64,28 @@ function mayBeExcused(page, step, { onError, explainSteps = mostToExplain } = {}
   return excused !== false;
 }
 
+/** Whether a condition somewhere on the page explains the step, or might. */
+function mayBeExplained(page, step) {
+  const quotes = [...step.from, ...(step.earlier ?? []), ...(step.beside ?? []), step.to];
+  const found = [];
+  for (const line of page.lines) {
+    // What follows from a step can't explain it.
+    if (!line.reading || quotes.some((quote) => quote.line === line.id) || isBelow(page, line, step.to.line)) {
+      continue;
+    }
+    const inLine = conditions(line.reading.latex);
+    if (inLine !== null) {
+      found.push(inLine);
+    }
+  }
+  if (found.length === 0) {
+    return false;
+  }
+  const letters = lettersUsed([...step.from, step.to].map(({ latex }) => latex));
+  // As above, too much work gives a problem instead of an answer.
+  return attempt(() => excusedByConditions(step, found, letters), mostSteps) !== false;
+}
+
 /**
  * Whether the verdict on a step can depend on its explanation. That is only so for an equation or inequality
  * with several letters after a single line, which may be a new one instead of a slip (`looksNew` in quiet.mjs).
@@ -100,7 +123,7 @@ function stepTo(page, id) {
   // If a line of its own says a=5 and this step uses a, the writer may have put the 5 in.
   // validate.mjs refuses a hint for which this is so, with the same rule from latex.mjs.
   const letters = lettersUsed([...first, id].map(latexOf));
-  if (page.lines.some((other) => !other.follows.length && !all.includes(other.id) && defines(other, letters))) return null;
+  if (page.lines.some((other) => !other.follows.length && !all.includes(other.id) && valuesIn(other, letters).length > 0)) return null;
 
   const earlier = above.filter((name) => !first.includes(name) && isStatement(latexOf(name)));
   const assuming = [...new Set(above.flatMap((name) => lines.get(name).assuming ?? []))];
@@ -113,13 +136,12 @@ function stepTo(page, id) {
   };
 }
 
-/** Whether a line says what one of these letters is. For f(x)= or y_{1}=, that is the f or the y. */
-function defines(line, letters) {
+/** The values that a line gives to these letters. For f(x)= or y_{1}=, that is the f or the y. */
+function valuesIn(line, letters) {
   if (!line.reading) {
-    return false;
+    return [];
   }
-  const defined = definition(line.reading.latex);
-  return defined !== null && mattersTo(defined, letters);
+  return definitions(line.reading.latex).filter((defined) => mattersTo(defined, letters));
 }
 
 /** The step again, each time with something else from the page counted in, and the verdicts that would excuse it. */
@@ -132,15 +154,18 @@ function otherReadings(page, step) {
 
   for (const line of others) {
     const { latex } = line.reading;
-    // x>0 or x\ne0 rules numbers out, wherever it is written.
+    // x>0 or x\ne0 rules numbers out, wherever it is written. This wide rule, older than conditions.mjs, also
+    // excuses any answer that meets the condition. It stays for these plain forms, so that nothing gets a new mark.
     if (/^(?:[a-zA-Z]|\\[a-z]+)\s*(?:<|>|\\[lgn]eq?(?![a-zA-Z]))/.test(latex)) {
       if (!mattersTo({ letter: tokens(latex)[0], isPlain: true }, letters)) {
         continue;
       }
       readings.push({ step: { ...step, earlier: [...(step.earlier ?? []), quote(line)] }, excuses: ['holds', 'unsure'] });
-    } else if (defines(line, letters) && !isBelow(page, line, step.to.line)) {
+    } else if (!isBelow(page, line, step.to.line)) {
       // a=5, worked out somewhere else, may have been put in.
-      readings.push({ step: { ...step, from: [...step.from, quote(line)] }, excuses: ['holds'] });
+      for (const value of valuesIn(line, letters)) {
+        readings.push({ step: { ...step, from: [...step.from, { line: line.id, latex: value.latex }] }, excuses: ['holds'] });
+      }
     }
   }
 

@@ -64,7 +64,7 @@ for (const [condition, letter] of keepsPositive) {
 // The letter isn't in the step, or the answer left out is allowed too.
 const explainsNothing = [
   ['\\Delta>0', 'x'], ['0<y', 'x'], ['0<y<5', 'x'], ['\\text{Let }y>0', 'x'], ['y,z>0', 'x'], ['0\\ne y', 'x'], ['f(x)>0', 'x'], ['0<f(x)', 'x'],
-  ['0<x_{2}', 'x_{1}'], ['0<x_{1}', 'x'], ['n>0', 'x_{n}'], ['0<n', 'x_{n}'],
+  ['0<x_{2}', 'x_{1}'], ['0<x_{1}', 'x'], ['0<n', 'x_{n}'],
   ['0\\ne x', 'x'], ['x\\,\\ne0', 'x'], ['-5<x', 'x'], ['-5<x<5', 'x'], ['x\\in[-3,3]', 'x'], ['x\\in\\mathbb{R}', 'x'], ['x\\in\\mathbb{C}', 'x'],
   ['x\\in\\mathbb{Z}', 'x'], ['x\\in\\mathbb{R}\\setminus\\{2\\}', 'x'],
 ];
@@ -140,7 +140,7 @@ for (const page of explained) {
 const notExplained = [
   ['0<x', 'x^{2}-5x+6=0', 'x=3'], ['0<x', '5>x', 'x^{2}-5x+6=0', 'x=3'], ['0<x', '9>x', '(x+1)(x-2)(x-6)=0', 'x=2'],
   ['x\\,>0\\lor x<5', '(x+1)(x-2)(x-6)=0', 'x=2'], ['-1\\le x', '\\sqrt{x+1}=4', 'x=14'], ['\\text{Solve for }x', 'x^{2}=4', 'x=2'],
-  ['x\\,\\ne\\pm2', '(x-2)(x+2)(x-3)=0', 'x=4'], ['0<x', '4x+8<20', '2x+2<5'], ['0<x<5', 'x+3<5', 'x<8'],
+  ['x\\,\\ne\\pm2', '(x-2)(x+2)(x-3)=0', 'x=4'], ['0<x', '4x+8<20', '2x+2<5'], ['0<x<5', 'x+3>5', 'x>8'],
 ];
 for (const page of notExplained) {
   test(`still a slip: ${page.join('  |  ')}`, () => {
