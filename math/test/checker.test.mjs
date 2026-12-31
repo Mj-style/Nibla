@@ -1181,6 +1181,10 @@ const noExcuse = [
   ['f(x)>0', 'x'],
   // Another x, and only a label.
   ['x_{2}>0', 'x_{1}'], ['n>0', 'x_{n}'], ['n>0', 'x_n'],
+  // Another x, and only a label.
+  ['x_{2}>0', 'x_{1}'], ['n>0', 'x_{n}'], ['n>0', 'x_n'],
+  // The answer left out, -2, is allowed too.
+  ['x\\ne0', 'x'], ['x\\neq0', 'x'], ['x>-5', 'x'], ['-5<x<5', 'x'], ['x+2>-9', 'x'],
   // This rules nothing out.
   ['x\\in\\mathbb{R}', 'x'],
 ];

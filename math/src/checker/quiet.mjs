@@ -328,7 +328,8 @@ export function rightSomewhere(work, { points, groups, free }) {
 
 /** (2x-1)(x+3)=0, then 2x-1=0, then x+3=0: the new line answers the first one, not the one above it. */
 function answersEarlier({ earlier, to }) {
-  if (to.continued || to.letters.size !== 1 || !earlier.length || !isEquation(to)) return false;
+  // A condition such as x\ne0 asks nothing, so there is nothing to answer.
+  if (to.continued || to.letters.size !== 1 || !earlier.some(isEquation) || !isEquation(to)) return false;
   const { found, complete } = solutions([to], orderOf([to]));
   return complete && found.length > 0 && found.every(({ known }) => earlier.every((line) => workOut(line, known)?.true));
 }
