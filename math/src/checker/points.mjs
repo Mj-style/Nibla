@@ -70,12 +70,13 @@ export function pointsFor(work) {
     const points = tries.map((values) => tryOut(context, values)).filter(Boolean);
     return { points, groups: [points], free: new Set(letters) };
   }
+  const all = [...rows, ...rowsForSigns(work, letters)];
   const targets = letters.filter((name) => !(identity && name === 'I'));
   const free = new Set();
   const groups = (targets.length ? targets : [undefined]).map((target) => {
     const order = orderOf(given, target);
     const points = [];
-    for (const row of rows) {
+    for (const row of all) {
       const { found } = solutions(given, order, numbersFor(order, row));
       for (const { known, free: open } of found) {
         const point = tryOut(context, known, open.length > 0);
@@ -88,6 +89,70 @@ export function pointsFor(work) {
     return points;
   });
   return { points: groups.flat(), groups, free };
+}
+
+/** What is inside each absolute value and each root. Whether it is positive decides what they come to. */
+export function insidesOf({ from, to }) {
+  const found = [];
+  for (const line of [...from, to]) {
+    for (const side of sidesOf(line)) {
+      for (const node of nodes(side)) {
+        if (node.type === 'absolute' || node.type === 'root') {
+          found.push(node.inside ?? node.of);
+        }
+      }
+    }
+  }
+  return found;
+}
+
+/** Where what is inside an absolute value or a root turns from positive to negative, for a step with one letter. */
+export function turningPlaces(work, letter) {
+  const places = new Set();
+  for (const inside of insidesOf(work)) {
+    const value = valueOf(inside);
+    for (const root of value ? rootsOf(value.top, letter).roots : []) {
+      const place = toNumber(root);
+      if (Number.isFinite(place)) {
+        places.add(place);
+      }
+    }
+  }
+  return [...places].sort((a, b) => a - b);
+}
+
+/** More numbers to try beside an absolute value or a root: between its turning places, or with every mix of signs. */
+function rowsForSigns(work, letters) {
+  if (insidesOf(work).length === 0) {
+    return [];
+  }
+  if (letters.length === 1) {
+    const places = turningPlaces(work, letters[0]);
+    if (places.length === 0 || places.length > 4) {
+      return [];
+    }
+    const near = (number) => [fraction(Math.round(number * 64), 64)];
+    const found = [];
+    for (const step of [1, 2, 5]) {
+      found.push(near(places[0] - step), near(places.at(-1) + step));
+    }
+    for (let i = 1; i < places.length; i += 1) {
+      for (const part of [0.25, 0.5, 0.75]) {
+        found.push(near(places[i - 1] + part * (places[i] - places[i - 1])));
+      }
+    }
+    return found;
+  }
+  if (letters.length > 3) {
+    return [];
+  }
+  const found = [];
+  for (let signs = 1; signs < 2 ** letters.length; signs += 1) {
+    for (const sizes of [[2, 3, 5], [7, 4, 3], [3, 11, 2]]) {
+      found.push(letters.map((_, i) => v.fromNumber((signs >> i) % 2 === 1 ? -sizes[i] : sizes[i])));
+    }
+  }
+  return found;
 }
 
 /** Numbers on both sides of every place where an inequality with one letter may change. */
@@ -174,6 +239,9 @@ function isRounding(trees, numbers, sizes, { decimals, powers }) {
   });
   if (hadRoom && gap > 0.02 * size) return false;
   if (decimals && gap <= 0.15 * size) return true;
+  // 1520 for 37\cdot41: rounded the right way, with at least two figures left. But 100 for 98 only looks round.
+  const isWholeRounded = (tree, i) => lastPlace(tree) >= 10 && /[1-9]\d*[1-9]0+$/.test(plainText(tree)) && gap <= lastPlace(tree) / 2 && !Number.isInteger(numbers[1 - i] / lastPlace(tree));
+  if (trees.some(isWholeRounded)) return true;
   // 4190 for 4188.79: right to the last digit that was written.
   const within = (place) => gap < (place > 1 ? Math.min(place, 0.05 * size) : place);
   if ([0, 1].some((i) => within(lastPlace(trees[i])) && !Number.isInteger(numbers[1 - i]))) return true;
@@ -198,6 +266,15 @@ function lastPlace(tree) {
   if (type === 'negate') return lastPlace(inside);
   if (type !== 'number') return 0;
   return text.includes('.') ? 10 ** -text.split('.')[1].length : 10 ** text.match(/0*$/)[0].length;
+}
+
+/** The text of a plain number, without its sign or brackets. */
+function plainText(tree) {
+  const { type, inside, text } = withoutBrackets(tree);
+  if (type === 'negate') {
+    return plainText(inside);
+  }
+  return text ?? '';
 }
 
 /** How big the numbers inside a side get. 100-99 has size 199, not 1. */

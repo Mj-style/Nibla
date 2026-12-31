@@ -198,7 +198,7 @@ const plainSign = new Map(
     '=': '=', ':=': '=', '\\coloneqq': '=', '\\approx': '\\approx', '\\simeq': '\\approx', '≈': '\\approx',
     '<': '<', '\\lt': '<', '>': '>', '\\gt': '>',
     '\\le': '\\le', '\\leq': '\\le', '\\leqslant': '\\le', '≤': '\\le', '\\ge': '\\ge', '\\geq': '\\ge', '\\geqslant': '\\ge', '≥': '\\ge',
-    '\\ne': '\\ne', '\\neq': '\\ne', '\\not=': '\\ne', '≠': '\\ne', '\\in': '\\in',
+    '\\nless': '\\ge', '\\ngtr': '\\le', '\\ne': '\\ne', '\\neq': '\\ne', '\\not=': '\\ne', '≠': '\\ne', '\\in': '\\in',
   }),
 );
 const words = /^\\(?:text|textrm|textit|textbf|mbox)$/;
@@ -364,7 +364,8 @@ const isPlusMinus = (piece) => piece === '\\pm' || piece === '\\mp';
 /**
  * The values that a line gives, each as { name, letter, isPlain, latex }. For f(x)=2x that is f(x) and f. Only the
  * letter counts, so y_{1}=5 also says something about y. It doesn't matter how the line is written: 5=a,
- * b=3,\ a=5, a=\pm2 and a\approx5 all say what a is. `latex` is one value with an equals sign, such as a=+2.
+ * b=3,\ a=5, a=\pm2 and a\approx5 all say what a is. `latex` is one value with an equals sign, such as a=+2, and
+ * `value` is only the +2.
  */
 export function definitions(latex) {
   const found = [];
@@ -391,13 +392,15 @@ export function definitions(latex) {
       }
       const name = sides[i].join('').trim();
       const written = sides.map((other) => other.join('')).join('=');
-      const values = [written];
-      if (pieces.some((other) => other.some(isPlusMinus))) {
-        values[0] = written.replace(/\\pm(?![a-zA-Z])/g, '+').replace(/\\mp(?![a-zA-Z])/g, '-');
-        values.push(written.replace(/\\pm(?![a-zA-Z])/g, '-').replace(/\\mp(?![a-zA-Z])/g, '+'));
+      const others = sides.filter((_, j) => j !== i);
+      const value = others.at(-1)?.join('').trim() ?? '';
+      if (!pieces.some((other) => other.some(isPlusMinus))) {
+        found.push({ name, ...named, latex: written, value });
+        continue;
       }
-      for (const value of values) {
-        found.push({ name, ...named, latex: value });
+      for (const [plus, minus] of [['+', '-'], ['-', '+']]) {
+        const choose = (text) => text.replace(/\\pm(?![a-zA-Z])/g, plus).replace(/\\mp(?![a-zA-Z])/g, minus);
+        found.push({ name, ...named, latex: choose(written), value: choose(value) });
       }
     }
   }
@@ -445,6 +448,64 @@ export function conditions(latex) {
       written += next;
     }
     found.push({ letters, latex: written.trim(), isChoice });
+  }
+  return found;
+}
+
+/**
+ * What the words in a line are about: { words, letters, hasNoLetter }. `letters` are the ones that words follow, as in
+ * t\text{ is positive}. `hasNoLetter` is true for \text{length}>0, where words stand in for the letter.
+ */
+export function remarks(latex) {
+  const all = piecesOf(latex);
+  const said = [];
+  const letters = new Set();
+  let hasNoLetter = false;
+  let at = 0;
+  while (at < all.length) {
+    if (!words.test(all[at])) {
+      at += 1;
+      continue;
+    }
+    const end = groupEnd(all, at + 1);
+    // piecesOf leaves spaces out, so the words are read from the pieces between the braces.
+    said.push(insideGroup(all, at + 1, end).join(''));
+    if (oneLetter.test(all[at - 1]) && (at === 1 || words.test(all[at - 2]) || all[at - 2] === '}')) {
+      letters.add(all[at - 1]);
+    }
+    const sign = plainSign.get(all[end]);
+    if (sign !== undefined && sign !== '=' && sign !== '\\approx') {
+      hasNoLetter = true;
+    }
+    at = end;
+  }
+  return { words: said.join(' '), letters, hasNoLetter };
+}
+
+/** The numbers in a list, a point or a set, such as -1 and 3 in \left(-1,3\right). Empty if anything else is there. */
+export function numbersIn(latex) {
+  const plain = piecesOf(latex).join('').replace(/^(?:\\therefore|\\Rightarrow)/, '');
+  const inside = plain.replace(/^(?:\(|\[|\\\{)(.*)(?:\)|\]|\\\})$/, '$1');
+  const parts = inside.split(',');
+  if (parts.length > mostFacts || !parts.every((part) => /^-?(?:\d+(?:\.\d+)?|\\frac\{\d+\}\{\d+\})$/.test(part))) {
+    return [];
+  }
+  return parts;
+}
+
+/** What has to be positive or zero for the roots and logarithms in a line to exist: t for y=\sqrt{t} or x=\ln(t). */
+export function insideRootsAndLogs(latex) {
+  const all = piecesOf(latex);
+  const found = [];
+  for (const [at, piece] of all.entries()) {
+    const isRoot = piece === '\\sqrt' && all[at + 1] === '{';
+    const isLog = /^\\(?:ln|log)$/.test(piece) && all[at + 1] === '(';
+    if ((isRoot || isLog) && found.length < mostFacts) {
+      const end = closingOf(all, at + 1);
+      if (end > 0) {
+        found.push(all.slice(at + 2, end).join(''));
+      }
+    }
   }
   return found;
 }

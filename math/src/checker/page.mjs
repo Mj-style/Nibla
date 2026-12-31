@@ -1,8 +1,9 @@
 // Finds the step that ends at one line of a page, and checks it.
-import { conditions, definitions, isContinued, isStatement, lettersUsed, mattersTo } from '../../../formats/latex.mjs';
+import { conditions, definitions, insideRootsAndLogs, isContinued, isStatement, lettersUsed, mattersTo, numbersIn, remarks } from '../../../formats/latex.mjs';
 import { attempt, isOutOfSteps } from '../attempt.mjs';
 import { check, idMaker } from './check.mjs';
 import { readLine } from './line.mjs';
+import { usesEquation } from './quiet.mjs';
 
 const unsure = { verdict: 'unsure' };
 // All the other readings of a page share this much work, which is about a second. A page can have many lines
@@ -40,6 +41,12 @@ function mayBeExcused(page, step, { onError, explainSteps = mostToExplain } = {}
     onError: (error) => errors.push(error),
   };
   const excused = attempt(() => {
+    if (leavesOutAnswers(step, readingOptions) && explainsMissingAnswer(page, step, readingOptions)) {
+      return true;
+    }
+    if (usesOtherLine(page, step)) {
+      return true;
+    }
     for (const { step: other, excuses } of otherReadings(page, step)) {
       // Explaining is most of the work, and here only the verdict counts.
       let steps = 0;
@@ -61,6 +68,62 @@ function mayBeExcused(page, step, { onError, explainSteps = mostToExplain } = {}
   }
   // Too much work in between gives a problem instead of an answer.
   return excused !== false;
+}
+
+// Words about signs, or about leaving an answer out. Other words, such as a title, excuse nothing.
+const saysWhy = /negative|positive|nonzero|non-zero|reject|invalid|notvalid|impossible|notpossible|ignore|discard|extraneous/i;
+
+/** Whether the new line is right as far as it goes, such as x=5 after x^2-4x-5=0. Then only another answer is missing. */
+function leavesOutAnswers({ from, to }, options) {
+  if (from.length > 1 || isContinued(to.latex) || lettersOf(to.latex)?.size !== 1) {
+    return false;
+  }
+  return check({ from: [to], to: from[0] }, options).verdict === 'holds';
+}
+
+/** Whether the page says, in words or in another way, where the missing answers went. */
+function explainsMissingAnswer(page, step, options) {
+  const [letter] = lettersOf(step.to.latex);
+  const letters = lettersUsed([step.to.latex]);
+  const quotes = [...step.from, ...(step.earlier ?? []), ...(step.beside ?? []), step.to];
+  const answers = new Map();
+  const allowed = [];
+  for (const line of page.lines) {
+    if (!line.reading || quotes.some((quote) => quote.line === line.id)) {
+      continue;
+    }
+    const { latex } = line.reading;
+    // \text{t is positive}, or \text{length}>0.
+    const { words, letters: about, hasNoLetter } = remarks(latex);
+    if (saysWhy.test(words) || hasNoLetter || [...about].some((name) => letters.used.has(name))) {
+      return true;
+    }
+    // After y=\sqrt{t}, t can't be negative.
+    for (const inside of insideRootsAndLogs(latex)) {
+      if (lettersOf(inside)?.has(letter)) {
+        allowed.push({ line: line.id, latex: `${inside}\\ge0` });
+      }
+    }
+    // x=-1\text{ (reject)}, x_{2}=-1 or x=-1,\ y=3 name the other answer. So does -1 or (-1,3) below this line.
+    for (const { value } of valuesIn(line, letters)) {
+      answers.set(value, line.id);
+    }
+    if (isBelow(page, line, step.to.line)) {
+      for (const value of numbersIn(latex)) {
+        answers.set(value, line.id);
+      }
+    }
+  }
+  // Only real answers count. Otherwise any number on the page could stand for the missing one.
+  const beside = [...(step.beside ?? [])];
+  for (const [value, line] of answers) {
+    const answer = { line, latex: `${letter}=${value}` };
+    if (lettersOf(value)?.size === 0 && check({ from: [answer], to: step.from[0] }, options).verdict === 'holds') {
+      beside.push(answer);
+    }
+  }
+  const other = { ...step, earlier: [...(step.earlier ?? []), ...allowed], beside };
+  return check(other, options).verdict !== 'slip';
 }
 
 /**
@@ -179,6 +242,23 @@ function otherReadings(page, step) {
   });
   if (below.length) readings.push({ step: { ...step, beside: [...(step.beside ?? []), ...below] }, excuses: ['holds', 'unsure'] });
   return readings;
+}
+
+/** Whether x^2=x+1 or a+b=5, written somewhere else on the page, was put in. */
+function usesOtherLine(page, step) {
+  const read = (latex) => attempt(() => readLine(latex));
+  const work = { from: step.from.map(({ latex }) => read(latex)), to: read(step.to.latex) };
+  const inStep = [...step.from, step.to].map(({ line }) => line);
+  for (const line of page.lines) {
+    if (!line.reading || inStep.includes(line.id) || !isStatement(line.reading.latex) || isBelow(page, line, step.to.line)) {
+      continue;
+    }
+    const equation = read(line.reading.latex);
+    if (equation.relations && usesEquation(work, equation)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Whether a condition is about one of these letters. If it can't be read, it may be. */

@@ -8,7 +8,7 @@ import * as q from '../rational.mjs';
 import * as v from '../value.mjs';
 import { Problem } from '../problem.mjs';
 import { lettersIn } from '../read.mjs';
-import { lastSide, nodes, sidesOf, withoutBrackets } from './line.mjs';
+import { isEquation, lastSide, nodes, sidesOf, withoutBrackets } from './line.mjs';
 import { coefficients, degree, lettersOf, toNumber, valueOf } from './numbers.mjs';
 import { orderOf, solutions } from './points.mjs';
 
@@ -16,7 +16,7 @@ import { orderOf, solutions } from './points.mjs';
 export function isApproximation({ from, to }) {
   const [before] = from;
   if (from.length > 1 || to.relations.length > 1) return false;
-  if (!to.continued && !(before.name && before.name === to.name)) return isRootApproximation(before, to);
+  if (!to.continued && !(before.name && before.name === to.name)) return isRootApproximation(before, to) || isApproximationInside(before, to);
   const sides = to.relations[0].sides.slice(1);
   let previous = lastSide(before);
   let found = false;
@@ -31,6 +31,54 @@ export function isApproximation({ from, to }) {
       return same || near;
     }) && found
   );
+}
+
+/**
+ * \frac{1}{(1-x)^2}=1.02, then 1+2x=1.02, approximates one side. \frac{F}{m}=\frac{k}{(1-x)^2}, then F=mk(1+2x),
+ * also solves for a letter.
+ */
+function isApproximationInside(before, to) {
+  if (before.relations.length > 1 || !isEquation(before) || !isEquation(to)) return false;
+  const [old, now] = [before, to].map((line) => line.relations[0].sides);
+  if (old.length !== 2 || now.length !== 2) return false;
+  for (const i of [0, 1]) {
+    const [kept, same] = [valueOf(old[1 - i]), valueOf(now[1 - i])];
+    if (kept && same && v.equal(kept, same)) return keepsFirstTerms(old[i], now[i]);
+  }
+  const [name, after] = now;
+  if (name.type !== 'letter' || lettersIn(after).has(name.name)) return false;
+  const letters = orderOf([before]).filter((letter) => letter !== name.name);
+  const height = (known) => rootNear(before, name.name, letters, known, valueOf(after, known));
+  return letters.some((letter) => {
+    if (!lettersIn(after).has(letter)) return false;
+    // A plain sum of powers has nothing to approximate, unless it is a long power such as (1+x)^5.
+    const sides = old.filter((side) => lettersIn(side).has(letter));
+    const mayShorten = sides.some((side) => !powersOf(side, letter) || isLongPower(side, after, letter, { mayCancel: true }));
+    return mayShorten && fitsNearZero(height, after, [letter], letters, (one) => old.some((side) => hasInPower(side, one)));
+  });
+}
+
+/** e, then =1+1+\frac{1}{2}, keeps the first terms of the series for e^x. */
+export function isSumForE({ from, to }) {
+  const before = lastSide(from[0]);
+  const after = lastSide(to);
+  const { type, name, base, exponent } = withoutBrackets(before);
+  let power = null;
+  if (name === 'e') {
+    power = v.fromNumber(1);
+  } else if (type === 'power' && base.name === 'e') {
+    power = valueOf(exponent);
+  }
+  const claimed = valueOf(after);
+  if (after.type !== 'add' || !power || !v.asRational(power) || !claimed) return false;
+  let term = v.fromNumber(1);
+  let sum = term;
+  for (let n = 1; n <= 10; n += 1) {
+    term = v.divide(v.multiply(term, power), v.fromNumber(n), () => {});
+    sum = v.add(sum, term);
+    if (n > 1 && v.equal(sum, claimed)) return true;
+  }
+  return false;
 }
 
 /** \sqrt{26}, then =5+\frac{1}{10}. The one can't be written as a fraction, and the other is one. */
@@ -101,11 +149,15 @@ function isDifference({ type, left, right }, letter) {
 /** Whether a letter is in an exponent, as in e^x. */
 const hasInPower = (tree, letter) => [...nodes(tree)].some(({ type, exponent }) => type === 'power' && lettersIn(exponent).has(letter));
 
-/** (1+x)^5, then =1+5x. With only the last term gone, as in (1+x)^2=1+2x, it is a lost term. */
-function isLongPower(whole, after, letter) {
+/**
+ * (1+x)^5, then =1+5x. With only the last term gone, as in (1+x)^2=1+2x, it is a lost term. With `mayCancel`, 5x is
+ * enough for (1+x)^5-1, where the 1 is gone.
+ */
+function isLongPower(whole, after, letter, { mayCancel = false } = {}) {
   const kept = powersOf(after, letter);
   const isPower = [...nodes(whole)].some(({ type, base, exponent }) => type === 'power' && Number(exponent.text) > 2 && lettersIn(base).has(letter) && withoutBrackets(base).type !== 'letter');
-  return isPower && kept !== null && kept.size > 1 && degree(powersOf(whole, letter)) - degree(kept) > 1;
+  const enough = kept !== null && (kept.size > 1 || (mayCancel && !powersOf(whole, letter)?.has(0)));
+  return isPower && enough && degree(powersOf(whole, letter)) - degree(kept) > 1;
 }
 
 // ---- Where the two sides come together ----
