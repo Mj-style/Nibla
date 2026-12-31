@@ -1181,12 +1181,12 @@ const noExcuse = [
   ['f(x)>0', 'x'],
   // Another x, and only a label.
   ['x_{2}>0', 'x_{1}'], ['n>0', 'x_{n}'], ['n>0', 'x_n'],
-  // Another x, and only a label.
-  ['x_{2}>0', 'x_{1}'], ['n>0', 'x_{n}'], ['n>0', 'x_n'],
   // The answer left out, -2, is allowed too.
   ['x\\ne0', 'x'], ['x\\neq0', 'x'], ['x>-5', 'x'], ['-5<x<5', 'x'], ['x+2>-9', 'x'],
   // This rules nothing out.
   ['x\\in\\mathbb{R}', 'x'],
+  // Neither answer fits, so this is about something else.
+  ['x>5', 'x'], ['x<-5', 'x'], ['5<x<9', 'x'], ['2x+3>9', 'x'], ['x\\ne\\pm2', 'x'],
 ];
 for (const [condition, letter] of noExcuse) {
   test(`${condition} on the page does not hide a slip in ${letter}`, () => {
@@ -1196,6 +1196,21 @@ for (const [condition, letter] of noExcuse) {
 test('a condition hides nothing that it does not explain', () => {
   for (const [condition] of positive.filter(([condition, letter]) => letter === 'x' && !condition.includes('\\in'))) {
     assert.equal(onPage([[condition], ['2(x+3)'], ['=2x+3', [1]]], 2), 'slip', condition);
+  }
+});
+// Each number in the list is ruled out, also with the word or.
+for (const condition of ['x\\neq\\pm2', 'x\\neq2,-2', 'x\\neq0,-2', 'x\\ne2\\text{ or }-2', 'x\\ne2\\text{ or }x\\ne-2', 'x\\ne2\\lor x\\ne-2', 'x\\ne2\\text{ and }-2', 'x\\ne\\mp2', 'x\\ne-2,2,7']) {
+  test(`counts every number of ${condition}`, () => {
+    assert.equal(onPage([['(x-3)(x+2)=0'], ['x=3', [0]]], 1), 'slip');
+    assert.equal(onPage([[condition], ['(x-3)(x+2)=0'], ['x=3', [1]]], 2), 'unsure');
+    assert.equal(onPage([[condition], ['(x-3)(x+2)=0'], ['x=4', [1]]], 2), 'slip');
+  });
+}
+test('two numbers that are ruled out count together', () => {
+  const work = [['(r-1)(r+2)(r-3)=0'], ['r=-2', [0]]];
+  assert.equal(onPage([...work, ['r\\ne1']], 1), 'slip');
+  for (const condition of ['r\\ne1,3', 'r\\ne1\\text{ or }r\\ne3', 'r\\ne1,r\\ne3']) {
+    assert.equal(onPage([...work, [condition]], 1), 'unsure', condition);
   }
 });
 test('two conditions on a page count together', () => {
@@ -1356,6 +1371,9 @@ const found = [
     [2, [['a+2b=0'], ['a+2b+ab'], ['=ab', [1]]]],
     [2, [['s^{2}+c^{2}=1'], ['1-s^{2}+sc'], ['=c^{2}+sc', [1]]]],
     [2, [['x^{2}=4'], ['x^{3}+x'], ['=4x+x', [1]]]],
+    [2, [['2x=6'], ['2x+1'], ['=7', [1]]]],
+    [2, [['x-3=0'], ['(x-3)(x+4)+2'], ['=2', [1]]]],
+    [2, [['xy=0'], ['(x+y)^{2}'], ['=x^{2}+y^{2}', [1]]]],
   ]],
   ['a constant called A or D takes in a sign or a number', [
     [1, [['-\\frac{1}{y}=x+A'], ['\\frac{1}{y}=-x+A', [0]]]],
@@ -1364,6 +1382,7 @@ const found = [
     [1, [['1-2y=Ae^{-2x}'], ['y=\\frac{1}{2}-Ae^{-2x}', [0]]]],
     [1, [['20-T=Ae^{-t}'], ['T=20+Ae^{-t}', [0]]]],
     [1, [['10-2I=Ae^{-4t}'], ['I=5+Ae^{-4t}', [0]]]],
+    [1, [['c-xy=0'], ['c=-xy', [0]]]],
   ]],
   ['an absolute value or root, right between two numbers', [
     [1, [['\\left|x+3\\right|'], ['=-x-3', [0]]]],
@@ -1373,6 +1392,11 @@ const found = [
     [1, [['\\left|x^{2}-5x+6\\right|'], ['=-(x^{2}-5x+6)', [0]]]],
     [1, [['\\left|x-2\\right|+\\left|x-5\\right|'], ['=x-2+5-x', [0]]]],
     [1, [['\\left|x+4\\right|-\\left|x\\right|'], ['=x+4+x', [0]]]],
+    [1, [['\\left|\\left|x\\right|-2\\right|'], ['=-x-2', [0]]]],
+    [1, [['\\left|\\left|x\\right|-5\\right|'], ['=-x-5', [0]]]],
+    [1, [['\\left|\\left|x\\right|-10\\right|'], ['=-x-10', [0]]]],
+    [1, [['y=\\left|x+3\\right|'], ['=-x-3', [0]]]],
+    [1, [['y=\\left|x+3\\right|'], ['y=-x-3', [0]]]],
     [1, [['\\left|x\\right|+\\left|y\\right|'], ['=x-y', [0]]]],
     [1, [['\\left|xy\\right|'], ['=-xy', [0]]]],
     [1, [['\\sqrt{x^{2}y}'], ['=-x\\sqrt{y}', [0]]]],
@@ -1468,6 +1492,29 @@ const stillSlips = [
   [1, [['2x+4>6'], ['x+2>5', [0]]]],
   [1, [['2x+1>5'], ['2x-1>5', [0]]]],
   [1, [['2x+1>5'], ['2x>6', [0]]]],
+  // 180 was there already, so nobody rounded to it.
+  [1, [['x+47+68=180'], ['x+116=180', [0]]]],
+  [1, [['2(x+2)+x=180'], ['2x+2+x=180', [0]]]],
+  [1, [['x-2=250'], ['x+2=250', [0]]]],
+  // An area or a volume isn't an angle.
+  [1, [['A=\\pi\\cdot4^{2}'], ['A=8\\pi', [0]]]],
+  [1, [['V=9\\pi-4\\pi'], ['V=13\\pi', [0]]]],
+  [1, [['V=3\\pi-\\pi'], ['V=4\\pi', [0]]]],
+  // Multiplied by -3, with one wrong sign.
+  [1, [['-\\frac{x}{3}+2<5'], ['x-6<-15', [0]]]],
+  [1, [['\\frac{x}{7}-2<5'], ['x+14<35', [0]]]],
+  // What else is on the page has nothing to do with these.
+  [2, [['0<x<10'], ['x+7=3'], ['x=10', [1]]]],
+  [2, [['x>0'], ['x+7=3'], ['x=10', [1]]]],
+  [2, [['0<p'], ['9p=4p-10'], ['13p=-10', [1]]]],
+  [2, [['2p+3>5'], ['9p=4p-10'], ['13p=-10', [1]]]],
+  [2, [['x-3=0'], ['(x-3)^{2}'], ['=x^{2}-9', [1]]]],
+  [2, [['x+1=0'], ['2(x+3)'], ['=x+5', [1]]]],
+  [2, [['\\text{Find the value of }t\\text{.}'], ['t^{2}-4t-5=0'], ['t=5', [1]]]],
+  // The other answer of the first line, but reached with a wrong sign.
+  [3, [['x^{2}-9=0'], ['2x-6=0', [0]], ['2x=6', [1]], ['x=-3', [2]]]],
+  // A is what the writer looks for here, not a constant.
+  [1, [['A-vt=0'], ['A=-vt', [0]]]],
 ];
 for (const [at, lines] of stillSlips) {
   test(`still a slip: ${lines.map(([latex]) => latex).join('  |  ')}`, () => assert.equal(onPage(lines, at), 'slip'));

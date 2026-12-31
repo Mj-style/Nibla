@@ -2,7 +2,9 @@
 import { conditions, definitions, insideRootsAndLogs, isContinued, isStatement, lettersUsed, mattersTo, numbersIn, remarks } from '../../../formats/latex.mjs';
 import { attempt, isOutOfSteps } from '../attempt.mjs';
 import { check, idMaker } from './check.mjs';
-import { readLine } from './line.mjs';
+import { isEquation, readLine } from './line.mjs';
+import { workOut } from './numbers.mjs';
+import { orderOf, solutions } from './points.mjs';
 import { usesEquation } from './quiet.mjs';
 
 const unsure = { verdict: 'unsure' };
@@ -209,19 +211,22 @@ function otherReadings(page, step) {
     }
   }
 
+  const answers = answersOf(step);
   // x>0 and x<5 on lines of their own are both given, so they also count together.
   const given = [];
   for (const line of others) {
     // x>0 or x\ne0 rules numbers out, wherever it is written.
     const ruled = conditionsIn(line, letters).filter(({ latex }) => sharesLetter(latex, known));
-    for (const condition of ruled) {
-      withConditions(line.id, [condition]);
-    }
-    const together = ruled.filter(({ isChoice }) => !isChoice);
-    if (line.follows.length === 0) {
-      given.push(...together);
-    } else if (together.length > 1) {
-      withConditions(line.id, together);
+    const strict = ruled.filter(({ isChoice }) => !isChoice);
+    if (!leavesNothing(strict, answers)) {
+      for (const condition of ruled) {
+        withConditions(line.id, [condition]);
+      }
+      if (line.follows.length === 0) {
+        given.push(...strict);
+      } else if (strict.length > 1) {
+        withConditions(line.id, strict);
+      }
     }
     // a=5, worked out somewhere else, may have been put in.
     if (!isBelow(page, line, step.to.line)) {
@@ -259,6 +264,28 @@ function usesOtherLine(page, step) {
     }
   }
   return false;
+}
+
+/** Every answer of the line before, if it is an equation with one letter that can be solved. Otherwise an empty list. */
+function answersOf({ from }) {
+  const lines = from.map(({ latex }) => attempt(() => readLine(latex)));
+  if (lines.length > 1 || lines[0].letters?.size !== 1 || !isEquation(lines[0])) {
+    return [];
+  }
+  const { found, complete } = attempt(() => solutions(lines, orderOf(lines)));
+  if (!complete) {
+    return [];
+  }
+  return found.map(({ known }) => known);
+}
+
+/** Whether the conditions in a line rule out every answer, as x>0 does beside x+7=3. Then they belong to another problem. */
+function leavesNothing(list, answers) {
+  if (answers.length === 0) {
+    return false;
+  }
+  const lines = list.map(({ latex }) => attempt(() => readLine(latex))).filter(({ relations }) => relations);
+  return answers.every((known) => lines.some((line) => attempt(() => workOut(line, known))?.true === false));
 }
 
 /** Whether a condition is about one of these letters. If it can't be read, it may be. */

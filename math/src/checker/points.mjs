@@ -7,7 +7,7 @@ import * as q from '../rational.mjs';
 import { lettersIn } from '../read.mjs';
 import * as v from '../value.mjs';
 import { write } from '../write.mjs';
-import { isEquation, isInequality, lastSide, lettersOfAll, nodes, sidesOf, withoutBrackets } from './line.mjs';
+import { allNodes, isEquation, isInequality, lastSide, lettersOfAll, nodes, sidesOf, withoutBrackets } from './line.mjs';
 import { toNumber, valueOf, workOut } from './numbers.mjs';
 import { rootsOf, solve } from './solve.mjs';
 
@@ -60,7 +60,15 @@ export function pointsFor(work) {
   const given = [...from, ...earlier];
   const letters = orderOf(given);
   const hasAny = (test) => [...given, to].some((line) => sidesOf(line).some((side) => [...nodes(side)].some(test)));
-  const context = { ...work, letters, rounded: { decimals: hasAny(isDecimal), powers: hasAny(isBigPowerOfTen) } };
+  const before = new Set();
+  for (const line of work.from) {
+    for (const node of allNodes(line)) {
+      if (node.type === 'number') {
+        before.add(node.text);
+      }
+    }
+  }
+  const context = { ...work, letters, rounded: { decimals: hasAny(isDecimal), powers: hasAny(isBigPowerOfTen), before } };
   // I may be the identity matrix, which behaves like 1.
   const identity = letters.includes('I') && letters.filter((name) => /^[A-Z]/.test(name)).length > 1;
   const numbersFor = (order, row) => new Map(order.map((name, i) => [name, identity && name === 'I' ? v.fromNumber(1) : row[i % row.length]]));
@@ -133,7 +141,8 @@ function rowsForSigns(work, letters) {
     }
     const near = (number) => [fraction(Math.round(number * 64), 64)];
     const found = [];
-    for (const step of [1, 2, 5]) {
+    // |x|-10 inside another absolute value turns further out than x does.
+    for (const step of [1, 2, 5, 15, 40, 99]) {
       found.push(near(places[0] - step), near(places.at(-1) + step));
     }
     for (let i = 1; i < places.length; i += 1) {
@@ -147,6 +156,10 @@ function rowsForSigns(work, letters) {
     return [];
   }
   const found = [];
+  // Far enough out for x+3 to be negative too.
+  for (const size of [15, 22, 31]) {
+    found.push(letters.map(() => v.fromNumber(-size)));
+  }
   for (let signs = 1; signs < 2 ** letters.length; signs += 1) {
     for (const sizes of [[2, 3, 5], [7, 4, 3], [3, 11, 2]]) {
       found.push(letters.map((_, i) => v.fromNumber((signs >> i) % 2 === 1 ? -sizes[i] : sizes[i])));
@@ -220,7 +233,7 @@ function isClose(line, { sides }, values, before, rounded) {
   return line.every ? close.every(Boolean) : close.some(Boolean);
 }
 
-function isRounding(trees, numbers, sizes, { decimals, powers }) {
+function isRounding(trees, numbers, sizes, { decimals, powers, before }) {
   const gap = Math.abs(numbers[0] - numbers[1]);
   // Can't tell how far apart they are, so don't hold it against the writer.
   if (Number.isNaN(gap)) return true;
@@ -240,7 +253,8 @@ function isRounding(trees, numbers, sizes, { decimals, powers }) {
   if (hadRoom && gap > 0.02 * size) return false;
   if (decimals && gap <= 0.15 * size) return true;
   // 1520 for 37\cdot41: rounded the right way, with at least two figures left. But 100 for 98 only looks round.
-  const isWholeRounded = (tree, i) => lastPlace(tree) >= 10 && /[1-9]\d*[1-9]0+$/.test(plainText(tree)) && gap <= lastPlace(tree) / 2 && !Number.isInteger(numbers[1 - i] / lastPlace(tree));
+  // From x-2=250, x+2=250 kept the 250, so nobody rounded to it.
+  const isWholeRounded = (tree, i) => !before.has(plainText(tree)) && lastPlace(tree) >= 10 && /[1-9]\d*[1-9]0+$/.test(plainText(tree)) && gap <= lastPlace(tree) / 2 && !Number.isInteger(numbers[1 - i] / lastPlace(tree));
   if (trees.some(isWholeRounded)) return true;
   // 4190 for 4188.79: right to the last digit that was written.
   const within = (place) => gap < (place > 1 ? Math.min(place, 0.05 * size) : place);

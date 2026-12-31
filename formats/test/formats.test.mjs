@@ -313,3 +313,20 @@ test('insideRootsAndLogs finds what may not be negative', () => {
   assert.deepEqual(insideRootsAndLogs('y=\\sqrt[3]{t}'), []);
   assert.deepEqual(insideRootsAndLogs('y=\\sqrt{'), []);
 });
+
+test('conditions gives every number that is ruled out', () => {
+  const about = (latex) => conditions(latex).map(({ latex: plain, isChoice }) => [plain.replace(/[ +]/g, ''), isChoice]);
+  for (const latex of ['x\\ne2,-2', 'x\\ne\\pm2', 'x\\ne2\\text{ or }-2', 'x\\ne2\\lor x\\ne-2']) {
+    assert.deepEqual(about(latex), [['x\\ne2', false], ['x\\ne-2', false]], latex);
+  }
+  assert.deepEqual(about('x>2\\lor x<-2'), [['x>2', true], ['x<-2', true]]);
+});
+
+test('a line of roots that never close is quick to read', () => {
+  const start = performance.now();
+  assert.deepEqual(insideRootsAndLogs('\\sqrt{'.repeat(20000)), []);
+  remarks('\\text{'.repeat(20000));
+  conditions('\\text{'.repeat(20000));
+  conditions('x\\ne('.repeat(20000));
+  assert.ok(performance.now() - start < 1000);
+});

@@ -283,11 +283,14 @@ function factsIn(latex) {
     if (only.length === 0) {
       return;
     }
-    // The 3 in x=2,3 is another value of x.
+    // The 3 in x=2,3 is another value of x, and the 3 in x\ne2,3 is another number that x can't be.
     const before = facts.at(-1);
-    if (before?.signs.join() === '=' && waiting.length === 0) {
+    const sign = before?.signs.join();
+    if (sign === '=' && waiting.length === 0) {
       add([before.sides[0], sides[0]], ['=']);
       isChoice = true;
+    } else if (sign === '\\ne' && nameOf(only) === null) {
+      add([before.sides[0], sides[0]], ['\\ne']);
     }
     if (waiting.length < mostFacts && nameOf(only) !== null) {
       waiting.push(sides[0]);
@@ -347,6 +350,10 @@ function factsIn(latex) {
   };
   readPieces(withoutSystem(piecesWithSigns(latex)), 3);
   finish();
+  // People write x\ne2 or x\ne3 when they mean both.
+  if (facts.every(({ signs }) => signs.join() === '\\ne')) {
+    isChoice = false;
+  }
   return facts.map((one) => ({ ...one, isChoice }));
 }
 
@@ -360,6 +367,11 @@ function belongsToLetter(all, open) {
 }
 
 const isPlusMinus = (piece) => piece === '\\pm' || piece === '\\mp';
+
+/** The same text with one sign for every \pm, and the other for every \mp. */
+function withSigns(text, plus, minus) {
+  return text.replace(/\\pm(?![a-zA-Z])/g, plus).replace(/\\mp(?![a-zA-Z])/g, minus);
+}
 
 /**
  * The values that a line gives, each as { name, letter, isPlain, latex }. For f(x)=2x that is f(x) and f. Only the
@@ -399,8 +411,7 @@ export function definitions(latex) {
         continue;
       }
       for (const [plus, minus] of [['+', '-'], ['-', '+']]) {
-        const choose = (text) => text.replace(/\\pm(?![a-zA-Z])/g, plus).replace(/\\mp(?![a-zA-Z])/g, minus);
-        found.push({ name, ...named, latex: choose(written), value: choose(value) });
+        found.push({ name, ...named, latex: withSigns(written, plus, minus), value: withSigns(value, plus, minus) });
       }
     }
   }
@@ -447,10 +458,20 @@ export function conditions(latex) {
       }
       written += next;
     }
+    // x\ne\pm2 rules out both.
+    if (signs.join() === '\\ne' && sides.flat().some(isPlusMinus)) {
+      for (const [plus, minus] of [['+', '-'], ['-', '+']]) {
+        found.push({ letters, latex: withSigns(written, plus, minus).trim(), isChoice });
+      }
+      continue;
+    }
     found.push({ letters, latex: written.trim(), isChoice });
   }
   return found;
 }
+
+// In t\text{ is positive} the words are about t. In \text{Find }t\text{.} they aren't.
+const saysMore = /^\W*(?:is|are|be|in|must|can|cannot|has|means|represents|measures|denotes|stands)/;
 
 /**
  * What the words in a line are about: { words, letters, hasNoLetter }. `letters` are the ones that words follow, as in
@@ -470,7 +491,7 @@ export function remarks(latex) {
     const end = groupEnd(all, at + 1);
     // piecesOf leaves spaces out, so the words are read from the pieces between the braces.
     said.push(insideGroup(all, at + 1, end).join(''));
-    if (oneLetter.test(all[at - 1]) && (at === 1 || words.test(all[at - 2]) || all[at - 2] === '}')) {
+    if (saysMore.test(said.at(-1)) && oneLetter.test(all[at - 1]) && (at === 1 || words.test(all[at - 2]) || all[at - 2] === '}')) {
       letters.add(all[at - 1]);
     }
     const sign = plainSign.get(all[end]);
@@ -502,9 +523,11 @@ export function insideRootsAndLogs(latex) {
     const isLog = /^\\(?:ln|log)$/.test(piece) && all[at + 1] === '(';
     if ((isRoot || isLog) && found.length < mostFacts) {
       const end = closingOf(all, at + 1);
-      if (end > 0) {
-        found.push(all.slice(at + 2, end).join(''));
+      // A line that never closes can't be read anyway, and looking on from every root in it would take long.
+      if (end < 0) {
+        break;
       }
+      found.push(all.slice(at + 2, end).join(''));
     }
   }
   return found;
