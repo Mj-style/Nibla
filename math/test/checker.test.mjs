@@ -1199,14 +1199,14 @@ test('a condition hides nothing that it does not explain', () => {
   }
 });
 test('two conditions on a page count together', () => {
-  const work = [['\\sqrt{(x-3)^{2}(x-7)^{2}}'], ['=(x-3)(7-x)', [0]]];
+  const work = [['(x+1)(x-2)(x-6)=0'], ['x=2', [0]]];
   assert.equal(onPage(work, 1), 'slip');
-  assert.equal(onPage([...work, ['x>3']], 1), 'slip');
-  assert.equal(onPage([...work, ['x<7']], 1), 'slip');
-  assert.equal(onPage([...work, ['x>3'], ['x<7']], 1), 'unsure');
-  assert.equal(onPage([...work, ['x>3,x<7']], 1), 'unsure');
+  assert.equal(onPage([...work, ['x>0']], 1), 'slip');
+  assert.equal(onPage([...work, ['x<5']], 1), 'slip');
+  assert.equal(onPage([...work, ['x>0'], ['x<5']], 1), 'unsure');
+  assert.equal(onPage([...work, ['x>0,x<5']], 1), 'unsure');
   // Here one of the two is enough, so each counts alone.
-  assert.equal(onPage([...work, ['x>3\\lor x<7']], 1), 'slip');
+  assert.equal(onPage([...work, ['x>0\\lor x<5']], 1), 'slip');
 });
 
 // The value of a, written in other ways than a=5.
