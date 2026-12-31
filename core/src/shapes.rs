@@ -53,6 +53,13 @@ const OVERSHOOT: f64 = 0.15;
 /// The best shape has to fit this many times better than the next one.
 const CLEARLY_BETTER: f64 = 1.25;
 
+/// If one more side fits this many times better than a triangle, or 5 or 6 sides better than a
+/// circle, then it was drawn with those sides.
+const MORE_SIDES_BETTER: f64 = 1.7;
+
+/// Ink this close to its shape needs no other explanation.
+const HARDLY_MISSED: f64 = 0.01;
+
 /// An ellipse at least this round is a circle. One flatter than the other limit could be a line.
 const ROUND: f64 = 0.85;
 const FLATTEST: f64 = 0.1;
@@ -149,7 +156,10 @@ pub fn snap(strokes: &[Stroke]) -> Option<Shape> {
     }
 
     let found = match joined(&paths, size) {
-        Some(path) => line(&path, size).or_else(|| closed_shape(&path, size)).or_else(|| arrow(&paths, size)),
+        Some(path) => line(&path, size)
+            .or_else(|| closed_shape(&path, size))
+            .filter(|found| found.explains(&paths, size))
+            .or_else(|| arrow(&paths, size)),
         None => arrow(&paths, size),
     };
     Some(found?.placed(origin))
@@ -477,6 +487,27 @@ enum Found {
 }
 
 impl Found {
+    /// True if none of the ink is far away. The parts that went too far were left out until now,
+    /// and a long one can be the stem of a P.
+    fn explains(&self, paths: &[Vec<Place>], size: f64) -> bool {
+        let mut miss = Miss::new();
+        for place in paths.iter().flatten() {
+            miss.add(match self {
+                Found::Circle(center, radius) => (place.distance(*center) - radius).abs(),
+                Found::Ellipse(center, long, short) => {
+                    let (long, short) = (long.minus(*center), short.minus(*center));
+                    let step = place.minus(*center);
+                    let (a, b) = (long.length(), short.length());
+                    off_ellipse(step.dot(long) / a, step.dot(short) / b, a, b)
+                }
+                Found::Rectangle(corners) => off_corners(*place, corners),
+                Found::Triangle(corners) => off_corners(*place, corners),
+                Found::Line(from, to) | Found::Arrow(from, to, _) => off_side(*place, *from, *to),
+            });
+        }
+        miss.worst <= size * WORST_MISS
+    }
+
     fn placed(self, origin: Place) -> Shape {
         let at = |place: Place| place.plus(origin).rounded();
         match self {
@@ -512,7 +543,18 @@ fn closed_shape(path: &[Place], size: f64) -> Option<Found> {
         return None;
     }
     let (found, miss) = fits.into_iter().next()?;
-    if miss.is_small(size) { Some(found) } else { None }
+    let sides: &[usize] = match found {
+        Found::Circle(..) | Found::Ellipse(..) => &[5, 6],
+        Found::Triangle(..) => &[4],
+        _ => &[],
+    };
+    if miss.usual() <= size * HARDLY_MISSED {
+        return Some(found);
+    }
+    if !miss.is_small(size) || sides.iter().any(|sides| has_more_sides(path, *sides, &miss)) {
+        return None;
+    }
+    Some(found)
 }
 
 /// The area inside a path, as if its ends were joined. Loops the other way round count as less.
@@ -724,13 +766,25 @@ fn off_side(place: Place, from: Place, to: Place) -> f64 {
 fn off_sides(path: &[Place], corners: &[Place]) -> Miss {
     let mut miss = Miss::new();
     for place in path {
-        let mut nearest = f64::INFINITY;
-        for i in 0..corners.len() {
-            nearest = nearest.min(off_side(*place, corners[i], corners[(i + 1) % corners.len()]));
-        }
-        miss.add(nearest);
+        miss.add(off_corners(*place, corners));
     }
     miss
+}
+
+fn off_corners(place: Place, corners: &[Place]) -> f64 {
+    let mut nearest = f64::INFINITY;
+    for i in 0..corners.len() {
+        nearest = nearest.min(off_side(place, corners[i], corners[(i + 1) % corners.len()]));
+    }
+    nearest
+}
+
+/// True if this many straight sides fit much better than a shape that misses by `miss`.
+fn has_more_sides(path: &[Place], sides: usize, miss: &Miss) -> bool {
+    match best_corners(path, sides) {
+        Some(corners) => off_sides(path, &corners).usual() * MORE_SIDES_BETTER < miss.usual(),
+        None => false,
+    }
 }
 
 fn triangle(path: &[Place], size: f64) -> Option<(Found, Miss)> {
@@ -845,6 +899,16 @@ fn head(rest: &[Place], tail: Place, tip: Place) -> Option<Found> {
     let long = tail.distance(tip);
     let back = tail.minus(tip).times(1.0 / long);
     let side = back.sideways();
+
+    // The line often stops just before the point of the head. Then the head is where it points.
+    let mut short: f64 = 0.0;
+    for place in rest {
+        short = short.max(tip.minus(*place).dot(back));
+    }
+    let mut tip = tip;
+    if short <= long * 0.1 {
+        tip = tip.minus(back.times(short));
+    }
 
     // The end of each wing is the farthest ink on that side.
     let mut wings = [(0.0, tip); 2];

@@ -64,7 +64,8 @@ def dense(path, step):
     """The same path with points about a step apart."""
     out = [path[0]]
     for i in range(1, len(path)):
-        pieces = max(1, math.ceil(distance(path[i - 1], path[i]) / step))
+        # Without the tiny part taken off, 400 or 401 pieces could depend on the computer.
+        pieces = max(1, math.ceil(distance(path[i - 1], path[i]) / step - 1e-6))
         for k in range(1, pieces + 1):
             out.append(between(path[i - 1], path[i], k / pieces))
     return out
@@ -90,11 +91,13 @@ def rounded(path, radius):
 class Hand:
     """How one drawing is made: how fast, how shaky, and how careless at corners."""
 
+    shakier = 1  # --shake changes it, to see how much shaking is too much
+
     def __init__(self, r, other):
         self.r = r
         self.other = other
         self.speed = r.uniform(.2, 1)  # 1 is hurried
-        self.shake = r.uniform(.004, .012) + self.speed * r.uniform(0, .014)  # part of the drawing's size
+        self.shake = r.uniform(.004, .012) + self.speed * r.uniform(0, .014)  # as a part of the drawing's size
         self.tremor = r.uniform(3, 14)
         self.careless = r.uniform(0, 1)
 
@@ -131,9 +134,10 @@ class Hand:
         r = self.r
         fine = dense(path, max(20, size / 400))
         across, along = self.drift(len(fine)), self.drift(len(fine))
+        shake = self.shake * self.shakier * size
         shaken = []
         for i, (x, y) in enumerate(fine):
-            shaken.append((x + across[i] * self.shake * size, y + along[i] * self.shake * size))
+            shaken.append((x + across[i] * shake, y + along[i] * shake))
 
         # The pen records at even times, so a fast hand leaves points far apart.
         # It starts and ends slowly.
@@ -442,8 +446,9 @@ def root_sign(r):
     return [[(-1, .3), (-.8, .1), (-.55, 1), (-.3, -.7), (1, -.7)]]
 
 
-def long_s(r):
-    return [curve_of(lambda p: (.35 * math.cos(math.pi * p) * abs(math.cos(math.pi * p)), 2 * p - 1))]
+def integral_sign(r):
+    hook = r.uniform(.35, .6)
+    return [smooth([(hook, -.8), (hook * .6, -1), (.08, -.75), (0, 0), (-.08, .75), (-hook * .6, 1), (-hook, .8)])]
 
 
 def brace(r):
@@ -486,7 +491,7 @@ def crossed_circle(r):
 
 
 OTHERS = [spiral, open_arc, wave, zigzag, trapezoid, parallelogram, many_sides, star, cross, two_lines, corner, axes,
-          root_sign, long_s, brace, heart, eight, scribble, half_moon, drop, one_sided_arrow, crossed_circle]
+          root_sign, integral_sign, brace, heart, eight, scribble, half_moon, drop, one_sided_arrow, crossed_circle]
 
 
 # ---- Letters and digits ----
@@ -752,10 +757,12 @@ def main():
     parser = argparse.ArgumentParser(description="Makes drawings for testing shape snapping.")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--count", type=int, default=100, help="how many shapes; there are twice as many letters")
+    parser.add_argument("--shake", type=float, default=1, help="2 is a hand that shakes twice as much")
     parser.add_argument("--out", type=pathlib.Path, default=OUT)
     args = parser.parse_args()
+    Hand.shakier = args.shake
     write(args.out, "tune.jsonl", make(args.seed, False, args.count))
-    write(args.out, "check.jsonl", make(args.seed, True, args.count))
+    write(args.out, "check.jsonl", make(args.seed + 1, True, args.count))
 
 
 if __name__ == "__main__":

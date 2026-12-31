@@ -215,6 +215,9 @@ fn any_triangle_keeps_its_corners() {
         [(10_000.0, 10_000.0), (10_000.0, 18_000.0), (22_000.0, 18_000.0)],
         [(10_000.0, 10_000.0), (25_000.0, 12_000.0), (19_000.0, 15_000.0)],
     ];
+    // One side is hardly bent. Four sides would fit that better, but it's still a triangle.
+    let bent = [(10_000.0, 10_000.0), (16_000.0, 10_250.0), (22_000.0, 10_000.0), (15_000.0, 18_000.0)];
+    assert_eq!(found(&[straight(&[bent[0], bent[1], bent[2], bent[3], bent[0]])]), "triangle");
     for [a, b, c] in triangles {
         let Some(Shape::Triangle { corners }) = snap(&[straight(&[a, b, c, a])]) else {
             panic!("not a triangle: {a:?} {b:?} {c:?}");
@@ -253,6 +256,15 @@ fn an_arrow_points_the_way_it_was_drawn() {
 }
 
 #[test]
+fn an_arrow_whose_line_stops_short_ends_at_its_head() {
+    let ink = [straight(&[TAIL, (19_200.0, 20_000.0)]), straight(&[WINGS[0], TIP, WINGS[1]])];
+    let Some(Shape::Arrow { tip, .. }) = snap(&ink) else {
+        panic!("not an arrow");
+    };
+    assert!(apart(place(tip), TIP) < 200.0, "{tip:?}");
+}
+
+#[test]
 fn things_like_an_arrow_are_left_alone() {
     let shaft = straight(&[TAIL, TIP]);
     // One wing, wings that open forward like a Y, a T, and a head with something else beside it.
@@ -264,6 +276,25 @@ fn things_like_an_arrow_are_left_alone() {
 }
 
 // ---- When in doubt, no shape ----
+
+#[test]
+fn a_shape_with_a_tail_or_more_sides_is_something_else() {
+    // A P: its stem is a long way outside the round part.
+    let mut places = vec![(10_000.0, 21_000.0)];
+    for i in 0..=100 {
+        let angle = (180.0 + 340.0 * i as f64 / 100.0f64).to_radians();
+        places.push((13_000.0 + 3000.0 * angle.cos(), 13_000.0 + 3000.0 * angle.sin()));
+    }
+    assert_eq!(found(&[straight(&places)]), "none");
+    for sides in [5, 6] {
+        let mut corners = vec![];
+        for i in 0..=sides {
+            let angle = TAU * i as f64 / sides as f64;
+            corners.push((30_000.0 + 6000.0 * angle.cos(), 30_000.0 + 6000.0 * angle.sin()));
+        }
+        assert_eq!(found(&[straight(&corners)]), "none", "{sides} sides");
+    }
+}
 
 #[test]
 fn a_tiny_shape_stays_as_drawn() {
@@ -324,6 +355,32 @@ fn holding_the_pen_still_changes_nothing() {
         places.push((16_000.0 + 15.0 * (i as f64 * 1.7).sin(), 10_000.0 + 15.0 * (i as f64 * 2.9).cos()));
     }
     assert_eq!(found(&[stroke(&places)]), "line");
+}
+
+#[test]
+fn random_ink_never_stops_the_app() {
+    let mut seed: u64 = 14;
+    let mut roll = |most: u64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) % most
+    };
+    let mut snapped = 0;
+    for _ in 0..3000 {
+        let page = [2, 100, 20_000, 2_000_000_000][roll(4) as usize];
+        let mut strokes = vec![];
+        for _ in 0..=roll(7) {
+            let mut places = vec![];
+            for _ in 0..=roll(6) {
+                places.push((roll(page) as f64, roll(page) as f64));
+            }
+            strokes.push(stroke(&places));
+        }
+        if snap(&strokes).is_some() {
+            snapped += 1;
+        }
+    }
+    // Two or three random places can be a real line or triangle.
+    assert!((1..1000).contains(&snapped), "{snapped}");
 }
 
 #[test]
@@ -454,31 +511,38 @@ fn score(set: &[Drawing], group: &str) -> (usize, Vec<String>) {
 /// Letters that, drawn as big as a shape, really are one: a round O, or an l that is one line.
 const REAL_SHAPES: &str = "0OoDIl1";
 
+/// Prints the numbers for a set and checks them. For `check` it doesn't say which drawings went
+/// wrong, so that nobody changes a limit to suit them.
 fn check_set(file: &str) {
     let set = drawings(file);
-    let (shapes, missed) = score(&set, "shapes");
-    println!("{file}: {} of {shapes} shapes snapped to the right one. Not: {missed:#?}", shapes - missed.len());
-    let (letters, snapped) = score(&set, "letters");
-    println!("{file}: {} of {letters} letters and digits snapped: {snapped:?}", snapped.len());
-    let (big, big_snapped) = score(&set, "big-letters");
-    println!("{file}: {} of {big} letters as big as shapes snapped: {big_snapped:?}", big_snapped.len());
-    let (others, other_snapped) = score(&set, "others");
-    println!("{file}: {} of {others} other drawings snapped: {other_snapped:?}", other_snapped.len());
-    let (tiny, tiny_snapped) = score(&set, "tiny");
-    println!("{file}: {} of {tiny} tiny shapes snapped: {tiny_snapped:?}", tiny_snapped.len());
+    let mut results = BTreeMap::new();
+    for group in ["shapes", "letters", "big-letters", "others", "tiny"] {
+        let (total, wrong) = score(&set, group);
+        println!("{file}: {group}: {} of {total} right", total - wrong.len());
+        if file == "tune" {
+            println!("    {}", wrong.join(", "));
+        }
+        results.insert(group, (total, wrong));
+    }
 
-    assert!((shapes - missed.len()) * 100 >= shapes * 95, "too few shapes snapped");
-    assert!(snapped.len() * 200 < letters * 2, "too many letters snapped");
-    assert_eq!(tiny_snapped.len(), 0, "a tiny shape snapped");
-    assert!(other_snapped.len() * 100 <= others * 2, "too many other drawings snapped");
-    let mut surprising = vec![];
-    for one in &big_snapped {
+    let (total, wrong) = &results["shapes"];
+    assert!((total - wrong.len()) * 100 >= total * 95, "too few shapes snapped to the right one");
+    let (total, wrong) = &results["letters"];
+    assert!(wrong.len() * 200 < total * 2, "too many letters snapped");
+    let (total, wrong) = &results["others"];
+    assert!(wrong.len() * 100 <= total * 2, "too many other drawings snapped");
+    assert!(results["tiny"].1.is_empty(), "a tiny shape snapped");
+
+    let (total, wrong) = &results["big-letters"];
+    let mut surprising = 0;
+    for one in wrong {
         let letter = one.split(' ').nth(1).unwrap();
         if !REAL_SHAPES.contains(letter) {
-            surprising.push(one);
+            surprising += 1;
         }
     }
-    assert!(surprising.len() * 100 <= big * 2, "too many big letters snapped: {surprising:?}");
+    println!("{file}: {surprising} big letters that aren't a shape snapped");
+    assert!(surprising * 100 <= total * 2, "too many big letters snapped");
 }
 
 #[test]
@@ -541,5 +605,5 @@ fn every_device_finds_the_same_shapes() {
         hex.push_str(&format!("{byte:02x}"));
     }
     // It changes whenever the sets or the limits do. Then copy the new one from this failure.
-    assert_eq!(hex, "");
+    assert_eq!(hex, "c2a09051216f6f333c4e90c214309e656a9c71b2a2e966c299d30e2c8abe9034");
 }
