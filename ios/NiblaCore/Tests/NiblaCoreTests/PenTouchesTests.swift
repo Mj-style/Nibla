@@ -603,20 +603,28 @@ final class PenTouchesTests: XCTestCase {
         assertInk(page, hand, [[10_000, 10_400, 13_000, 16_000]])
     }
 
+    /// It may slide a little. If it slides 10 points it could be a finger too, so it leaves a
+    /// mark. The finger's line is whole either way.
     @MainActor
-    func testAPalmThatLandsDuringAStrokeLeavesNothing() async {
-        let page = PageOfNotes()
-        let hand = Hand(on: page)
-        hand.land(1, 100, 50, at: 0)
-        hand.move(1, 150, 50, at: 0.1)
-        hand.land(2, 300, 300, at: 0.15)
-        hand.move(1, 200, 50, at: 0.2)
-        hand.move(2, 308, 300, at: 0.25)
-        hand.lift(1)
-        hand.move(2, 338, 300, at: 0.3)
-        hand.lift(2)
-        await hand.rest(until: 3)
-        assertInk(page, hand, [[10_000, 15_000, 20_000]])
+    func testAPalmThatLandsDuringAStrokeLeavesNothingUnlessItSlides() async {
+        for (first, second) in [(304.0, 308.0), (320, 350)] {
+            let page = PageOfNotes()
+            let hand = Hand(on: page)
+            hand.land(1, 100, 50, at: 0)
+            hand.move(1, 150, 50, at: 0.1)
+            hand.land(2, 300, 300, at: 0.15)
+            hand.move(1, 200, 50, at: 0.2)
+            hand.move(2, first, 300, at: 0.25)
+            hand.lift(1)
+            hand.move(2, second, 300, at: 0.3)
+            hand.lift(2)
+            await hand.rest(until: 3)
+            var expected: [[Int64]] = [[10_000, 15_000, 20_000]]
+            if second >= 310 {
+                expected.append([30_000, 32_000, 35_000])
+            }
+            assertInk(page, hand, expected)
+        }
     }
 
     @MainActor
