@@ -683,22 +683,16 @@ mod tests {
     }
     /// Makes every save to one page fail, as a device that can't write there would. Real
     /// damage wouldn't do, because then the edits are handed back at once.
-    fn damage(folder: &tempfile::TempDir, page: Uuid) {
-        let db = rusqlite::Connection::open(folder.path().join("library.sqlite")).unwrap();
-        let id = page.simple();
-        db.execute_batch(&format!(
-            "CREATE TRIGGER bad_{id} BEFORE UPDATE ON page WHEN OLD.id = x'{id}'
-             BEGIN SELECT abs(-9223372036854775807 - 1); END"
-        ))
-        .unwrap();
+    fn refuse(library: &Library, page: Uuid) {
+        library.shared.store().stuck.insert(page);
     }
 
     #[test]
-    fn one_damaged_page_does_not_stop_the_others() {
+    fn one_stuck_page_does_not_stop_the_others() {
         let (folder, library, bad) = library_with_page();
         let good = Page::blank("null", PAPER).unwrap();
         library.new_notebook("Test", None, None, std::slice::from_ref(&good)).unwrap();
-        damage(&folder, bad);
+        refuse(&library, bad);
         library.change(bad, vec![Change::Set { field: "bookmark".into(), json: None }]);
         write_some(&library, bad);
         write_some(&library, good.id());
@@ -716,7 +710,7 @@ mod tests {
         let (folder, library, bad) = library_with_page();
         let good = Page::blank("null", PAPER).unwrap();
         library.new_notebook("Test", None, None, std::slice::from_ref(&good)).unwrap();
-        damage(&folder, bad);
+        refuse(&library, bad);
         // Holding the store stops the saver after it has taken its batch.
         let store = library.shared.store();
         library.change(bad, vec![Change::Set { field: "bookmark".into(), json: None }]);
@@ -733,7 +727,7 @@ mod tests {
         let (folder, library, bad) = library_with_page();
         let good = Page::blank("null", PAPER).unwrap();
         library.new_notebook("Test", None, None, std::slice::from_ref(&good)).unwrap();
-        damage(&folder, bad);
+        refuse(&library, bad);
         let store = library.shared.store();
         library.change(bad, vec![Change::Set { field: "bookmark".into(), json: None }]);
         wait_until_taken(&library);
@@ -748,12 +742,12 @@ mod tests {
     }
 
     #[test]
-    fn many_damaged_pages_do_not_stop_a_good_one() {
-        let (folder, library, good) = library_with_page();
+    fn many_stuck_pages_do_not_stop_a_good_one() {
+        let (_folder, library, good) = library_with_page();
         let bad: Vec<Page> = (0..GIVE_UP + 5).map(|_| Page::blank("null", PAPER).unwrap()).collect();
         for page in &bad {
             library.new_notebook("Test", None, None, std::slice::from_ref(page)).unwrap();
-            damage(&folder, page.id());
+            refuse(&library, page.id());
         }
         let store = library.shared.store();
         for page in &bad {

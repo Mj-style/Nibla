@@ -590,11 +590,11 @@ fn an_index_that_leads_to_the_wrong_page_hides_no_ink() {
     }
 }
 
-/// A closed library as the bytes of its file. The first page has strokes, and so has the second
+/// A closed library as the bytes of its file. The first page has strokes, and so have the others
 /// if asked for, in between.
 struct Closed {
     page: Uuid,
-    other: Uuid,
+    others: Vec<Uuid>,
     ids: Vec<Uuid>,
     bytes: Vec<u8>,
     /// The blocks of the table of entries and of its two indexes.
@@ -647,18 +647,21 @@ fn walk(bytes: &[u8], block: usize, found: &mut Vec<usize>) {
 }
 
 impl Closed {
-    fn new(count: usize, has_other: bool) -> Closed {
+    fn new(count: usize, others: usize) -> Closed {
         let folder = tempfile::tempdir().unwrap();
         let library = Library::open(folder.path()).unwrap();
-        let pages = [Page::blank("null", PAPER).unwrap(), Page::blank("null", PAPER).unwrap()];
-        library.new_notebook("Test", None, None, &pages).unwrap();
+        let page = Page::blank("null", PAPER).unwrap();
+        let others: Vec<Page> = (0..others).map(|_| Page::blank("null", PAPER).unwrap()).collect();
+        let notebook = library.new_notebook("Test", None, None, std::slice::from_ref(&page)).unwrap();
+        library.add_pages(notebook, Place::End, &others).unwrap();
+        let others: Vec<Uuid> = others.iter().map(Page::id).collect();
         let mut ids = vec![];
         for _ in 0..count {
             let id = Uuid::new_v4();
             ids.push(id);
-            library.change(pages[0].id(), vec![add(List::Items, stroke(id, 5), Place::End)]);
-            if has_other {
-                library.change(pages[1].id(), vec![new_ink()]);
+            library.change(page.id(), vec![add(List::Items, stroke(id, 5), Place::End)]);
+            for other in &others {
+                library.change(*other, vec![new_ink()]);
             }
         }
         library.save().unwrap();
@@ -672,7 +675,7 @@ impl Closed {
             let root: i64 = db.query_row(sql, [name], |row| row.get(0)).unwrap();
             walk(&bytes, (root as usize - 1) * BLOCK, tree);
         }
-        Closed { page: pages[0].id(), other: pages[1].id(), ids, bytes, trees }
+        Closed { page: page.id(), others, ids, bytes, trees }
     }
 
     fn flipped(&self, folder: &Path, at: usize, bit: usize) {
@@ -789,7 +792,7 @@ fn check_flips(closed: &Closed, spots: &[usize], name: &str) -> Tally {
 /// Inner blocks tell SQLite which block holds which rows, so one wrong bit there can hide many.
 #[test]
 fn a_flipped_bit_in_an_inner_block_never_costs_ink() {
-    let closed = Closed::new(300, false);
+    let closed = Closed::new(300, 0);
     for (tree, name) in closed.trees.iter().zip(["table", "index on places", "index on ids"]) {
         let mut spots = vec![];
         for &block in tree {
@@ -811,7 +814,7 @@ fn a_flipped_bit_in_an_inner_block_never_costs_ink() {
 
 #[test]
 fn a_flipped_bit_in_a_block_with_rows_never_costs_ink() {
-    let closed = Closed::new(60, false);
+    let closed = Closed::new(60, 0);
     for (tree, name) in closed.trees.iter().zip(["table", "index on places", "index on ids"]) {
         let mut spots = vec![];
         for &block in tree {
@@ -835,7 +838,7 @@ fn a_flipped_bit_in_a_block_with_rows_never_costs_ink() {
 /// smaller, and that row belongs to another page, then new ink could land on a row that is there.
 #[test]
 fn a_damaged_row_number_of_another_page_costs_no_ink() {
-    let closed = Closed::new(100, true);
+    let closed = Closed::new(100, 1);
     let last = *closed.trees[0].last().unwrap();
     let cell = *cells(&closed.bytes, last).1.last().unwrap();
     // A cell starts with its length, which takes one byte or two, and then the row's number.
@@ -844,7 +847,8 @@ fn a_damaged_row_number_of_another_page_costs_no_ink() {
     for bit in 0..16 {
         closed.flipped(folder.path(), start + bit / 8, bit % 8);
         let library = Library::open(folder.path()).unwrap();
-        let mut expected = [ink_of(&library.page(closed.page).unwrap()), ink_of(&library.page(closed.other).unwrap())];
+        let mut expected =
+            [ink_of(&library.page(closed.page).unwrap()), ink_of(&library.page(closed.others[0]).unwrap())];
         assert_eq!(expected[0].len(), 100, "this page is fine");
         for _ in 0..5 {
             let ink = stroke(Uuid::new_v4(), 5);
@@ -854,11 +858,149 @@ fn a_damaged_row_number_of_another_page_costs_no_ink() {
         }
         drop(library);
         let library = Library::open(folder.path()).unwrap();
-        for (page, expected) in [closed.page, closed.other].into_iter().zip(&expected) {
+        for (page, expected) in [closed.page, closed.others[0]].into_iter().zip(&expected) {
             let after = ink_of(&library.page(page).unwrap());
             for (id, json) in expected {
                 assert_eq!(after.get(id), Some(json), "bit {bit}");
             }
         }
     }
+}
+
+/// Damage to a line of one page in the index on ids can send SQLite's search for a stroke of
+/// another page there. New ink must not land on the row it leads to.
+#[test]
+fn a_search_that_leads_to_another_page_never_changes_it() {
+    let closed = Closed::new(30, 2);
+    let folder = tempfile::tempdir().unwrap();
+    put_bytes(folder.path(), &closed.bytes);
+    let library = Library::open(folder.path()).unwrap();
+    let (damaged, edited) = (closed.others[0], closed.others[1]);
+    let first = ink_of(&library.page(damaged).unwrap());
+    let ids: Vec<Uuid> = ink_of(&library.page(edited).unwrap()).into_keys().collect();
+    drop(library);
+    let mut refused_in = 0;
+    for id in first.keys() {
+        // In the index on ids, the number of the page is the byte before the id. The table has
+        // the entry's place there.
+        let index = &closed.trees[2];
+        let is_in_index = |at: usize| index.contains(&(at / BLOCK * BLOCK));
+        let at = closed.bytes.windows(16).enumerate().find(|(at, part)| part == id.as_bytes() && is_in_index(*at));
+        let at = at.unwrap().0 - 1;
+        for bit in 0..3 {
+            closed.flipped(folder.path(), at, bit);
+            let library = Library::open(folder.path()).unwrap();
+            let Ok(page) = library.page(edited) else { continue };
+            let mut expected = ink_of(&page);
+            let mut refused = 0;
+            for round in 0..6 {
+                let ink = stroke(Uuid::new_v4(), 5);
+                let mut edits = vec![(vec![add(List::Items, ink.clone(), Place::End)], ink)];
+                for id in &ids {
+                    let ink = stroke(*id, 100 + round);
+                    edits.push((vec![Change::Replace { list: List::Items, entry: ink.clone() }], ink));
+                }
+                for (edit, ink) in edits {
+                    match &send(&library, edited, &[edit])[..] {
+                        [] => {
+                            expected.insert(ink.id().unwrap(), ink.json().to_owned());
+                        }
+                        [(_, Error::Damaged(_))] => refused += 1,
+                        other => panic!("byte {at}, bit {bit}: {other:?}"),
+                    }
+                }
+            }
+            if refused > 0 {
+                refused_in += 1;
+            }
+            drop(library);
+            let library = Library::open(folder.path()).unwrap();
+            let after = ink_of(&library.page(edited).unwrap());
+            for (id, json) in &expected {
+                assert_eq!(after.get(id), Some(json), "byte {at}, bit {bit}: a saved edit is missing");
+            }
+            // One line of its index is damaged, and all its rows are fine.
+            assert_eq!(ink_of(&library.page(damaged).unwrap()), first, "byte {at}, bit {bit}");
+        }
+    }
+    assert!(refused_in > 0, "some of this damage was met");
+}
+
+/// The first block holds the SQL of every table. The page opens, but SQLite can't save to it.
+#[test]
+fn an_error_that_never_passes_hands_the_edits_back() {
+    let closed = Closed::new(5, 0);
+    let folder = tempfile::tempdir().unwrap();
+    let name = b"REFERENCES page (num)";
+    let at = closed.bytes.windows(name.len()).position(|part| part == name).unwrap() + 11;
+    for bit in 0..3 {
+        closed.flipped(folder.path(), at, bit);
+        let library = Library::open(folder.path()).unwrap();
+        assert_eq!(library.page(closed.page).unwrap().list(List::Items).len(), 5);
+        for _ in 0..2 {
+            let refused = send(&library, closed.page, &[vec![new_ink()]]);
+            assert!(matches!(refused[..], [(_, Error::Damaged(_))]), "bit {bit}: {refused:?}");
+        }
+    }
+}
+
+#[test]
+fn a_page_opens_whole_when_both_indexes_are_damaged() {
+    let closed = Closed::new(300, 0);
+    let folder = tempfile::tempdir().unwrap();
+    for which in [0, 1, 2] {
+        let mut bytes = closed.bytes.clone();
+        for tree in &closed.trees[1..] {
+            let leaves: Vec<usize> = tree.iter().copied().filter(|block| !is_inner(&bytes, *block)).collect();
+            // The kind of block becomes one that doesn't exist.
+            bytes[leaves[which * (leaves.len() - 1) / 2]] ^= 0x40;
+        }
+        put_bytes(folder.path(), &bytes);
+        let library = Library::open(folder.path()).unwrap();
+        let page = library.page(closed.page).unwrap();
+        assert!(page.damage().is_some());
+        assert_eq!(page.damaged(), []);
+        let ids: Vec<Uuid> = page.list(List::Items).iter().map(|entry| entry.id().unwrap()).collect();
+        assert_eq!(ids, closed.ids, "all the ink, in the order it was drawn");
+        let refused = send(&library, closed.page, &[vec![new_ink()]]);
+        assert!(matches!(refused[..], [(_, Error::Damaged(_))]), "{refused:?}");
+    }
+}
+
+/// A block also says where it has free room. If that is wrong, SQLite can put a new page's ink
+/// where it can't be found, or write one stroke over another.
+#[test]
+fn an_added_page_is_read_back_before_it_counts() {
+    let closed = Closed::new(40, 0);
+    let folder = tempfile::tempdir().unwrap();
+    let mut refused = 0;
+    for tree in &closed.trees {
+        let last = *tree.last().unwrap();
+        for at in last + 1..last + 8 {
+            for bit in 0..8 {
+                closed.flipped(folder.path(), at, bit);
+                let library = Library::open(folder.path()).unwrap();
+                let mut json = Page::blank("null", PAPER).unwrap().to_json();
+                let ink: Vec<String> = (0..6).map(|_| stroke(Uuid::new_v4(), 5).json().to_owned()).collect();
+                json = json.replace("\"items\":[]", &format!("\"items\":[{}]", ink.join(",")));
+                let new = Page::parse(&json).unwrap();
+                match library.new_notebook("Import", None, None, std::slice::from_ref(&new)) {
+                    Ok(_) => {
+                        let read = library.page(new.id()).unwrap();
+                        assert_eq!(
+                            (read.damage(), read.list(List::Items)),
+                            (None, new.list(List::Items)),
+                            "{at} {bit}"
+                        );
+                    }
+                    Err(Error::Damaged(_)) => {
+                        refused += 1;
+                        assert_eq!(library.page(new.id()), Err(Error::NoSuchPage(new.id())), "{at} {bit}");
+                    }
+                    Err(error) => panic!("{at} {bit}: {error:?}"),
+                }
+            }
+        }
+    }
+    assert!(refused > 0, "some of this damage was met");
 }

@@ -43,7 +43,7 @@ pub enum Error {
     Full,
     /// Something else is using the library.
     Busy,
-    /// The device couldn't read or write for another reason.
+    /// The device couldn't read or write for another reason, which may pass.
     Storage(String),
 }
 
@@ -76,29 +76,18 @@ impl std::error::Error for Error {}
 
 impl From<rusqlite::Error> for Error {
     fn from(error: rusqlite::Error) -> Self {
-        use rusqlite::{Error as Sql, ErrorCode};
-        // Trying again never helps against damage, so it must not look like a device that can't
-        // save right now. Values of the wrong kind and broken rules between rows count too,
-        // because the library never stores those.
-        match error {
-            Sql::Utf8Error(..)
-            | Sql::InvalidColumnType(..)
-            | Sql::FromSqlConversionFailure(..)
-            | Sql::IntegralValueOutOfRange(..)
-            | Sql::QueryReturnedNoRows => return Error::Damaged(error.to_string()),
-            _ => {}
-        }
+        use rusqlite::ErrorCode;
         match error.sqlite_error_code() {
             Some(ErrorCode::DiskFull) => Error::Full,
-            Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => Error::Busy,
-            Some(
-                ErrorCode::DatabaseCorrupt
-                | ErrorCode::NotADatabase
-                | ErrorCode::ConstraintViolation
-                | ErrorCode::TypeMismatch
-                | ErrorCode::TooBig,
-            ) => Error::Damaged(error.to_string()),
-            _ => Error::Storage(error.to_string()),
+            Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked | ErrorCode::FileLockingProtocolFailed) => {
+                Error::Busy
+            }
+            Some(ErrorCode::SystemIoFailure | ErrorCode::ReadOnly | ErrorCode::CannotOpen | ErrorCode::OutOfMemory) => {
+                Error::Storage(error.to_string())
+            }
+            // Only the errors above can pass, so only those are worth trying again. The library
+            // stores nothing that SQLite refuses, so any other error counts as damage.
+            _ => Error::Damaged(error.to_string()),
         }
     }
 }
