@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { checkProblems, decode, pageProblems, rangeProblem } from '../validate.mjs';
-import { conditions, definitions, lettersUsed } from '../latex.mjs';
+import { conditions, definitions, insideRootsAndLogs, lettersUsed, numbersIn, remarks } from '../latex.mjs';
 
 const read = (name) => JSON.parse(readFileSync(new URL(`../examples/${name}.json`, import.meta.url), 'utf8'));
 const otherId = '00000000-0000-4000-8000-000000009999';
@@ -286,4 +286,30 @@ test('a range covers whole commands and closed braces', () => {
   assert.match(rangeProblem([2, 11], latex), /in half/);
   assert.match(rangeProblem([5, 7], latex), /open/);
   assert.match(rangeProblem([0, 15], '\\begin{pmatrix}1\\end{pmatrix}'), /open/);
+});
+
+test('remarks says what the words in a line are about', () => {
+  const about = (latex) => {
+    const { words, letters, hasNoLetter } = remarks(latex);
+    return [words, [...letters].join(), hasNoLetter];
+  };
+  assert.deepEqual(about('t\\text{ is positive}'), ['ispositive', 't', false]);
+  assert.deepEqual(about('\\text{length}>0'), ['length', '', true]);
+  assert.deepEqual(about('x=-2\\text{ m}'), ['m', '', false]);
+  assert.deepEqual(about('x=-2'), ['', '', false]);
+});
+
+test('numbersIn reads a list, a point or a set, and nothing else', () => {
+  assert.deepEqual(numbersIn('-1'), ['-1']);
+  assert.deepEqual(numbersIn('\\left(-1,3\\right)'), ['-1', '3']);
+  assert.deepEqual(numbersIn('\\left\\{2,\\frac{1}{2}\\right\\}'), ['2', '\\frac{1}{2}']);
+  for (const latex of ['x=1', '1+2', '(x,3)', '']) {
+    assert.deepEqual(numbersIn(latex), [], latex);
+  }
+});
+
+test('insideRootsAndLogs finds what may not be negative', () => {
+  assert.deepEqual(insideRootsAndLogs('y=\\sqrt{t}+\\ln\\left(x-1\\right)'), ['t', 'x-1']);
+  assert.deepEqual(insideRootsAndLogs('y=\\sqrt[3]{t}'), []);
+  assert.deepEqual(insideRootsAndLogs('y=\\sqrt{'), []);
 });

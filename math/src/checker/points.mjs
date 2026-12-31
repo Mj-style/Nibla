@@ -98,7 +98,7 @@ export function insidesOf({ from, to }) {
     for (const side of sidesOf(line)) {
       for (const node of nodes(side)) {
         if (node.type === 'absolute' || node.type === 'root') {
-          found.push(node.inside ?? node.of);
+          found.push(node.inside);
         }
       }
     }
