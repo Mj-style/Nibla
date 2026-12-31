@@ -298,7 +298,13 @@ fn nothing_and_broken_ink_are_no_shape() {
 fn the_farthest_corners_of_a_page_work() {
     let far = 1_000_000_000.0;
     let line = snap(&[straight(&[(-far, -far), (far, far)])]);
-    assert_eq!(line, Some(Shape::Line { from: Point { x: -1_000_000_000, y: -1_000_000_000 }, to: Point { x: 1_000_000_000, y: 1_000_000_000 } }));
+    assert_eq!(
+        line,
+        Some(Shape::Line {
+            from: Point { x: -1_000_000_000, y: -1_000_000_000 },
+            to: Point { x: 1_000_000_000, y: 1_000_000_000 }
+        })
+    );
     let mut places = vec![];
     for i in 0..=100 {
         let angle = TAU * i as f64 / 100.0;
