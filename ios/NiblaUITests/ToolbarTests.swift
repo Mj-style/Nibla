@@ -1,0 +1,319 @@
+import XCTest
+
+/// The toolbar as a writer meets it. The rules behind it are tested without a simulator, in
+/// `ios/NiblaCore/Tests/NiblaCoreTests/ToolbarTests.swift`.
+final class ToolbarTests: XCTestCase {
+    private let everyButton = [
+        "Move tools", "Pen", "Ink blue", "Black", "Red", "Green", "Thin", "Medium", "Thick", "Hide tools",
+    ]
+
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    // MARK: Reaching every button
+
+    @MainActor
+    func testEveryButtonIsLargeEnoughAndNeverCoversThePage() {
+        for place in ["top", "left", "right"] {
+            let app = open(["-toolbar.place", place])
+            for name in everyButton {
+                let button = app.buttons[name]
+                XCTAssertTrue(button.exists, "\(name) is missing at the \(place)")
+                XCTAssertTrue(button.isHittable, "\(name) can't be tapped at the \(place)")
+                checkSize(of: button, "\(name) at the \(place)")
+            }
+            checkNothingIsCovered(in: app, "tools at the \(place)")
+            keepScreenshot(of: app, named: "tools at the \(place)")
+            app.terminate()
+        }
+    }
+
+    @MainActor
+    func testEveryButtonCanBeReachedSideways() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        for place in ["top", "left", "right"] {
+            let app = open(["-toolbar.place", place])
+            for name in everyButton {
+                XCTAssertTrue(app.buttons[name].isHittable, "\(name) can't be tapped at the \(place)")
+            }
+            checkNothingIsCovered(in: app, "sideways, tools at the \(place)")
+            keepScreenshot(of: app, named: "sideways, tools at the \(place)")
+            app.terminate()
+        }
+    }
+
+    /// The narrowest window iPadOS gives an app is 320 points wide.
+    @MainActor
+    func testEveryButtonCanBeReachedInANarrowWindow() {
+        for place in ["top", "left", "right"] {
+            let app = open(["-toolbar.place", place, "-toolbar.test-width", "320"])
+            reachEveryButton(in: app, place: place, "narrow, \(place)")
+            checkNothingIsCovered(in: app, "narrow, \(place)")
+            app.terminate()
+        }
+    }
+
+    @MainActor
+    func testEveryButtonCanBeReachedWithTheLargestText() {
+        for place in ["top", "left"] {
+            let app = open(["-toolbar.place", place, "-toolbar.test-width", "320"] + largestText)
+            reachEveryButton(in: app, place: place, "largest text, \(place)")
+            checkNothingIsCovered(in: app, "largest text, \(place)")
+            app.terminate()
+        }
+    }
+
+    // MARK: Choosing
+
+    @MainActor
+    func testColorsAndWidthsShowWhichIsChosen() {
+        let app = open()
+        app.buttons["Red"].tap()
+        XCTAssertTrue(app.buttons["Red"].isSelected)
+        XCTAssertFalse(app.buttons["Green"].isSelected)
+        app.buttons["Thick"].tap()
+        XCTAssertTrue(app.buttons["Thick"].isSelected)
+        XCTAssertFalse(app.buttons["Medium"].isSelected)
+        draw(in: app)
+        app.buttons["Green"].tap()
+        XCTAssertFalse(app.buttons["Red"].isSelected)
+        app.buttons["Thin"].tap()
+        draw(in: app, from: 0.5)
+        keepScreenshot(of: app, named: "a thick red line and a thin green one")
+    }
+
+    @MainActor
+    func testASecondTapOpensThePenMenu() {
+        for place in ["top", "left", "right"] {
+            let app = open(["-toolbar.place", place])
+            // The pen is in hand already, so this is the second tap.
+            app.buttons["Pen"].tap()
+            let thickness = app.sliders["Thickness"]
+            XCTAssertTrue(thickness.waitForExistence(timeout: 10), "no menu at the \(place)")
+            for missing in ["Fountain", "Brush", "Dashed", "Smoothing"] {
+                XCTAssertFalse(app.descendants(matching: .any)[missing].exists, "\(missing) doesn't work yet")
+            }
+            let teal = app.buttons["Teal"]
+            checkSize(of: teal, "Teal")
+            teal.tap()
+            XCTAssertTrue(teal.isSelected)
+            keepScreenshot(of: app, named: "pen menu, \(place)")
+            app.terminate()
+        }
+    }
+
+    @MainActor
+    func testThePenMenuWorksWithTheLargestText() {
+        let app = open(largestText)
+        app.buttons["Pen"].tap()
+        XCTAssertTrue(app.sliders["Thickness"].waitForExistence(timeout: 10))
+        keepScreenshot(of: app, named: "pen menu, largest text")
+        let last = app.buttons["Brown"]
+        if !last.isHittable {
+            app.scrollViews.containing(.slider, identifier: "Thickness").firstMatch.swipeUp()
+        }
+        last.tap()
+        XCTAssertTrue(last.isSelected)
+    }
+
+    // MARK: Moving and hiding
+
+    @MainActor
+    func testDraggingTheGripMovesTheToolsAndKeepsTheInk() {
+        let app = open()
+        putAtTheTop(app)
+        let page = app.descendants(matching: .any)["page"]
+        let before = app.staticTexts["strokes"].label
+        draw(in: app)
+        let count = app.staticTexts["strokes"]
+        XCTAssertTrue(count.wait(for: \.label, notEqual: before, timeout: 15))
+        let after = count.label
+        let wide = page.frame
+
+        drag(app.buttons["Move tools"], to: 0.03, in: app)
+        XCTAssertTrue(app.buttons["Move tools"].wait(for: \.valueText, toEqual: "Left side", timeout: 10))
+        checkNothingIsCovered(in: app, "after a drag to the left")
+        XCTAssertGreaterThan(page.frame.minX, wide.minX, "the page should move over")
+        XCTAssertEqual(count.label, after)
+
+        drag(app.buttons["Move tools"], to: 0.97, in: app)
+        XCTAssertTrue(app.buttons["Move tools"].wait(for: \.valueText, toEqual: "Right side", timeout: 10))
+        checkNothingIsCovered(in: app, "after a drag to the right")
+        XCTAssertEqual(count.label, after)
+        draw(in: app, from: 0.5)
+        XCTAssertTrue(count.wait(for: \.label, notEqual: after, timeout: 15), "the page stopped taking ink")
+        keepScreenshot(of: app, named: "ink after moving the tools")
+
+        drag(app.buttons["Move tools"], to: 0.5, in: app)
+        XCTAssertTrue(app.buttons["Move tools"].wait(for: \.valueText, toEqual: "Top", timeout: 10))
+    }
+
+    /// Not everyone can drag, and VoiceOver can't.
+    @MainActor
+    func testATapOnTheGripOffersTheOtherPlaces() {
+        let app = open()
+        putAtTheTop(app)
+        app.buttons["Move tools"].tap()
+        let left = app.buttons["Move to the left side"]
+        XCTAssertTrue(left.waitForExistence(timeout: 10))
+        keepScreenshot(of: app, named: "places for the tools")
+        left.tap()
+        XCTAssertTrue(app.buttons["Move tools"].wait(for: \.valueText, toEqual: "Left side", timeout: 10))
+        putAtTheTop(app)
+    }
+
+    @MainActor
+    func testChoicesSurviveARelaunch() {
+        var app = open()
+        app.buttons["Red"].tap()
+        app.buttons["Thick"].tap()
+        app.buttons["Move tools"].tap()
+        let right = app.buttons["Move to the right side"]
+        if right.waitForExistence(timeout: 10) {
+            right.tap()
+        }
+        XCTAssertTrue(app.buttons["Move tools"].wait(for: \.valueText, toEqual: "Right side", timeout: 10))
+        app.terminate()
+
+        app = open()
+        XCTAssertEqual(app.buttons["Move tools"].valueText, "Right side")
+        XCTAssertTrue(app.buttons["Red"].isSelected)
+        XCTAssertTrue(app.buttons["Thick"].isSelected)
+        app.buttons["Hide tools"].tap()
+        XCTAssertTrue(app.buttons["Show tools"].waitForExistence(timeout: 10))
+        app.terminate()
+
+        app = open()
+        let show = app.buttons["Show tools"]
+        XCTAssertTrue(show.exists)
+        XCTAssertFalse(app.buttons["Pen"].exists)
+        checkSize(of: show, "Show tools")
+        checkNothingIsCovered(in: app, "hidden tools", row: show)
+        keepScreenshot(of: app, named: "hidden tools")
+        show.tap()
+        XCTAssertTrue(app.buttons["Pen"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.buttons["Move tools"].valueText, "Right side")
+
+        putAtTheTop(app)
+        app.buttons["Ink blue"].tap()
+        app.buttons["Medium"].tap()
+    }
+
+    @MainActor
+    func testTheToolsInTheDark() {
+        XCUIDevice.shared.appearance = .dark
+        defer { XCUIDevice.shared.appearance = .light }
+        let app = open(["-toolbar.place", "top"])
+        app.buttons["Pen"].tap()
+        XCTAssertTrue(app.sliders["Thickness"].waitForExistence(timeout: 10))
+        keepScreenshot(of: app, named: "pen menu, dark")
+    }
+
+    // MARK: Helpers
+
+    private let largestText = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+
+    /// Opens the app and waits for its page. A setting named in `arguments` wins over the saved one.
+    @MainActor
+    private func open(_ arguments: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = arguments
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["page"].waitForExistence(timeout: 30), "the page never opened")
+        return app
+    }
+
+    @MainActor
+    private func putAtTheTop(_ app: XCUIApplication) {
+        let grip = app.buttons["Move tools"]
+        XCTAssertTrue(grip.waitForExistence(timeout: 10))
+        if grip.valueText != "Top" {
+            grip.tap()
+            let top = app.buttons["Move to the top"]
+            XCTAssertTrue(top.waitForExistence(timeout: 10))
+            top.tap()
+        }
+        XCTAssertTrue(grip.wait(for: \.valueText, toEqual: "Top", timeout: 10))
+    }
+
+    @MainActor
+    private func drag(_ grip: XCUIElement, to across: Double, in app: XCUIApplication) {
+        grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
+            forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: across, dy: 0.5)),
+            withVelocity: .default, thenHoldForDuration: 0.3)
+    }
+
+    @MainActor
+    private func draw(in app: XCUIApplication, from height: Double = 0.2) {
+        let page = app.descendants(matching: .any)["page"]
+        page.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: height)).press(
+            forDuration: 0.05, thenDragTo: page.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: height + 0.1)))
+    }
+
+    /// Scrolls the row until each button has been in reach.
+    @MainActor
+    private func reachEveryButton(in app: XCUIApplication, place: String, _ name: String) {
+        keepScreenshot(of: app, named: name)
+        var left = everyButton
+        for _ in 0..<8 {
+            for button in left where app.buttons[button].exists && app.buttons[button].isHittable {
+                checkSize(of: app.buttons[button], "\(button), \(name)")
+                left.removeAll { $0 == button }
+            }
+            if left.isEmpty {
+                return
+            }
+            let row = app.otherElements["tools"]
+            let from: CGVector
+            let to: CGVector
+            if place == "top" {
+                from = CGVector(dx: 0.55, dy: 0.5)
+                to = CGVector(dx: 0.3, dy: 0.5)
+            } else {
+                from = CGVector(dx: 0.5, dy: 0.6)
+                to = CGVector(dx: 0.5, dy: 0.4)
+            }
+            row.coordinate(withNormalizedOffset: from).press(
+                forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: to))
+        }
+        XCTFail("out of reach: \(left), \(name)")
+    }
+
+    /// 44 points is the smallest size a finger can hit without care.
+    @MainActor
+    private func checkSize(of element: XCUIElement, _ name: String) {
+        let size = element.frame.size
+        // Places on screen are rounded to its dots, so a true 44 can read as 43.99.
+        XCTAssertGreaterThanOrEqual(size.width, 43.9, name)
+        XCTAssertGreaterThanOrEqual(size.height, 43.9, name)
+    }
+
+    /// The first line can only be covered if the tools and the page overlap.
+    @MainActor
+    private func checkNothingIsCovered(in app: XCUIApplication, _ name: String, row: XCUIElement? = nil) {
+        let tools = (row ?? app.otherElements["tools"]).frame
+        let page = app.descendants(matching: .any)["page"].frame
+        XCTAssertFalse(tools.isEmpty, name)
+        XCTAssertGreaterThan(page.width, 100, name)
+        let shared = tools.intersection(page)
+        XCTAssertTrue(shared.isNull || shared.width < 0.5 || shared.height < 0.5, "\(name): \(tools) covers \(page)")
+        XCTAssertTrue(app.frame.contains(tools), "\(name): \(tools) is partly off the screen")
+    }
+
+    @MainActor
+    private func keepScreenshot(of app: XCUIApplication, named name: String) {
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = name
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+    }
+}
+
+extension XCUIElement {
+    /// What VoiceOver says after the name.
+    @MainActor @objc fileprivate var valueText: String {
+        value as? String ?? ""
+    }
+}
