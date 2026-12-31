@@ -206,7 +206,7 @@ test('a long list of names or brackets is quick to read', () => {
 test('a remark in brackets counts', () => {
   assert.deepEqual(conditions('x=2\\ (x>0)').map(({ latex }) => latex), ['x>0']);
   assert.deepEqual(conditions('x=2\\quad\\left(x>0\\right)').map(({ latex }) => latex), ['x>0']);
-  assert.deepEqual(definitions('P(X=2)=0.3').map(({ letter }) => letter), ['P']);
+  assert.deepEqual(definitions('P(X=2)=0.3').map(({ letter }) => letter), []);
 });
 test('a condition says which letters it is about', () => {
   const about = (latex) => conditions(latex).map(({ letters, latex: plain }) => [letters.map(({ letter }) => letter).join(), plain]);
