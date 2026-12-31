@@ -118,7 +118,8 @@ export function withoutForbidden(polynomial, forbidden, letter, assume) {
     for (const bottom of bottoms) {
       const hasOtherLetters = parts.some(v.hasLetters) || bottom.some(v.hasLetters);
       if (hasOtherLetters) {
-        assumeLetters(resultant(parts, bottom));
+        // Without repeated factors, so that the condition is a+b != 0 and not (a+b)^20 != 0.
+        assumeLetters(resultant(eachOnce(parts), eachOnce(bottom)));
       }
     }
   }
@@ -173,6 +174,15 @@ function sharedDivisor(a, b) {
     divisor.push(v.divide(part, a.at(-1), nothing));
   }
   return divisor;
+}
+
+/** The same solutions, each only once: (x-1)^2(x+3) becomes (x-1)(x+3). A repeated factor is also in the slope. */
+function eachOnce(parts) {
+  const slope = [];
+  for (let n = 1; n < parts.length; n++) {
+    slope.push(v.multiply(v.fromNumber(n), parts[n]));
+  }
+  return longDivision(parts, sharedDivisor(parts, slope)).quotient;
 }
 
 /**

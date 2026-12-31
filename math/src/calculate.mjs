@@ -313,7 +313,8 @@ function solveDivided(value, unknown, wanted, assumptions, givesUnknown) {
     return { outcome: 'infinite', latex: null, decimal: null, free: [unknown], ...about, assuming: assumptions.latex() };
   }
   const forbidden = assumptions.parts.filter(givesUnknown);
-  if (givesUnknown(value.bottom)) {
+  // The bottom is made of those, so it only has to stand in for them if there are none.
+  if (!forbidden.length) {
     forbidden.push(value.bottom);
   }
   // From here on, the solutions themselves are kept clear of these.

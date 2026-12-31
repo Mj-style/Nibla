@@ -85,3 +85,7 @@ test('huge powers under a division are stopped, and ordinary ones stay fast', ()
     assert.equal(solve('\\frac{1}{x-1}+\\frac{1}{x+1}=\\frac{1}{x}').outcome, 'none');
   }, { calls: 100000, steps: 100000, seconds: 1 });
 });
+test('a repeated factor gives a short condition', () => {
+  assert.deepEqual(solve('\\frac{(x+a)^{20}}{x-b}=0').assuming, ['a+b\\ne0']);
+  assert.deepEqual(solve('\\frac{1}{x-a}+\\frac{1}{x-b}=0').assuming, ['a-b\\ne0']);
+});
