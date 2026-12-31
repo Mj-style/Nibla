@@ -67,10 +67,10 @@ final class MathThread: Sendable {
             }
             switch order {
             case .ask(let words):
-                let answer = autoreleasepool {
+                let result = autoreleasepool {
                     answer(words, with: ask, in: context)
                 }
-                report(answer)
+                report(result)
             case .stop:
                 return
             }
@@ -112,11 +112,11 @@ final class MathThread: Sendable {
     }
 
     private static func answer(_ words: [String], with ask: JSValue, in context: JSContext) -> Report {
-        let answer = ask.call(withArguments: words)
+        let given = ask.call(withArguments: words)
         if hasFailed(context) {
             return .failed
         }
-        guard let answer, answer.isString, let text = answer.toString() else {
+        guard let given, given.isString, let text = given.toString() else {
             return .failed
         }
         return .answered(text)
