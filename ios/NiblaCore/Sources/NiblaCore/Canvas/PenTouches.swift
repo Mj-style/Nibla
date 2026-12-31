@@ -525,10 +525,11 @@ private struct Touch {
         }
         last = reading.sample
         latest = max(latest, last.time)
+        // First, so that a palm can't seem to write by the same move that shows it is broad.
+        notice(reading.radius)
         whole.add(last, scale: scale)
         moved.add(last, scale: scale)
         written.add(last, scale: scale)
-        notice(reading.radius)
     }
 
     /// A finger can flatten during a stroke, so once it has written, being broad means nothing.

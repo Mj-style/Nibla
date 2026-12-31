@@ -1021,10 +1021,11 @@ final class PenTouchesTests: XCTestCase {
         assertInk(page, hand, [[10_000, 12_000, 13_800, 14_000]])
     }
 
-    /// The page goes away while a line is held back, and after it came back.
+    /// The page goes away after a line was held back and came back. The palm that slid lifts
+    /// before, or is still there.
     @MainActor
     func testClosingThePageKeepsALineThatWasHeldBack() async {
-        for isBack in [true, false] {
+        for palmLifts in [true, false] {
             let page = PageOfNotes()
             let hand = Hand(on: page)
             hand.land(1, 300, 300, at: 0)
@@ -1033,11 +1034,12 @@ final class PenTouchesTests: XCTestCase {
             await hand.sender.finished()
             hand.slide(1, from: (300, 300), to: (320, 300), at: 0.1, moves: 5)
             var line: [[Int64]] = [[10_000, 5000]]
-            if isBack {
+            XCTAssertFalse(places(hand.touches.liveInk.map(\.stroke)).contains(line))
+            if palmLifts {
                 hand.lift(1)
             }
             line += hand.slide(2, from: (100, 50), to: (130, 50), at: 0.2, moves: 10)
-            XCTAssertEqual(places(hand.touches.liveInk.map(\.stroke)).contains(line), isBack)
+            XCTAssertTrue(places(hand.touches.liveInk.map(\.stroke)).contains(line))
             hand.sender.perform(hand.touches.stop())
             hand.sender.sendNow()
             // Too late, the page is closed.
