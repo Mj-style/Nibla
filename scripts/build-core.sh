@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Builds the Rust core into ios/NiblaCore/Built, and writes the Swift that calls it.
-# Run it before opening the app in Xcode, and again whenever core/ changes.
+# Builds the Rust core and the handwriting reader into ios/NiblaCore/Built, as one library,
+# and writes the Swift that calls them.
+# Run it before opening the app in Xcode, and again whenever core/ or reader/ changes.
 # Usage: build-core.sh [ios|linux]
 #   ios    for iPads and their simulators. Needs a Mac.
 #   linux  for running the Swift tests of the link without a Mac.

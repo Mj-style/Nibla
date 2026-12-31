@@ -14,11 +14,8 @@ private let notInTheApp = [
     "Links in Compute Engine's prime number code",
     "esbuild 0.28.2, with its program for each kind of computer (@esbuild/…)",
     "SymPy 1.14.0, with mpmath 1.3.0",
-    "MathNote OCR code, commit 410741e (0.2.1)",
     "MathNote OCR weights: v9_combined, mixed_v10 (tree_subset and tree_gnn)",
     "MathNote OCR training data",
-    "Pillow 13.0.0",
-    "libm 0.2.16",
     "serde 1.0.230, serde_json 1.0.157",  // The reader's own row. The core's is on the screen.
     "Smaller crates that those bring in",  // The reader's too.
     "Handy",
@@ -50,7 +47,7 @@ private struct Row: Hashable {
 }
 
 final class SettingsTests: XCTestCase {
-    /// The table in `docs/licenses.md`, without the code marks.
+    /// The table in `docs/licenses.md`, without the code marks and the links to license texts.
     private func documented() throws -> [Row] {
         let file = URL(fileURLWithPath: #filePath).appendingPathComponent("../../../../../docs/licenses.md").standardized
         let text = try String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: "`", with: "")
@@ -66,7 +63,8 @@ final class SettingsTests: XCTestCase {
                 continue
             }
             let cells = line.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }
-            rows.append(Row(item: cells[0], use: cells[1], license: cells[2]))
+            let license = cells[2].components(separatedBy: ", [notice](")[0]
+            rows.append(Row(item: cells[0], use: cells[1], license: license))
         }
         return rows
     }

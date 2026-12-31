@@ -19,3 +19,7 @@ tempfile = "3"
 
 [workspace]
 members = ["swift"]
+
+# The app's library holds the reader too. In one piece it reads more than twice as fast.
+[profile.release.package.nibla-reader]
+codegen-units = 1

@@ -1,6 +1,6 @@
 [package]
 name = "nibla-swift"
-description = "Lets the iPad app's Swift call Nibla's core"
+description = "Lets the iPad app's Swift call Nibla's core and handwriting reader"
 version = "0.0.0"
 edition = "2024"
 license = "Apache-2.0"
@@ -21,6 +21,7 @@ required-features = ["bindgen"]
 [dependencies]
 nibla-core = { path = ".." }
 nibla-reader = { path = "../../reader" }
+serde_json = "1"
 uniffi = "=0.33.0"
 
 [dev-dependencies]

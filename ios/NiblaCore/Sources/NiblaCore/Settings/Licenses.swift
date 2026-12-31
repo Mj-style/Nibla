@@ -31,6 +31,11 @@ public struct AppLicenses: LicenseList {
                 item: "Smaller crates that those bring in", use: "Parts of the core",
                 license: "MIT, Apache-2.0 or Zlib, except unicode-ident, which adds Unicode-3.0 and is only used while building"),
             License(
+                item: "MathNote OCR code, commit 410741e (0.2.1)", use: "Handwriting reader, rewritten in Rust in reader/",
+                license: "Apache-2.0"),
+            License(item: "Pillow 13.0.0", use: "reader/src/mathnote/draw.rs follows its drawing steps", license: "MIT-CMU"),
+            License(item: "libm 0.2.16", use: "Math functions in the reader", license: "MIT, with parts from others"),
+            License(
                 item: "UniFFI 0.33.0 (uniffi and the uniffi_* crates)",
                 use: "Writes the link between Swift and Rust. Part of it is inside the app", license: "MPL-2.0",
                 source: URL(string: "https://github.com/mozilla/uniffi-rs")),

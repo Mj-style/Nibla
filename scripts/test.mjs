@@ -204,6 +204,7 @@ const areas = {
       skipped: ['the builds for iPad and its simulator (they need a Mac)', 'the tests of Swift calling the core (GitHub runs them)'],
       checks: [
         cargo('cargo test', ['test', '--locked'], { tests: true }),
+        cargo('cargo test of the link to Swift', ['test', '--locked', '--release', '-p', 'nibla-swift'], { tests: true }),
         cargo('cargo fmt', ['fmt', '--all', '--check']),
         cargo('cargo clippy', ['clippy', '--locked', '--workspace', '--all-targets', '--all-features', '--', '-D', 'warnings']),
         cargo('save the example pages again', ['run', '--locked', '--example', 'resave', '--', resaved, ...pages.map((name) => join(examples, name))]),
