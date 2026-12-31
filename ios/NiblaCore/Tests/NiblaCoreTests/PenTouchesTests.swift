@@ -259,7 +259,7 @@ private enum Shape {
 }
 
 /// The width or the height of these points, whichever is more, in points of the page.
-private func size(_ points: ArraySlice<[Int64]>) -> Double {
+private func size(_ points: [[Int64]]) -> Double {
     guard let first = points.first else { return 0 }
     var (left, right, top, bottom) = (first[0], first[0], first[1], first[1])
     for point in points {
@@ -711,23 +711,31 @@ final class PenTouchesTests: XCTestCase {
         XCTAssertNil(page.strokes.first?.points.altitude)
     }
 
+    /// The palm slides a little with every stroke. Under 10 points in all, from where it
+    /// landed, it leaves nothing. From 10 points on it leaves a mark.
     @MainActor
     func testAPalmThatLandsFirstDoesNotStopTheFinger() async {
-        let page = PageOfNotes()
-        let hand = Hand(on: page)
-        hand.land(1, 300, 300, at: 0)
-        hand.move(1, 302, 301, at: 0.3)
-        hand.sender.perform(hand.touches.unsent())
-        let first = hand.draw(2, y: 50, at: 1)
-        // It stays for the next stroke and for a decimal point, and slides a little each time.
-        hand.move(1, 308, 301, at: 1.5)
-        let second = hand.draw(3, y: 90, at: 2)
-        hand.land(4, 7, 7, at: 3)
-        hand.lift(4)
-        hand.move(1, 314, 301, at: 3.5)
-        hand.lift(1)
-        await hand.rest(until: 6)
-        assertInk(page, hand, [first, second, [700]])
+        for (second, last) in [(305.0, 309.0), (308, 314)] {
+            let page = PageOfNotes()
+            let hand = Hand(on: page)
+            hand.land(1, 300, 300, at: 0)
+            hand.move(1, 302, 301, at: 0.3)
+            hand.sender.perform(hand.touches.unsent())
+            var expected = [hand.draw(2, y: 50, at: 1)]
+            // It stays for the next stroke and for a decimal point.
+            hand.move(1, second, 301, at: 1.5)
+            expected.append(hand.draw(3, y: 90, at: 2))
+            hand.land(4, 7, 7, at: 3)
+            hand.lift(4)
+            expected.append([700])
+            hand.move(1, last, 301, at: 3.5)
+            hand.lift(1)
+            await hand.rest(until: 6)
+            if last >= 310 {
+                expected.append([30_000, 30_200, 30_800, 31_400])
+            }
+            assertInk(page, hand, expected)
+        }
     }
 
     @MainActor
@@ -1216,30 +1224,123 @@ final class PenTouchesTests: XCTestCase {
         }
     }
 
-    /// After a touch that landed later has lifted, a waiting finger's drawing is measured from
-    /// there. This is the one way to lose a drawing of 10 points or more to another touch.
+    // In the next ones a palm lands after the finger, leaves ink and lifts. The size of the
+    // finger's drawing must still count from where the finger landed.
+
     @MainActor
-    func testAWaitingFingerIsMeasuredAgainAfterATap() async {
-        for (after, isInk) in [(9.0, false), (11, true)] {
-            let page = PageOfNotes()
-            let hand = Hand(on: page)
-            hand.land(1, 100, 50, at: 0)
-            var line: [[Int64]] = [[10_000, 5000]]
-            line += hand.slide(1, from: (100, 50), to: (109, 50), at: 0.1, moves: 6)
-            hand.land(2, 300, 300, at: 0.9)
-            hand.lift(2)
-            line += hand.slide(1, from: (109, 50), to: (109 + after, 50), at: 1, moves: 6)
-            hand.lift(1)
-            await hand.rest(until: 9)
-            var expected: [[[Int64]]] = []
-            if isInk {
-                expected.append(line)
+    func testAWaitingFingerIsNotMeasuredAgainAfterATap() async {
+        for after in [1.0, 5, 9, 11] {
+            await replay { hand, pass in
+                hand.land(1, 100, 50, at: 0)
+                var line: [[Int64]] = [[10_000, 5000]]
+                line += hand.slide(1, from: (100, 50), to: (109, 50), at: 0.1, moves: 6)
+                await pass(0.2)
+                hand.land(2, 300, 300, at: 0.9)
+                await pass(0.9)
+                hand.lift(2)
+                await pass(0.9)
+                line += hand.slide(1, from: (109, 50), to: (109 + after, 50), at: 1, moves: 6)
+                XCTAssertTrue(places(hand.touches.liveInk.map(\.stroke)).contains(line), "it can be seen again")
+                await pass(1.1)
+                hand.lift(1)
+                return line
             }
-            assertKept(page, hand, expected, "\(after) points after the tap")
         }
     }
 
-    /// Neither of them landed later, so the finger is measured from where it landed.
+    /// A quick loop, 9 points wide and 11 high. No part of it after the palm is that big.
+    @MainActor
+    func testAQuickLoopIsKeptWhenAPalmSlidesDuringIt() async {
+        await replay { hand, pass in
+            hand.land(1, 100, 50, at: 0)
+            hand.move(1, 106, 44, at: 0.1)
+            hand.move(1, 109, 50, at: 0.15)
+            await pass(0.15)
+            hand.land(2, 300, 300, at: 0.2)
+            await pass(0.2)
+            hand.slide(2, from: (300, 300), to: (312, 300), at: 0.2, moves: 6)
+            await pass(0.25)
+            hand.lift(2)
+            await pass(0.25)
+            hand.move(1, 106, 55, at: 0.35)
+            hand.move(1, 100, 50, at: 0.45)
+            await pass(0.45)
+            hand.lift(1)
+            return [[10_000, 5000], [10_600, 4400], [10_900, 5000], [10_600, 5500], [10_000, 5000]]
+        }
+    }
+
+    /// The finger draws 9 points, and 9 more after each of the taps: 54 in all.
+    @MainActor
+    func testFiveTapsDoNotTakeALineAway() async {
+        await replay { hand, pass in
+            hand.land(1, 100, 50, at: 0)
+            var line: [[Int64]] = [[10_000, 5000]]
+            line += hand.slide(1, from: (100, 50), to: (109, 50), at: 0.1, moves: 6)
+            for tap in 1...5 {
+                let time = Double(tap) * 0.9
+                let x = 100 + Double(tap) * 9
+                hand.land(20 + tap, 300, 300, at: time)
+                await pass(time)
+                hand.lift(20 + tap)
+                await pass(time)
+                line += hand.slide(1, from: (x, 50), to: (x + 9, 50), at: time + 0.1, moves: 6)
+                await pass(time + 0.2)
+            }
+            hand.lift(1)
+            return line
+        }
+    }
+
+    /// iPadOS can report the last piece of a drawing together with a palm that gets big, or
+    /// with one broad reading, after a tap has hidden the drawing.
+    @MainActor
+    func testTheTenthPointCountsInAnEventWithOtherTouches() async {
+        for fingerIsFirst in [true, false] {
+            await replay { hand, pass in
+                hand.land(1, 100, 50, at: 0)
+                hand.move(1, 109, 50, at: 0.1)
+                hand.land(2, 300, 300, at: 0.9)
+                hand.lift(2)
+                await pass(0.9)
+                hand.land(3, 400, 300, at: 1)
+                await pass(1)
+                let finger = TouchMove(
+                    id: 1, readings: [hand.reading(109.5, 50, 1.1, radius: 60), hand.reading(111, 50, 1.11, radius: 60)])
+                let palm = TouchMove(id: 3, readings: [hand.reading(440, 300, 1.1)])
+                if fingerIsFirst {
+                    hand.sender.perform(hand.touches.moved([finger, palm]))
+                } else {
+                    hand.sender.perform(hand.touches.moved([palm, finger]))
+                }
+                hand.lift(3)
+                await pass(1.2)
+                hand.lift(1)
+                return [[10_000, 5000], [10_900, 5000], [10_950, 5000], [11_100, 5000]]
+            }
+        }
+    }
+
+    /// Dividing by the zoom and multiplying again can give a hair less than 10.
+    @MainActor
+    func testExactlyTenPointsAreEnoughAtAnyZoom() async {
+        for zoom in [0.4, 0.7, 1, 1.37, 2.6, 3] {
+            for start in 100..<140 {
+                let page = PageOfNotes()
+                let hand = Hand(on: page)
+                hand.touches.scale = zoom
+                hand.land(1, Double(start) / zoom, 50, at: 0)
+                hand.move(1, Double(start + 10) / zoom, 50, at: 1)
+                hand.lift(1)
+                await hand.rest(until: 9)
+                XCTAssertEqual(page.strokes.count, 1, "from \(start), zoom \(zoom)")
+            }
+        }
+    }
+
+    // In the next ones other things happen while a finger writes in a small area.
+
+    /// The palm slides and lifts before the finger has drawn 10 points.
     @MainActor
     func testTwoTouchesThatLandAtTheSameTimeLoseNothing() async {
         for fingerIsFirst in [true, false] {
@@ -1677,9 +1778,8 @@ final class PenTouchesTests: XCTestCase {
 
     /// Up to three palms land, slide by up to 100 points, turn broad and lift, at any moment
     /// while a finger draws a line or a small shape. The drawing must be kept whole if it is 10
-    /// points or more wide or high, counted from where the finger was when a palm that had
-    /// landed after it last lifted. It must also be kept if it could be seen at that size.
-    /// Others can be lost, as `PenTouches` says, but never a part of one.
+    /// points or more wide or high, counted from where the finger landed, and it must be seen
+    /// from then on. Smaller ones can be lost, as `PenTouches` says, but never a part of one.
     @MainActor
     func testNoOrderOfPalmsLosesAFingerDrawingOfTenPoints() async {
         var smallOnes = 0
@@ -1691,9 +1791,6 @@ final class PenTouchesTests: XCTestCase {
             var nextPalm = 100
             var lines: [(points: [[Int64]], mustStay: Bool)] = []
             var line: [[Int64]] = []
-            // Palms from this number on landed after the finger.
-            var firstLaterPalm = 0
-            var measuredFrom = 0
             var time = 0.0
             /// 0 lands a palm, 1 and 2 move one, 3 lifts one.
             func palm(_ kind: Int) {
@@ -1717,9 +1814,6 @@ final class PenTouchesTests: XCTestCase {
                     } else {
                         hand.lift(one.id)
                         palms.remove(at: index)
-                        if one.id >= firstLaterPalm, !line.isEmpty {
-                            measuredFrom = line.count - 1
-                        }
                     }
                 }
             }
@@ -1751,8 +1845,6 @@ final class PenTouchesTests: XCTestCase {
                 let (left, top) = (x - 7, y - 7)
                 let isSmall = random.roll(2) == 0
                 line = [[Int64(x * 100), Int64(y * 100)]]
-                measuredFrom = 0
-                firstLaterPalm = nextPalm
                 hand.land(finger, Double(x), Double(y), at: time)
                 var mustStay = false
                 var moves = 25
@@ -1777,13 +1869,13 @@ final class PenTouchesTests: XCTestCase {
                         }
                         hand.move(finger, Double(x), Double(y), at: time, radius: radius)
                         line.append([Int64(x * 100), Int64(y * 100)])
-                        if size(line[measuredFrom...]) >= 10 {
-                            mustStay = true
-                        } else if size(line[...]) >= 10, places(hand.touches.liveInk.map(\.stroke)).contains(line) {
-                            mustStay = true
-                        }
                     }
                     await somethingElse()
+                    if size(line) >= 10 {
+                        mustStay = true
+                        let isSeen = places(hand.touches.liveInk.map(\.stroke)).contains(line)
+                        XCTAssertTrue(isSeen, "it can be seen, seed \(seed)")
+                    }
                 }
                 let hasLongEnd = random.roll(2) == 0
                 for step in 0..<30 where hasLongEnd {
@@ -1898,6 +1990,8 @@ final class PenTouchesTests: XCTestCase {
     }
 
     /// The same length with a finger. A palm lands first, rests for ten strokes and creeps along.
+    /// Every other palm creeps 9 points in all and leaves nothing. The rest creep 54 points, and
+    /// each leaves one mark.
     @MainActor
     func testTenMinutesOfFingerWritingBesideAPalmLosesNothing() async {
         let page = PageOfNotes()
@@ -1919,9 +2013,21 @@ final class PenTouchesTests: XCTestCase {
                 stroke.append(Int64((y + step) * 100))
             }
             ys.append(stroke)
-            hand.move(palm, 300 + Double(number % 10) * 6, 500, at: time + 0.3)
+            var creep = 1
+            if number / 10 % 2 == 1 {
+                creep = 6
+            }
+            hand.move(palm, 300 + Double(number % 10 * creep), 500, at: time + 0.3)
             if number % 10 == 9 {
                 hand.lift(palm)
+                if creep == 6 {
+                    var mark: [Int64] = [30_000]
+                    for step in 0..<10 {
+                        mark.append(Int64(30_000 + step * 600))
+                    }
+                    expected.append(mark)
+                    ys.append(Array(repeating: 50_000, count: 11))
+                }
             }
             hand.sender.perform(hand.touches.tick(at: time + 0.3))
             await Task.yield()
