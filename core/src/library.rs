@@ -30,8 +30,12 @@ pub struct Library {
     saver: Option<JoinHandle<()>>,
 }
 
-/// Changes that made no sense, such as removing a stroke that isn't there.
-/// This means the app has a bug. They're handed back so that no ink vanishes silently.
+/// Changes that can't be saved, handed back so that no ink vanishes silently.
+///
+/// With [`Error::Damaged`], the stored page is damaged, or saving to it met damage. The page
+/// wasn't written to, and can only be read until the library is opened again. With any other
+/// error the change made no sense, such as removing a stroke that isn't there, and the app has
+/// a bug.
 #[derive(Debug)]
 pub struct Rejected {
     pub page: Uuid,
@@ -232,9 +236,10 @@ fn changes_the_same(older: &Edit, newer: &Edit) -> bool {
     true
 }
 
-/// True if the library is sure to accept both of these edits or to reject both, as long as
-/// no other edit to the page comes in between. Then saving only the newer one is as good as
-/// saving both.
+/// True if the library will accept both of these edits or reject both, as long as no other
+/// edit to the page comes in between. Then saving only the newer one is as good as saving
+/// both. Damage in the file is the exception, because it can stop only one of them. Then the
+/// newer one is handed back.
 ///
 /// Without this, a broken edit could take a good one's place, or a good one could hide that
 /// an older one was broken. Checking a long stroke is slow, so never call this while holding
@@ -333,6 +338,8 @@ impl Library {
     /// page with them anyway, and [`Page::has_unsaved_changes`] says so. A group of changes
     /// that will be rejected isn't shown, not even in part. Once the device can save, all
     /// of it comes back through [`Library::take_rejected`].
+    ///
+    /// A page with damage opens with everything that can be read. See [`Page::damage`].
     pub fn page(&self, id: Uuid) -> Result<Page> {
         // This counts edits the store has just dealt with too. So when this returns, those
         // that were rejected can already be found with `take_rejected`.
@@ -428,7 +435,7 @@ impl Shared {
 
     /// The page as it is on the disk, with the edits that are still waiting made to it.
     fn read(&self, id: Uuid) -> Result<Page> {
-        let store = self.store();
+        let mut store = self.store();
         // Nothing can be saved while the store is held, so the page and the edits found
         // here belong together. The queue is only held to copy the list, because the pen
         // needs it. Whoever needs both must take the store first, or they could deadlock.
@@ -438,8 +445,9 @@ impl Shared {
         drop(queue);
         let mut page = store.page(id)?;
         drop(store);
-        page.unsaved = is_refusing;
-        if unsaved.is_empty() {
+        page.unsaved = is_refusing || !unsaved.is_empty();
+        // Nothing can be saved to a damaged page, so what is waiting will be handed back.
+        if unsaved.is_empty() || page.damage.is_some() {
             return Ok(page);
         }
         // A bug that panics here must not take the app down.
@@ -673,18 +681,18 @@ mod tests {
         assert!(matches!(Library::open(folder.path()), Err(Error::NewerLibrary)));
         assert_eq!(std::fs::read(&file).unwrap(), before);
     }
-    /// Damages one page so that saving to it fails, as a bad spot on the disk would.
-    fn damage(folder: &tempfile::TempDir, page: Uuid) {
-        let db = rusqlite::Connection::open(folder.path().join("library.sqlite")).unwrap();
-        db.execute("UPDATE page SET head = CAST(x'ff' AS TEXT) WHERE id = ?1", [page]).unwrap();
+    /// Makes every save to one page fail, as a device that can't write there would. Real
+    /// damage wouldn't do, because then the edits are handed back at once.
+    fn refuse(library: &Library, page: Uuid) {
+        library.shared.store().stuck.insert(page);
     }
 
     #[test]
-    fn one_damaged_page_does_not_stop_the_others() {
+    fn one_stuck_page_does_not_stop_the_others() {
         let (folder, library, bad) = library_with_page();
         let good = Page::blank("null", PAPER).unwrap();
         library.new_notebook("Test", None, None, std::slice::from_ref(&good)).unwrap();
-        damage(&folder, bad);
+        refuse(&library, bad);
         library.change(bad, vec![Change::Set { field: "bookmark".into(), json: None }]);
         write_some(&library, bad);
         write_some(&library, good.id());
@@ -702,7 +710,7 @@ mod tests {
         let (folder, library, bad) = library_with_page();
         let good = Page::blank("null", PAPER).unwrap();
         library.new_notebook("Test", None, None, std::slice::from_ref(&good)).unwrap();
-        damage(&folder, bad);
+        refuse(&library, bad);
         // Holding the store stops the saver after it has taken its batch.
         let store = library.shared.store();
         library.change(bad, vec![Change::Set { field: "bookmark".into(), json: None }]);
@@ -716,10 +724,10 @@ mod tests {
 
     #[test]
     fn save_tries_the_newest_ink_before_giving_an_error() {
-        let (folder, library, bad) = library_with_page();
+        let (_folder, library, bad) = library_with_page();
         let good = Page::blank("null", PAPER).unwrap();
         library.new_notebook("Test", None, None, std::slice::from_ref(&good)).unwrap();
-        damage(&folder, bad);
+        refuse(&library, bad);
         let store = library.shared.store();
         library.change(bad, vec![Change::Set { field: "bookmark".into(), json: None }]);
         wait_until_taken(&library);
@@ -734,12 +742,12 @@ mod tests {
     }
 
     #[test]
-    fn many_damaged_pages_do_not_stop_a_good_one() {
-        let (folder, library, good) = library_with_page();
+    fn many_stuck_pages_do_not_stop_a_good_one() {
+        let (_folder, library, good) = library_with_page();
         let bad: Vec<Page> = (0..GIVE_UP + 5).map(|_| Page::blank("null", PAPER).unwrap()).collect();
         for page in &bad {
             library.new_notebook("Test", None, None, std::slice::from_ref(page)).unwrap();
-            damage(&folder, page.id());
+            refuse(&library, page.id());
         }
         let store = library.shared.store();
         for page in &bad {

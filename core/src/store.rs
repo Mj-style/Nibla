@@ -1,6 +1,30 @@
 //! The database. Each stroke, line and hint is its own row, so saving a stroke
 //! writes that row and the page's date, and never touches the rest of the page.
+//!
+//! When the disk damages the file, one rule keeps ink safe: a page that is known to be damaged
+//! is never written to. It opens with every entry that can be read, and every edit to it is
+//! handed back. To know about damage in time, a page is read whole before the first edit to it,
+//! unless it was opened already. Before a save counts, each page it wrote is checked again:
+//! every entry must still be found, and those stored near the changed ones are read whole.
+//!
+//! This is what that can't do:
+//!
+//! - Nothing checks the whole file, because that would make the first save wait. So damage is
+//!   only found on pages that are opened or changed.
+//! - If the disk damages a page after it was read, a save only notices what its check meets.
+//! - Pages share the blocks of the file, and SQLite trusts what a block says about its rows and
+//!   its free room. If that is wrong, an edit to a healthy page can cost entries of another
+//!   page, or stop that page from opening. Only the pages that were written are checked.
+//!   Adding, moving and deleting pages can do the same.
+//! - The page's own fields have no checksum, so a changed letter in them, such as in a color,
+//!   isn't noticed.
+//! - The shelf doesn't follow this rule. Moving, deleting or restoring a page changes that
+//!   page's own row, even if the page is damaged. Adding or moving other pages can change its
+//!   place in the notebook. None of these edits the page's entries.
+//! - If the first block of the file is damaged, the library may not open at all. A page whose
+//!   own row can't be found doesn't open, and may look as if it doesn't exist.
 
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -9,15 +33,27 @@ use std::sync::{Arc, OnceLock};
 use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
+use rusqlite::types::{Value, ValueRef};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use uuid::Uuid;
 
 use crate::order::{GAP, Order};
-use crate::page::{self, Change, Entry, List, Page};
+use crate::page::{self, Change, DamagedEntry, Entry, List, Page, Place};
 use crate::{Error, Result, Stroke};
 
 /// "Nibl" in ASCII. It marks the file as ours.
 const APPLICATION_ID: i64 = 0x4e69_626c;
+
+/// How many bytes of rows on each side of a changed one are read again. SQLite moves rows
+/// between a block of 4096 bytes and the two beside it, so this is three blocks.
+const NEAR: i64 = 3 * 4096;
+
+/// The entries of a page, as the index on places has them.
+const PLACES: &str =
+    "SELECT rowid, list, place FROM entry INDEXED BY sqlite_autoindex_entry_1 WHERE page = ?1 ORDER BY list, place";
+
+/// The entries of a page, as the index on ids has them.
+const IDS: &str = "SELECT rowid, list, id FROM entry INDEXED BY sqlite_autoindex_entry_2 WHERE page = ?1";
 
 /// Each entry upgrades a library by one version. Never edit an entry that has shipped.
 const UPGRADES: [&str; 1] = ["
@@ -119,10 +155,19 @@ impl Edit {
     }
 }
 
+/// What stopped a save, with the page that was being saved, if that is clear.
+type Failure = (Option<Uuid>, Error);
+
 pub(crate) struct Store {
     pub(crate) db: Connection,
+    /// The pages that were read since the library opened. If a page is damaged, it says how,
+    /// and then the page is never written to.
+    checked: HashMap<Uuid, Option<String>>,
     #[cfg(test)]
     pub panic_next: bool,
+    /// Pages that the device refuses to write to.
+    #[cfg(test)]
+    pub stuck: HashSet<Uuid>,
 }
 
 impl Store {
@@ -158,6 +203,10 @@ impl Store {
         db.pragma_update(None, "fullfsync", true)?;
         db.pragma_update(None, "checkpoint_fullfsync", true)?;
         db.pragma_update(None, "foreign_keys", true)?;
+        // Every save looks up all entries of its page. The usual 2 MB is too little for a full one.
+        db.pragma_update(None, "cache_size", -8000)?;
+        // Room for every query that a save uses, so that none has to be prepared twice.
+        db.set_prepared_statement_cache_capacity(64);
 
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let done = number(&tx, "user_version")? as usize;
@@ -171,58 +220,141 @@ impl Store {
         tx.commit()?;
         Ok(Store {
             db,
+            checked: HashMap::new(),
             #[cfg(test)]
             panic_next: false,
+            #[cfg(test)]
+            stuck: HashSet::new(),
         })
     }
 
-    pub fn page(&self, id: Uuid) -> Result<Page> {
-        // One transaction, so the page can't change between the two reads.
+    /// Reads a page. If something in it is damaged, the rest still opens, and from then on the
+    /// page can't be changed.
+    pub fn page(&mut self, id: Uuid) -> Result<Page> {
+        // One transaction, so the page can't change between two reads.
         let tx = self.db.unchecked_transaction()?;
-        let (num, version) = find_page(&tx, id)?;
-        let (changed, head): (i64, String) =
-            tx.query_row("SELECT changed, head FROM page WHERE num = ?1", [num], |row| Ok((row.get(0)?, row.get(1)?)))?;
-        let mut head = page::fields(&head)?;
-        if version > page::VERSION {
-            return Page::parse(&page::write(&head));
+        let mut read = read_page(&tx, id);
+        drop(tx);
+        match &mut read {
+            Ok(page) => match &page.damage {
+                Some(why) => self.mark_damaged(id, why.clone()),
+                // Saving may have met damage that doesn't show here.
+                None => page.damage = self.checked.entry(id).or_default().clone(),
+            },
+            Err(Error::Damaged(why)) => self.mark_damaged(id, why.clone()),
+            Err(_) => {}
         }
-        head.insert("changed".into(), changed.to_string());
-        let mut lists = [vec![], vec![], vec![]];
-        let mut rows = tx.prepare_cached("SELECT list, body FROM entry WHERE page = ?1 ORDER BY list, place")?;
-        let mut rows = rows.query([num])?;
-        while let Some(row) = rows.next()? {
-            let list: i64 = row.get(0)?;
-            let entries = lists.get_mut(list as usize).ok_or_else(|| unknown_list(list))?;
-            entries.push(Entry::parse(&unpack(row.get_ref(1)?.as_blob().map_err(rusqlite::Error::from)?)?)?);
-        }
-        Ok(Page::from_store(id, version, head, lists))
+        read
     }
 
-    /// Saves every edit, in order, and gives back those that made no sense.
-    /// If the device fails, nothing is saved and all of them can be tried again.
-    pub fn apply<'a>(&mut self, edits: impl Iterator<Item = &'a Edit>) -> Result<Vec<(usize, Error)>> {
+    /// Why a page can't be written to, if it is known to be damaged.
+    fn damage(&self, page: Uuid) -> Option<&str> {
+        self.checked.get(&page)?.as_deref()
+    }
+
+    /// The first reason stays, because damage found later often follows from it.
+    fn mark_damaged(&mut self, page: Uuid, why: String) {
+        self.checked.entry(page).or_default().get_or_insert(why);
+    }
+
+    /// Reads a page that wasn't opened yet before the first edit to it, to find out if it's
+    /// damaged. This only fails if the device does.
+    fn check(&mut self, page: Uuid) -> Result<()> {
+        if self.checked.contains_key(&page) {
+            return Ok(());
+        }
+        match self.page(page) {
+            // The edits to it are refused later, one by one.
+            Ok(_) | Err(Error::Damaged(_) | Error::NoSuchPage(_)) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Saves every edit, in order, and gives back those that made no sense, and all those to
+    /// damaged pages. If the device fails, nothing is saved and all of them can be tried again.
+    ///
+    /// If damage gets in the way of a group of edits to several pages, it can be unclear which
+    /// page it belongs to. That is an error too. Sent one by one, each edit is then saved or
+    /// given back, so none has to wait for the damage to go away.
+    pub fn apply<'a>(&mut self, edits: impl Iterator<Item = &'a Edit> + Clone) -> Result<Vec<(usize, Error)>> {
         #[cfg(test)]
         if std::mem::take(&mut self.panic_next) {
             panic!("a test asked for this");
         }
+        // Not in the transaction below: once SQLite meets damage in one, it can refuse to
+        // write anything else there, and that would stop the healthy pages.
+        for edit in edits.clone() {
+            self.check(edit.page)?;
+        }
+        // Each round marks one more page as damaged, so this ends.
+        loop {
+            match self.try_to_apply(edits.clone()) {
+                Ok(rejected) => return Ok(rejected),
+                Err((Some(page), Error::Damaged(why))) => self.mark_damaged(page, why),
+                Err((_, error)) => return Err(error),
+            }
+        }
+    }
+
+    /// One round of `apply`. It refuses all edits to pages that are marked as damaged.
+    fn try_to_apply<'a>(
+        &mut self,
+        edits: impl Iterator<Item = &'a Edit>,
+    ) -> std::result::Result<Vec<(usize, Error)>, Failure> {
         let mut rejected = vec![];
-        let mut tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut writable = vec![];
+        // The rows that were written or removed on each page.
+        let mut touched: HashMap<Uuid, HashSet<i64>> = HashMap::new();
         for (i, edit) in edits.enumerate() {
-            let entry = tx.savepoint()?;
+            match self.damage(edit.page) {
+                Some(why) => rejected.push((i, Error::Damaged(why.to_owned()))),
+                None => {
+                    writable.push((i, edit));
+                    touched.entry(edit.page).or_default();
+                }
+            }
+        }
+        if writable.is_empty() {
+            return Ok(rejected);
+        }
+        let only_page = if touched.len() == 1 { Some(writable[0].1.page) } else { None };
+        let unclear = |error: rusqlite::Error| (only_page, error.into());
+
+        let mut tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(unclear)?;
+        for (i, edit) in writable {
+            let entry = tx.savepoint().map_err(unclear)?;
+            #[cfg(test)]
+            if self.stuck.contains(&edit.page) {
+                return Err((Some(edit.page), Error::Storage("a test asked for this".into())));
+            }
             match apply_edit(&entry, edit) {
-                Ok(()) => entry.commit()?,
-                Err(error @ (Error::Storage(_) | Error::Full | Error::Busy)) => return Err(error),
+                Ok(rows) => {
+                    entry.commit().map_err(unclear)?;
+                    touched.entry(edit.page).or_default().extend(rows);
+                }
+                Err(error @ (Error::Storage(_) | Error::Full | Error::Busy | Error::Damaged(_))) => {
+                    return Err((Some(edit.page), error));
+                }
                 Err(error) => rejected.push((i, error)), // Dropping `entry` undoes this edit alone.
             }
         }
-        tx.commit()?;
+        // SQLite trusts what a block says about its free room. If that is wrong, it may have
+        // written over other entries, so look before this counts.
+        for (page, rows) in touched {
+            match check_saved(&tx, page, &rows) {
+                Ok(()) | Err(Error::NoSuchPage(_)) => {}
+                Err(error) => return Err((Some(page), error)),
+            }
+        }
+        tx.commit().map_err(unclear)?;
         Ok(rejected)
     }
 
     /// The page as it will be once these edits are saved. The disk isn't touched.
     ///
     /// The edits are made in a small database in memory, by the same code that saves them.
-    /// So a page never shows something that the real save will do differently.
+    /// So a page never shows something that the real save will do differently, unless the save
+    /// meets damage. The page itself must not be damaged, because nothing can be saved to it.
     pub fn preview(page: &Page, edits: &[Arc<Edit>]) -> Result<Page> {
         let db = Connection::open_in_memory()?;
         for upgrade in UPGRADES {
@@ -230,11 +362,15 @@ impl Store {
         }
         // Every page needs a notebook, so make one up.
         db.execute("INSERT INTO shelf (id, kind, name, created, changed) VALUES (?1, 1, '', 0, 0)", [Uuid::new_v4()])?;
-        insert_page(&db, db.last_insert_rowid(), GAP, page)?;
+        write_page(&db, db.last_insert_rowid(), GAP, page)?;
         let mut store = Store {
             db,
+            // It was only just written, so there is no need to read it once more.
+            checked: HashMap::from([(page.id(), None)]),
             #[cfg(test)]
             panic_next: false,
+            #[cfg(test)]
+            stuck: HashSet::new(),
         };
         // The ones it refuses are left out here. The real save hands them back later.
         store.apply(edits.iter().map(|edit| &**edit))?;
@@ -252,8 +388,27 @@ impl Store {
     }
 }
 
+/// Stores a new page and reads it back. If it isn't all there, that is an error, and nothing
+/// may be committed.
 pub(crate) fn insert_page(db: &Connection, notebook: i64, place: i64, page: &Page) -> Result<()> {
-    if find_page(db, page.id()).is_ok() {
+    write_page(db, notebook, place, page)?;
+    let stored = read_page(db, page.id())?;
+    // The stored date may be spelled another way, such as 140 for 1.4e2.
+    let has_field = |(name, json): (&String, &String)| name == "changed" || stored.head.get(name) == Some(json);
+    if stored.damage.is_none() && stored.lists == page.lists && page.head.iter().all(has_field) {
+        Ok(())
+    } else {
+        Err(Error::Damaged(stored.damage.unwrap_or("a new page can't be read back".into())))
+    }
+}
+
+/// A damaged page is refused, because the copy would look complete without the entries that
+/// can't be read.
+fn write_page(db: &Connection, notebook: i64, place: i64, page: &Page) -> Result<()> {
+    if let Some(why) = &page.damage {
+        return Err(Error::Damaged(why.clone()));
+    }
+    if find_page_number(db, page.id())?.is_some() {
         return Err(Error::PageExists(page.id()));
     }
     // A newer page may not have this field. Its own copy is what counts.
@@ -271,20 +426,479 @@ pub(crate) fn insert_page(db: &Connection, notebook: i64, place: i64, page: &Pag
     Ok(())
 }
 
-fn find_page(db: &Connection, id: Uuid) -> Result<(i64, u64)> {
-    db.prepare_cached("SELECT num, version FROM page WHERE id = ?1")?
-        .query_row([id], |row| Ok((row.get(0)?, row.get::<_, i64>(1)? as u64)))
-        .optional()?
-        .ok_or(Error::NoSuchPage(id))
+/// Reads a page and checks all of it: every entry, whether both indexes agree with the
+/// entries, and the page's own row. What can't be read or doesn't agree goes in `damage`.
+fn read_page(db: &Connection, id: Uuid) -> Result<Page> {
+    let row = read_page_row(db, id)?;
+    let text =
+        std::str::from_utf8(&row.head).map_err(|error| Error::Damaged(format!("the page's own fields: {error}")));
+    if row.version > page::VERSION {
+        // Newer pages are stored whole, so if one is damaged there is nothing left to show.
+        let mut page = page::stored_newer_page(text?, id, row.version)?;
+        page.damage = row.damage;
+        return Ok(page);
+    }
+    let mut damage = row.damage;
+    let mut damaged_head = None;
+    let mut head = match text.and_then(|text| page::stored_head(text, id, row.version)) {
+        Ok(head) => head,
+        Err(error) => {
+            damaged_head = Some(reason(error));
+            page::stand_in_head(id, row.changed.unwrap_or(0))?
+        }
+    };
+    // If the date can't be read, the one from when the page was made has to do.
+    let changed = match row.changed {
+        Some(changed) => changed,
+        None => page::number(&head, "changed")?,
+    };
+    head.insert("changed".into(), changed.to_string());
+
+    let (listed, disagreement) = list_entries(db, row.num)?;
+    let mut lists = [vec![], vec![], vec![]];
+    let mut damaged = vec![];
+    for Listed { list, id, entry } in listed {
+        let known_list = usize::try_from(list).ok().and_then(|list| List::ALL.get(list).copied());
+        let why = match (known_list, entry) {
+            (Some(list), Ok(entry)) => {
+                lists[list as usize].push(entry);
+                continue;
+            }
+            (None, _) => format!("there is no list {list}"),
+            (Some(_), Err(error)) => reason(error),
+        };
+        damaged.push(DamagedEntry { list: known_list, id, why });
+    }
+    damage = damage.or(damaged_head.clone()).or(damaged.first().map(|entry| entry.why.clone())).or(disagreement);
+    let mut page = Page::from_store(id, row.version, head, lists);
+    page.damage = damage;
+    page.damaged = damaged;
+    page.damaged_head = damaged_head;
+    Ok(page)
 }
 
-fn apply_edit(db: &Connection, edit: &Edit) -> Result<()> {
+/// The text of an error, without "something saved is damaged" in front.
+fn reason(error: Error) -> String {
+    match error {
+        Error::Damaged(why) => why,
+        other => other.to_string(),
+    }
+}
+
+/// Splits damage from a device that can't read right now, which may work again later.
+fn or_damage<T>(read: Result<T>) -> Result<std::result::Result<T, String>> {
+    match read {
+        Ok(value) => Ok(Ok(value)),
+        Err(Error::Damaged(why)) => Ok(Err(why)),
+        Err(error) => Err(error),
+    }
+}
+
+fn find_page_number(db: &Connection, id: Uuid) -> Result<Option<i64>> {
+    // The index on ids has the number too, so damage to the rest of the row doesn't matter.
+    Ok(db.prepare_cached("SELECT num FROM page WHERE id = ?1")?.query_row([id], |row| row.get(0)).optional()?)
+}
+
+/// A page's own row, as far as it can be read.
+#[derive(Default)]
+struct PageRow {
+    num: i64,
+    version: u64,
+    changed: Option<u64>,
+    head: Vec<u8>,
+    damage: Option<String>,
+}
+
+fn read_page_row(db: &Connection, id: Uuid) -> Result<PageRow> {
+    let known = or_damage(find_page_number(db, id))?.ok().flatten();
+    // Looks at the pages themselves, in case the index on ids is damaged.
+    let is_there = |num| db.prepare_cached("SELECT 1 FROM page WHERE num = ?1 AND id = ?2")?.exists(params![num, id]);
+    let is_known = match known {
+        Some(num) => or_damage(is_there(num).map_err(Error::from))? == Ok(true),
+        None => false,
+    };
+    let mut found = None;
+    if !is_known {
+        let sql = "SELECT num FROM page NOT INDEXED WHERE id = ?1";
+        let read = db.prepare_cached(sql)?.query_row([id], |row| row.get(0)).optional();
+        found = or_damage(read.map_err(Error::from))?.ok().flatten();
+    }
+    let is_index_damaged = found.is_some();
+    let num: i64 = match found.or(known) {
+        Some(num) => num,
+        None => return Err(find_page_number(db, id).err().unwrap_or(Error::NoSuchPage(id))),
+    };
+    let wrong_page = || Error::Damaged("the index leads to the wrong page".into());
+    let read = db
+        .prepare_cached("SELECT id, version, changed, head, notebook, place, deleted FROM page WHERE num = ?1")?
+        .query_row([num], |row| {
+            let number = |i| row.get_ref(i).map(|value| value.as_i64().ok());
+            let has_id = row.get_ref(0)?.as_blob().ok() == Some(id.as_bytes().as_slice());
+            let head = row.get_ref(3)?;
+            let is_deleted_fine = matches!(row.get_ref(6)?, ValueRef::Null | ValueRef::Integer(_));
+            let is_fine = has_id && matches!(head, ValueRef::Text(_)) && is_deleted_fine;
+            let keys = [number(4)?, number(5)?, number(6)?];
+            Ok((has_id, number(1)?, number(2)?, bytes_of(head).to_vec(), keys, is_fine))
+        })
+        .optional()
+        .map_err(Error::from);
+    let (has_id, version, changed, head, [notebook, place, deleted], is_fine) = match or_damage(read)? {
+        Ok(read) => read.ok_or_else(wrong_page)?,
+        // The entries may be fine, so the page opens without its own fields.
+        Err(why) => return Ok(PageRow { num, version: page::VERSION, damage: Some(why), ..PageRow::default() }),
+    };
+    let fields = std::str::from_utf8(&head).ok().and_then(|text| page::fields(text).ok()).unwrap_or_default();
+    // Either the index is damaged or the id in the row. The page's own fields say it too.
+    if !has_id && fields.get("id") != Some(&format!("\"{id}\"")) {
+        return Err(wrong_page());
+    }
+
+    let mut version = version.and_then(|version| u64::try_from(version).ok()).unwrap_or(0);
+    let changed = changed.and_then(|changed| u64::try_from(changed).ok()).filter(|date| *date <= page::LARGEST_NUMBER);
+    let mut is_fine = is_fine && !is_index_damaged && version > 0 && changed.is_some();
+    if version == 0 {
+        version = page::number(&fields, "version").unwrap_or(0).max(page::VERSION);
+    }
+    if version > page::VERSION {
+        // Newer pages are stored whole. If this one has rows, its version is damaged.
+        let mut has_rows = db.prepare_cached("SELECT 1 FROM entry WHERE page = ?1")?;
+        if has_rows.exists([num])? {
+            version = page::VERSION;
+            is_fine = false;
+        }
+    }
+    if is_fine {
+        // Saving an edit changes the date in the first of these indexes.
+        for sql in [
+            "SELECT 1 FROM page INDEXED BY page_changed
+             WHERE num = ?1 AND notebook = ?2 AND deleted IS ?4 AND changed = ?5 AND ?3 = ?3",
+            "SELECT 1 FROM page INDEXED BY sqlite_autoindex_page_2
+             WHERE num = ?1 AND notebook = ?2 AND place = ?3 AND ?4 IS ?4 AND ?5 = ?5",
+        ] {
+            let keys = params![num, notebook, place, deleted, changed.map(|date| date as i64)];
+            let found = db.prepare_cached(sql)?.exists(keys).map_err(Error::from);
+            is_fine = is_fine && or_damage(found)? == Ok(true);
+        }
+    }
+    let damage = if is_fine { None } else { Some("the page's own row is damaged".into()) };
+    Ok(PageRow { num, version, changed, head, damage })
+}
+
+/// The bytes of a value. Damage can turn bytes into text, and the checksum in an entry tells
+/// whether they are all right. Numbers have none.
+fn bytes_of(value: ValueRef<'_>) -> &[u8] {
+    match value {
+        ValueRef::Blob(bytes) | ValueRef::Text(bytes) => bytes,
+        _ => &[],
+    }
+}
+
+/// An entry of a page, or what is left of it.
+struct Listed {
+    /// Damage can turn the number of a list into something else. No list has the number -1.
+    list: i64,
+    id: Option<Uuid>,
+    /// Always `Error::Damaged` if it can't be read.
+    entry: Result<Entry>,
+}
+
+/// One line of an index: a row's number, its list, and its place or its id.
+struct Line {
+    row: i64,
+    list: i64,
+    key: Value,
+}
+
+/// Lists the entries of a page in order. Two indexes know them. Damage to one can hide an entry
+/// or all that come after it, so entries that only the other one knows go at the end. If both
+/// are damaged, the table itself is searched too, which is slow in a big library.
+///
+/// It also says so if the indexes and the rows don't agree on everything. Then the entries may
+/// be fine, but writing could lose some of them.
+fn list_entries(db: &Connection, page: i64) -> Result<(Vec<Listed>, Option<String>)> {
+    let (mut first, first_damage) = read_index(db, page, PLACES)?;
+    let (second, second_damage) = read_index(db, page, IDS)?;
+    let place_of = |line: &Line| if let Value::Integer(place) = line.key { place } else { 0 };
+    let place_key = |line: &Line| (line.list, place_of(line));
+    // SQLite finds things by halving, so it only finds all of them if they're in order.
+    let is_first_fine =
+        first_damage.is_none() && first.windows(2).all(|pair| place_key(&pair[0]) < place_key(&pair[1]));
+    let is_second_fine = second_damage.is_none() && second.windows(2).all(|pair| are_in_order(&pair[0], &pair[1]));
+    let mut agrees = is_first_fine && is_second_fine && first.len() == second.len();
+    let mut rest = vec![];
+    if !is_first_fine && !is_second_fine {
+        let (mut rows, _) = read_index(db, page, "SELECT rowid, list, place FROM entry NOT INDEXED WHERE page = ?1")?;
+        rows.sort_by_key(place_key);
+        rest = std::mem::replace(&mut first, rows);
+    }
+
+    let mut by_row: HashMap<i64, &Line> = HashMap::new();
+    for line in &second {
+        by_row.insert(line.row, line);
+    }
+    let mut seen = HashSet::new();
+    let mut listed = vec![];
+    let mut find = db.prepare_cached("SELECT page, list, place, id, body FROM entry WHERE rowid = ?1")?;
+    let others = rest.iter().chain(&second).map(|line| (line, false));
+    let lines = first.iter().map(|line| (line, true)).chain(others);
+    for (line, is_first) in lines {
+        let other = by_row.get(&line.row);
+        let id_of = |value: &Value| if let Value::Blob(id) = value { Uuid::from_slice(id).ok() } else { None };
+        let mut id = other.and_then(|other| id_of(&other.key));
+        if !seen.insert(line.row) {
+            if is_first {
+                // The entry that belongs here can't be found any more.
+                let entry = Err(Error::Damaged("the index lists another entry in its place".into()));
+                listed.push(Listed { list: line.list, id: None, entry });
+                agrees = false;
+            }
+            continue;
+        }
+        let mut list = line.list;
+        let read = find.query_row([line.row], |row| {
+            let number = |i| row.get_ref(i).map(|value| value.as_i64().ok());
+            let id = row.get_ref(3)?;
+            let body = row.get_ref(4)?;
+            // The indexes and the row have to say the same about all of these.
+            let mut is_same = number(0)? == Some(page) && number(1)? == Some(line.list);
+            is_same = is_same && number(2)? == Some(place_of(line)) && place_of(line) > 0;
+            is_same = is_same && other.is_some_and(|other| other.list == line.list && ValueRef::from(&other.key) == id);
+            is_same = is_same && matches!(body, ValueRef::Blob(_));
+            // An id is only good as bytes, because no edit could find it as anything else.
+            let id = id.as_blob().ok();
+            let entry = read_entry(id, bytes_of(body));
+            Ok((number(0)? == Some(page), number(1)?, id.map(Uuid::from_slice), entry, is_same))
+        });
+        let entry = match or_damage(read.map_err(Error::from))? {
+            Err(why) => Err(Error::Damaged(why)),
+            Ok((is_on_page, stored_list, stored_id, entry, is_same)) => {
+                agrees = agrees && is_same;
+                if !is_on_page && (!is_first || other.is_none()) {
+                    if !is_first {
+                        continue;
+                    }
+                    Err(Error::Damaged("the index leads to an entry of another page".into()))
+                } else {
+                    id = stored_id.and_then(|id| id.ok());
+                    // Where the two indexes differ, the row itself decides.
+                    if let Some(other) = other
+                        && stored_list == Some(other.list)
+                    {
+                        list = other.list;
+                    }
+                    entry
+                }
+            }
+        };
+        listed.push(Listed { list, id, entry });
+    }
+    let damage = if agrees { None } else { Some("the page's entries and their indexes don't agree".into()) };
+    Ok((listed, damage))
+}
+
+/// The order of the index on ids. Entries without an id come first, and only those may be equal.
+fn are_in_order(one: &Line, other: &Line) -> bool {
+    let key = |line: &Line| (bytes_of(ValueRef::from(&line.key)).to_vec(), line.list);
+    key(one) < key(other) || (one.key == Value::Null && other.key == Value::Null)
+}
+
+/// Checks a page after a save, before the save counts. `touched` holds the rows that it wrote or
+/// removed.
+///
+/// This reads the page's own row and all of the page in both indexes, and finds every entry in
+/// the table. Only the entries stored near the touched ones are read whole, because reading all
+/// of them again would make saving to a full page slow.
+fn check_saved(db: &Connection, id: Uuid, touched: &HashSet<i64>) -> Result<()> {
+    let row = read_page_row(db, id)?;
+    if let Some(why) = row.damage {
+        return Err(Error::Damaged(why));
+    }
+    if row.version > page::VERSION {
+        return Ok(()); // It has no entries, and every edit to it was refused.
+    }
+    let text =
+        std::str::from_utf8(&row.head).map_err(|error| Error::Damaged(format!("the page's own fields: {error}")))?;
+    page::stored_head(text, id, row.version)?;
+
+    let disagree = || Error::Damaged("the page's entries and their indexes don't agree".into());
+    let mut places: Vec<(i64, i64, i64)> = vec![];
+    let mut find = db.prepare_cached(PLACES)?;
+    let mut rows = find.query([row.num])?;
+    while let Some(line) = rows.next()? {
+        let (row, list, place) = (line.get(0)?, line.get(1)?, line.get(2)?);
+        if places.last().is_some_and(|(_, last_list, last_place)| (*last_list, *last_place) >= (list, place)) {
+            return Err(disagree());
+        }
+        places.push((row, list, place));
+    }
+    let mut ids: Vec<(i64, i64, Option<Uuid>)> = vec![];
+    // This looks up every row in the table too. One wrong number in a block above the others can
+    // hide rows that are far from the ones that were written.
+    let mut find = db.prepare_cached(
+        "SELECT i.rowid, i.list, i.id FROM entry i INDEXED BY sqlite_autoindex_entry_2
+         CROSS JOIN entry t NOT INDEXED ON t.rowid = i.rowid
+         WHERE i.page = ?1 AND t.page = i.page AND t.list = i.list AND t.id IS i.id",
+    )?;
+    let mut rows = find.query([row.num])?;
+    while let Some(line) = rows.next()? {
+        let (row, list, id) = (line.get(0)?, line.get(1)?, line.get(2)?);
+        // Only entries without an id may be equal.
+        if ids.last().is_some_and(|(_, last_list, last_id)| last_id.is_some() && (*last_id, *last_list) >= (id, list)) {
+            return Err(disagree());
+        }
+        ids.push((row, list, id));
+    }
+    // Both indexes must know the same rows, each of them once, and the table must have them.
+    places.sort_unstable();
+    ids.sort_unstable();
+    if places.len() != ids.len() {
+        return Err(disagree());
+    }
+    for (one, other) in places.iter().zip(&ids) {
+        if (one.0, one.1) != (other.0, other.1) {
+            return Err(disagree());
+        }
+    }
+
+    let mut find = db.prepare_cached(
+        "SELECT rowid, list, place, id, body FROM entry NOT INDEXED WHERE rowid BETWEEN ?1 AND ?2 AND page = ?3",
+    )?;
+    for (first, last) in stretches_near(db, touched)? {
+        // The table must have exactly the rows that the indexes lead to.
+        let start = places.partition_point(|line| line.0 < first);
+        let end = places.partition_point(|line| line.0 <= last);
+        // Damaged row numbers can put the end before the start.
+        let (Some(places), Some(ids)) = (places.get(start..end), ids.get(start..end)) else {
+            return Err(disagree());
+        };
+        let mut known = places.iter().zip(ids);
+        let mut rows = find.query([first, last, row.num])?;
+        while let Some(stored) = rows.next()? {
+            let (place, id) = known.next().ok_or_else(disagree)?;
+            if (stored.get(0)?, stored.get(1)?, stored.get(2)?) != *place || stored.get::<_, Option<Uuid>>(3)? != id.2 {
+                return Err(disagree());
+            }
+            check_entry(id.2, stored.get_ref(4)?.as_blob().map_err(rusqlite::Error::from)?)?;
+        }
+        if known.next().is_some() {
+            return Err(disagree());
+        }
+    }
+    Ok(())
+}
+
+/// The first and last row of each part of the table that a save may have rearranged, in order.
+fn stretches_near(db: &Connection, touched: &HashSet<i64>) -> Result<Vec<(i64, i64)>> {
+    let mut touched: Vec<i64> = touched.iter().copied().collect();
+    touched.sort_unstable();
+    let mut before = db.prepare_cached(
+        "SELECT rowid, octet_length(body) FROM entry NOT INDEXED WHERE rowid < ?1 ORDER BY rowid DESC",
+    )?;
+    let mut after =
+        db.prepare_cached("SELECT rowid, octet_length(body) FROM entry NOT INDEXED WHERE rowid > ?1 ORDER BY rowid")?;
+    let mut stretches: Vec<(i64, i64)> = vec![];
+    for (i, &row) in touched.iter().enumerate() {
+        if stretches.last().is_none_or(|(_, last)| *last < row) {
+            // Where the table ends, the indexes may still know a row that it has lost.
+            stretches.push((last_row_near(&mut before, row)?.unwrap_or(i64::MIN), row));
+        }
+        let last = match touched.get(i + 1) {
+            // Many rows close together, such as after erasing a lot, are looked up in one go.
+            Some(&next) if next.saturating_sub(row) <= 16 => next,
+            _ => last_row_near(&mut after, row)?.unwrap_or(i64::MAX),
+        };
+        if let Some(stretch) = stretches.last_mut() {
+            stretch.1 = last.max(stretch.1);
+        }
+    }
+    // Two of them may overlap a little. Then a few rows are read twice, which does no harm.
+    Ok(stretches)
+}
+
+/// Goes from one row in the direction of the query, until it has passed enough bytes. It gives
+/// back nothing if the table ends before that.
+fn last_row_near(query: &mut rusqlite::CachedStatement<'_>, start: i64) -> Result<Option<i64>> {
+    let mut rows = query.query([start])?;
+    let mut bytes = 0;
+    while let Some(row) = rows.next()? {
+        // Most of a long body is in blocks of its own. Then at least 489 bytes are in this one.
+        let size: i64 = row.get(1)?;
+        if size > 4000 {
+            bytes += 489;
+        } else {
+            bytes += size;
+        }
+        if bytes >= NEAR {
+            return Ok(Some(row.get(0)?));
+        }
+    }
+    Ok(None)
+}
+
+/// What an index says about a page, and the damage that stopped it, if any.
+fn read_index(db: &Connection, page: i64, sql: &str) -> Result<(Vec<Line>, Option<String>)> {
+    let mut find = db.prepare_cached(sql)?;
+    let mut rows = find.query([page])?;
+    let mut lines = vec![];
+    loop {
+        let row = match or_damage(rows.next().map_err(Error::from))? {
+            Ok(Some(row)) => row,
+            Ok(None) => return Ok((lines, None)),
+            Err(why) => return Ok((lines, Some(why))),
+        };
+        let key = match row.get_ref(2)? {
+            // Damaged text may not be text any more. Then it equals nothing.
+            ValueRef::Text(_) => Value::Text(String::new()),
+            value => Value::try_from(value).map_err(rusqlite::Error::from)?,
+        };
+        lines.push(Line { row: row.get(0)?, list: row.get_ref(1)?.as_i64().unwrap_or(-1), key });
+    }
+}
+
+/// The same check as `read_entry`, but faster. The checksum already shows that the text is the one
+/// that was stored, so it only has to have the right id in it.
+fn check_entry(id: Option<Uuid>, body: &[u8]) -> Result<()> {
+    if let Some(id) = id
+        && unpack(body)?.contains(&id.to_string())
+    {
+        return Ok(());
+    }
+    // An id can also be written in capitals.
+    read_entry(id.as_ref().map(|id| id.as_bytes().as_slice()), body).map(|_| ())
+}
+
+fn read_entry(id: Option<&[u8]>, body: &[u8]) -> Result<Entry> {
+    let json = unpack(body)?;
+    let entry = Entry::parse(&json).map_err(|error| Error::Damaged(format!("an entry can't be read: {error}")))?;
+    // The checksum doesn't cover the id the row is stored under, so compare the two.
+    if entry.id().as_ref().map(|id| id.as_bytes().as_slice()) != id {
+        return Err(Error::Damaged("an entry is stored under the wrong id".into()));
+    }
+    Ok(entry)
+}
+
+/// Finds the row of a page, and checks in the row itself that it is this page.
+fn find_page(db: &Connection, id: Uuid) -> Result<(i64, u64)> {
+    let (num, version, stored_id) = db
+        .prepare_cached("SELECT num, version, id FROM page WHERE num = (SELECT num FROM page WHERE id = ?1)")?
+        .query_row([id], |row| Ok((row.get(0)?, row.get::<_, i64>(1)? as u64, row.get::<_, Uuid>(2)?)))
+        .optional()?
+        .ok_or(Error::NoSuchPage(id))?;
+    if stored_id != id {
+        return Err(Error::Damaged("the index leads to the wrong page".into()));
+    }
+    Ok((num, version))
+}
+
+/// Makes one edit, and gives back the rows it wrote or removed.
+fn apply_edit(db: &Connection, edit: &Edit) -> Result<Vec<i64>> {
     let (page, version) = find_page(db, edit.page)?;
     if version > page::VERSION {
         return Err(Error::NewerPage);
     }
+    let mut rows = vec![];
     for change in &edit.changes {
-        apply_change(db, page, change)?;
+        apply_change(db, page, change, &mut rows)?;
     }
     check_look(db, page, &edit.changes)?;
     // The device's clock may have been set back, but every edit must still raise
@@ -295,10 +909,10 @@ fn apply_edit(db: &Connection, edit: &Edit) -> Result<()> {
         page::now() as i64,
         page::LARGEST_NUMBER as i64
     ])?;
-    Ok(())
+    Ok(rows)
 }
 
-fn apply_change(db: &Connection, page: i64, change: &Change) -> Result<()> {
+fn apply_change(db: &Connection, page: i64, change: &Change, rows: &mut Vec<i64>) -> Result<()> {
     match change {
         Change::Add { list, entry, place } => {
             let id = entry.id().ok_or_else(|| Error::Broken("a new entry needs an id".into()))?;
@@ -307,30 +921,42 @@ fn apply_change(db: &Connection, page: i64, change: &Change) -> Result<()> {
                 return Err(Error::EntryExists(id));
             }
             check_id_is_free(db, page, *list, entry, id)?;
+            if let Place::After(before) = place {
+                find_entry(db, page, *list, *before)?;
+            }
+            let changes = db.total_changes();
             let place = Order::of_entries(db, page, *list).make_room(*place, Error::NoSuchEntry)?;
-            insert(db, page, *list, place, entry)
+            if db.total_changes() > changes {
+                // The whole list was spaced out to make room.
+                let mut all = db.prepare_cached("SELECT rowid FROM entry WHERE page = ?1 AND list = ?2")?;
+                for row in all.query_map([page, *list as i64], |row| row.get(0))? {
+                    rows.push(row?);
+                }
+            }
+            rows.push(insert(db, page, *list, place, entry)?);
+            Ok(())
         }
         Change::Replace { list, entry } => {
             let id = entry.id().ok_or_else(|| Error::Broken("a changed entry needs an id".into()))?;
             check_stroke(entry)?;
             check_id_is_free(db, page, *list, entry, id)?;
-            let rows = db
-                .prepare_cached("UPDATE entry SET body = ?4 WHERE page = ?1 AND list = ?2 AND id = ?3")?
-                .execute(params![page, *list as i64, id, pack(entry.json())?])?;
-            if rows == 1 { Ok(()) } else { Err(Error::NoSuchEntry(id)) }
+            let row = find_entry(db, page, *list, id)?;
+            db.prepare_cached("UPDATE entry SET body = ?2 WHERE rowid = ?1")?
+                .execute(params![row, pack(entry.json())?])?;
+            rows.push(row);
+            Ok(())
         }
         Change::Remove { list, id } => {
-            let rows = db
-                .prepare_cached("DELETE FROM entry WHERE page = ?1 AND list = ?2 AND id = ?3")?
-                .execute(params![page, *list as i64, id])?;
-            if rows == 1 { Ok(()) } else { Err(Error::NoSuchEntry(*id)) }
+            let row = find_entry(db, page, *list, *id)?;
+            db.prepare_cached("DELETE FROM entry WHERE rowid = ?1")?.execute([row])?;
+            rows.push(row);
+            Ok(())
         }
         Change::Set { field, json } => {
             if page::is_fixed(field) {
                 return Err(Error::Broken(format!("{field} can't be set")));
             }
-            let head: String = db.query_row("SELECT head FROM page WHERE num = ?1", [page], |row| row.get(0))?;
-            let mut head = page::fields(&head)?;
+            let mut head = stored_fields(db, page)?;
             match json {
                 Some(json) => {
                     if field == "size" {
@@ -352,6 +978,40 @@ fn apply_change(db: &Connection, page: i64, change: &Change) -> Result<()> {
     }
 }
 
+/// Finds the row of an entry, and checks in the row itself that it is this entry. One wrong
+/// number in an index can lead to a row of another page.
+fn find_entry(db: &Connection, page: i64, list: List, id: Uuid) -> Result<i64> {
+    let found: Option<i64> = db
+        .prepare_cached(
+            "SELECT rowid FROM entry INDEXED BY sqlite_autoindex_entry_2 WHERE page = ?1 AND list = ?2 AND id = ?3",
+        )?
+        .query_row(params![page, list as i64, id], |row| row.get(0))
+        .optional()?;
+    if let Some(row) = found {
+        let mut is_it = db.prepare_cached(
+            "SELECT 1 FROM entry NOT INDEXED WHERE rowid = ?4 AND page = ?1 AND list = ?2 AND id = ?3",
+        )?;
+        if is_it.exists(params![page, list as i64, id, row])? {
+            return Ok(row);
+        }
+        return Err(Error::Damaged("the index leads to another entry".into()));
+    }
+    // Either the app has a bug, or damage hides the entry from the search above.
+    let mut find = db.prepare_cached(
+        "SELECT 1 FROM entry INDEXED BY sqlite_autoindex_entry_1 WHERE page = ?1 AND list = ?2 AND id = ?3",
+    )?;
+    if find.exists(params![page, list as i64, id])? {
+        return Err(Error::Damaged("the index doesn't lead to an entry that is there".into()));
+    }
+    Err(Error::NoSuchEntry(id))
+}
+
+/// The page's own fields. They were checked before, so if they can't be read, that's damage.
+fn stored_fields(db: &Connection, page: i64) -> Result<page::Fields> {
+    let head: String = db.query_row("SELECT head FROM page WHERE num = ?1", [page], |row| row.get(0))?;
+    page::fields(&head).map_err(|error| Error::Damaged(format!("the page's own fields: {error}")))
+}
+
 /// After an edit that sets the size or paper, checks that the two still go together. Only
 /// the end result counts, so one edit can turn a whiteboard into a page of a PDF.
 fn check_look(db: &Connection, page: i64, changes: &[Change]) -> Result<()> {
@@ -360,8 +1020,7 @@ fn check_look(db: &Connection, page: i64, changes: &[Change]) -> Result<()> {
     if !sets_look {
         return Ok(());
     }
-    let head: String = db.query_row("SELECT head FROM page WHERE num = ?1", [page], |row| row.get(0))?;
-    let head = page::fields(&head)?;
+    let head = stored_fields(db, page)?;
     match (head.get("size"), head.get("paper")) {
         (Some(size), Some(paper)) => page::check_fit(size, paper),
         _ => Ok(()),
@@ -397,10 +1056,17 @@ fn unknown_list(number: i64) -> Error {
     Error::Damaged(format!("unknown list {number}"))
 }
 
-fn insert(db: &Connection, page: i64, list: List, place: i64, entry: &Entry) -> Result<()> {
+/// Adds a row, and gives back its number.
+fn insert(db: &Connection, page: i64, list: List, place: i64, entry: &Entry) -> Result<i64> {
+    // SQLite uses the number after the last one without looking. If the last number is damaged,
+    // the next can belong to an entry of any page, which would be written over.
+    let mut next = db.prepare_cached("SELECT 1 FROM entry WHERE rowid = (SELECT max(rowid) FROM entry) + 1")?;
+    if next.exists([])? {
+        return Err(Error::Damaged("the rows aren't in order".into()));
+    }
     db.prepare_cached("INSERT INTO entry (page, list, place, id, body) VALUES (?1, ?2, ?3, ?4, ?5)")?
         .execute(params![page, list as i64, place, entry.id(), pack(entry.json())?])?;
-    Ok(())
+    Ok(db.last_insert_rowid())
 }
 
 /// Zlib rather than plain deflate, because it adds a checksum. Without one,
