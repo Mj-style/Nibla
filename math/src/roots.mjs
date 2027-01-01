@@ -96,8 +96,8 @@ export function withoutForbidden(polynomial, forbidden, letter, assume) {
   };
   const start = denseParts(polynomial, letter);
   const bottoms = [];
-  for (const one of forbidden) {
-    bottoms.push(denseParts(one, letter));
+  for (const bottom of forbidden) {
+    bottoms.push(denseParts(bottom, letter));
   }
 
   let parts = start;
@@ -105,13 +105,7 @@ export function withoutForbidden(polynomial, forbidden, letter, assume) {
   if (start.length > 1) {
     ({ parts, content } = withoutContent(start));
   }
-  for (const bottom of bottoms) {
-    let shared = sharedDivisor(parts, bottom);
-    while (shared.length > 1) {
-      parts = quotientOf(parts, shared);
-      shared = sharedDivisor(parts, bottom);
-    }
-  }
+  parts = withoutShared(parts, bottoms);
   let apart = null;
   if (parts.length > 1) {
     apart = keptApart(parts, bottoms, letter);
@@ -121,6 +115,7 @@ export function withoutForbidden(polynomial, forbidden, letter, assume) {
     for (const bottom of bottoms) {
       content = withoutFactorsOf(content, withoutContent(bottom).content);
     }
+    checkNeeded(content, start, bottoms, 0);
     apart = [];
   }
   // k(x-1) = 0 is true for every x when k is 0.
@@ -136,6 +131,18 @@ export function withoutForbidden(polynomial, forbidden, letter, assume) {
       return bottoms.some((bottom) => v.isZero(valueAt(bottom, number)));
     },
   };
+}
+
+/** Divides out every solution that makes one of the bottoms 0. */
+function withoutShared(parts, bottoms) {
+  for (const bottom of bottoms) {
+    let shared = sharedDivisor(parts, bottom);
+    while (shared.length > 1) {
+      parts = quotientOf(parts, shared);
+      shared = sharedDivisor(parts, bottom);
+    }
+  }
+  return parts;
 }
 
 /**
@@ -155,13 +162,20 @@ function keptApart(parts, bottoms, letter) {
   }
   const assumed = [];
   const solutions = solvePolynomial(joinParts(parts, letter).top, letter, (value) => assumed.push(value), nothing);
+  for (const value of assumed) {
+    // Where the bottom of a solution is 0, that solution has no value. So then the condition is needed.
+    let left = v.fromPolynomial(value.top);
+    for (const solution of solutions) {
+      left = withoutFactorsOf(left, v.fromPolynomial(solution.value.bottom));
+    }
+    checkNeeded(left, parts, bottoms, solutions.length);
+  }
   if (!solutions.length) {
-    checkNoSolution(parts, withLetters, assumed);
     return null;
   }
   const conditions = [];
   const answer = eachOnce(parts);
-  const realAnswer = onlyReal(answer, letter, true);
+  const realAnswer = onlyReal(answer, letter, solutions.length);
   for (const bottom of withLetters) {
     // k(x+1) is 0 for every x when k is 0.
     const split = withoutContent(bottom);
@@ -172,7 +186,7 @@ function keptApart(parts, bottoms, letter) {
       conditions.push(resultant(realAnswer, divisor));
       continue;
     }
-    const realDivisor = onlyReal(divisor, letter, false);
+    const realDivisor = onlyReal(divisor, letter, null);
     if (!realDivisor) {
       throw new Problem('unsupported', 'telling whether a solution can make a bottom zero');
     }
@@ -188,25 +202,156 @@ function keptApart(parts, bottoms, letter) {
 }
 
 /**
- * x^2+a^2 = 0 has no solution while a isn't 0. With a = 0 it is x^2 = 0, but if x may not be 0
- * there is still none. So this refuses when that condition and a bottom have something in common.
+ * Refuses, unless it can show that the condition "value is not 0" is needed. It is needed if the
+ * equation has more solutions than the answer gives (`count`) once the value is 0.
+ *
+ * x^2+a^2 = 0 has no solution while a isn't 0. With a = 0 it has x = 0, so the condition is needed.
+ * But if x is also on the bottom, x = 0 isn't allowed, and there is no solution with a = 0 either.
+ *
+ * To find out, this puts numbers in for the letters that make the value 0, and solves what is left.
+ * Ordinary numbers go first. In a(x^2+1)/(bx+1) = 0 they show what a = 0 does by itself. But a^2+b^2
+ * is 0 only when a and b both are, so after those it tries 0, 1 and -1.
  */
-function checkNoSolution(parts, bottoms, assumed) {
-  for (const value of assumed) {
-    for (const bottom of bottoms) {
-      if (v.hasLetters(commonFactor(value, resultant(eachOnce(parts), eachOnce(bottom))))) {
+function checkNeeded(value, parts, bottoms, count) {
+  const names = lettersIn([value]);
+  // A sum such as a^2+1 is never 0, so that condition leaves nothing out.
+  if (!names.length || (signEverywhere(value.top) !== 0 && hasPlainTerm(value.top))) {
+    return;
+  }
+  const numbers = new Map();
+  for (const name of lettersIn([value, ...parts, ...bottoms.flat()])) {
+    // 20/13, 21/13, 23/13...: numbers that nobody writes, so nothing else is special about them.
+    numbers.set(name, v.fromRational(q.rational(20n + BigInt(numbers.size) * BigInt(numbers.size + 1) / 2n, 13n)));
+  }
+  let isShown = false;
+  for (const name of names) {
+    const others = names.filter((other) => other !== name);
+    const places = zerosFor(value, name, others, numbers);
+    if (!places) {
+      throw new Problem('unsupported', 'telling whether a condition is needed');
+    }
+    for (const place of places) {
+      if (!hasMoreSolutions(parts, bottoms, place, count)) {
         throw new Problem('unsupported', 'telling whether a condition is needed');
       }
+      isShown = true;
     }
+    if (!places.length && names.length === 1) {
+      // It is never 0, so the condition leaves nothing out.
+      return;
+    }
+  }
+  if (!isShown) {
+    throw new Problem('unsupported', 'telling whether a condition is needed');
   }
 }
 
 /**
- * A polynomial with only the real solutions of this one, or null if that can't be found.
- * `isAnswer` says that its solutions are the answer, which already has the condition that the
- * root in the quadratic formula is real. Each solution has to be there only once.
+ * Numbers for all the letters that make the value 0, found by solving for the letter `name`. An
+ * empty list if there are none for any of the numbers tried, and null if they can't be written exactly.
  */
-function onlyReal(parts, letter, isAnswer) {
+function zerosFor(value, name, others, numbers) {
+  const choices = 4 ** others.length;
+  for (let choice = 0; choice < choices; choice++) {
+    const tried = new Map(numbers);
+    let left = choice;
+    for (const other of others) {
+      if (left % 4 > 0) {
+        tried.set(other, v.fromNumber([0, 1, -1][(left % 4) - 1]));
+      }
+      left = Math.floor(left / 4);
+    }
+    tried.delete(name);
+    const equation = withNumbers(value, tried).top;
+    if (highestPower(equation, name) === 0) {
+      continue;
+    }
+    const zeros = maybe(() => solvePolynomial(equation, name, nothing, nothing));
+    if (!zeros) {
+      return null;
+    }
+    const places = [];
+    for (const zeroAt of zeros) {
+      if (!zeroAt.value || zeroAt.inside) {
+        return null;
+      }
+      places.push(new Map(tried).set(name, zeroAt.value));
+    }
+    if (places.length) {
+      return places;
+    }
+  }
+  return [];
+}
+
+/** Whether parts = 0, with these numbers in it, has more than `count` solutions that no bottom forbids. */
+function hasMoreSolutions(parts, bottoms, numbers, count) {
+  const putIn = (values) => {
+    const left = [];
+    for (const value of values) {
+      left.push(withNumbers(value, numbers));
+    }
+    while (left.length && v.isZero(left.at(-1))) {
+      left.pop();
+    }
+    return left;
+  };
+  const bottomsLeft = [];
+  for (const bottom of bottoms) {
+    bottomsLeft.push(putIn(bottom));
+  }
+  // A bottom that is 0 for every x allows no solution at all.
+  if (bottomsLeft.some((bottom) => !bottom.length)) {
+    return false;
+  }
+  const top = putIn(parts);
+  if (!top.length) {
+    return true;
+  }
+  const solutions = maybe(() => {
+    const allowed = withoutShared(top, bottomsLeft);
+    return solvePolynomial(joinParts(allowed, standIn).top, standIn, nothing, nothing);
+  });
+  return solutions !== null && solutions.length > count;
+}
+
+/** The value with numbers in place of its letters. */
+function withNumbers(value, numbers) {
+  const putIn = (polynomial) => {
+    let sum = zero;
+    for (const { c, m } of p.terms(polynomial)) {
+      let product = v.fromRational(c);
+      for (const [atom, power] of m) {
+        const number = numbers.get(atom) ?? v.fromAtom(atom);
+        product = v.multiply(product, v.power(number, power, nothing));
+      }
+      sum = v.add(sum, product);
+    }
+    return sum;
+  };
+  return v.divide(putIn(value.top), putIn(value.bottom), nothing);
+}
+
+/** The letters in some values, each once. */
+function lettersIn(values) {
+  const letters = new Set();
+  for (const { top, bottom } of values) {
+    for (const atom of [...p.atoms(top), ...p.atoms(bottom)]) {
+      if (p.isLetter(atom)) {
+        letters.add(atom);
+      }
+    }
+  }
+  return [...letters];
+}
+
+/**
+ * A polynomial with only the real solutions of this one, or null if that can't be found.
+ * For the equation itself, `found` is how many solutions the answer gives. Those already have the
+ * condition that the root in the quadratic formula is real. For a bottom it is null.
+ * Each solution has to be there only once.
+ */
+function onlyReal(parts, letter, found) {
   let rest = parts;
   if (v.isZero(parts[0])) {
     rest = parts.slice(1);
@@ -216,8 +361,12 @@ function onlyReal(parts, letter, isAnswer) {
     return parts;
   }
   if (rest.some(v.hasLetters)) {
-    if (isAnswer && degree === 2) {
+    if (degree === 2 && found === parts.length - 1) {
       return parts;
+    }
+    // In x(x^2+b^2) = 0 the part with x^2 has no real solution, which leaves x = 0.
+    if (degree === 2 && rest !== parts && found === 1) {
+      return [zero, one];
     }
     return null;
   }
