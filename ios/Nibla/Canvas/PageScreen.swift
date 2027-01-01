@@ -27,22 +27,23 @@ struct PageScreen: View {
                 Text(page.status)
                     .accessibilityIdentifier("status")
             }
-            tools.bar
-            if page.isOpen {
-                InkCanvas(page: page, tools: tools, paper: painter(for: page.paper))
-                    .aspectRatio(CGSize(width: page.size.width, height: page.size.height), contentMode: .fit)
-                    .overlay { MathMarks(lines: page.mathLines) }
-                    .border(.secondary)
-            } else {
-                Spacer()
-                if page.hasFailed {
-                    Button("Try again") {
-                        Task { await page.open() }
+            ToolsAround(tools: tools) {
+                if page.isOpen {
+                    InkCanvas(page: page, tools: tools, paper: painter(for: page.paper))
+                        .aspectRatio(CGSize(width: page.size.width, height: page.size.height), contentMode: .fit)
+                        .overlay { MathMarks(lines: page.mathLines) }
+                        .border(.secondary)
+                } else {
+                    Spacer()
+                    if page.hasFailed {
+                        Button("Try again") {
+                            Task { await page.open() }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
+                    Spacer()
                 }
-                Spacer()
             }
             HStack(spacing: 24) {
                 Text("Version \(build.version)")

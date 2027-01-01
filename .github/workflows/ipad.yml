@@ -26,7 +26,9 @@ jobs:
     # GitHub is short of Apple Silicon Macs until early 2027, and cancels jobs that wait
     # 15 minutes. Its Intel Macs have the same Xcode, build the same app and wait less.
     runs-on: macos-26-intel
-    timeout-minutes: 45
+    # The same work takes one of these Macs 25 minutes and another about 60: in the slowest runs
+    # 31 went by before the app was even built. A test that hangs is stopped sooner, by name.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,11 +59,15 @@ jobs:
             -destination "$SIMULATOR" -parallel-testing-enabled NO \
             -derivedDataPath ../../build/core-test
 
+      # The slowest test so far took 2.5 minutes, so one that runs for 5 has hung. After a failure
+      # Xcode would collect reports about the Mac for 2 minutes, which nobody reads.
       - name: Test the app on a simulated iPad Air
         run: |
           xcodebuild test -project ios/Nibla.xcodeproj -scheme Nibla \
             -destination "$SIMULATOR" -parallel-testing-enabled NO \
             -derivedDataPath build/test -resultBundlePath build/test.xcresult \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
+            -collect-test-diagnostics never \
             NIBLA_COMMIT="${COMMIT:0:7}"
 
       - name: Save the screenshot
