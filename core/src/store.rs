@@ -29,7 +29,8 @@
 //! - Damage that only a list of notebooks or pages meets leaves no note, so nothing is rebuilt
 //!   until a page is damaged too.
 //! - A library whose rows are damaged in a way that loses or moves some of them is never rebuilt,
-//!   because the new file would make that look right.
+//!   because the new file would make that look right. If a row and the index that could tell are
+//!   both damaged, a rebuild can still miss that a stroke moved in front of another.
 //! - If the first block of the file is damaged, the library may not open at all. A page whose
 //!   own row can't be found doesn't open, and may look as if it doesn't exist.
 
@@ -1475,44 +1476,66 @@ fn check_rows(new: &Connection, table: &str, indexes: &[Index]) -> Result<()> {
     Ok(())
 }
 
-/// Reads an old index from start to end.
+/// Reads an old index from its start. If damage stops that, the rest is read from its end, so that
+/// only what is in between says nothing.
 fn hear(new: &Connection, table: &str, index: &Index, rows: i64) -> Result<Witness> {
+    let mut witness = Witness { is_whole: false, missing: HashSet::new(), odd: vec![] };
+    let right = hear_from(new, table, index, "ASC", &mut witness)?;
+    if right.is_none() {
+        hear_from(new, table, index, "DESC", &mut witness)?;
+    }
+    witness.is_whole = right == Some(rows) && witness.odd.is_empty();
+    Ok(witness)
+}
+
+/// Reads an old index in one direction. Gives back how many lines say the same as their row, or
+/// nothing if damage stopped it.
+fn hear_from(
+    new: &Connection,
+    table: &str,
+    index: &Index,
+    direction: &str,
+    witness: &mut Witness,
+) -> Result<Option<i64>> {
     let Index { name, columns } = index;
-    let (mut keys, mut same) = (vec![], vec![]);
+    let (mut keys, mut same, mut order) = (vec![], vec![], vec![]);
     for column in *columns {
         keys.push(format!("i.{column}"));
         same.push(format!("n.{column} IS i.{column}"));
+        order.push(format!("i.{column} {direction}"));
     }
-    let (keys, same) = (keys.join(", "), same.join(" AND "));
+    let (keys, same, order) = (keys.join(", "), same.join(" AND "), order.join(", "));
     let sql = format!(
         "SELECT i.rowid, n.rowid IS NOT NULL, n.rowid IS NOT NULL AND {same}, {keys}
          FROM old.{table} i INDEXED BY {name} LEFT JOIN main.{table} n NOT INDEXED ON n.rowid = i.rowid
-         ORDER BY {keys}"
+         ORDER BY {order}"
     );
-    let mut witness = Witness { is_whole: false, missing: HashSet::new(), odd: vec![] };
     let mut find = new.prepare(&sql)?;
     let mut lines = find.query([])?;
-    let (mut right, mut before, mut was_odd) = (0, None, false);
+    let (mut right, mut last) = (0, None);
+    // A line that differs from its row, until the line after it is known.
+    let mut waiting: Option<OddLine> = None;
     loop {
-        let line = match or_unreadable(lines.next())? {
+        let line = or_unreadable(lines.next())?;
+        let row: Option<i64> = match &line {
+            Some(Some(line)) => Some(line.get(0)?),
+            Some(None) => None,
+            // What comes next isn't known. No row has this number.
+            None => Some(i64::MIN),
+        };
+        if let Some(mut odd) = waiting.take() {
+            odd.after = row;
+            if direction == "DESC" {
+                std::mem::swap(&mut odd.before, &mut odd.after);
+            }
+            witness.odd.push(odd);
+        }
+        let line = match line {
             Some(Some(line)) => line,
-            Some(None) => {
-                witness.is_whole = right == rows && witness.odd.is_empty();
-                return Ok(witness);
-            }
-            None => {
-                // What comes after the last line isn't known. No row has this number.
-                if let Some(line) = witness.odd.last_mut().filter(|_| was_odd) {
-                    line.after = Some(i64::MIN);
-                }
-                return Ok(witness);
-            }
+            Some(None) => return Ok(Some(right)),
+            None => return Ok(None),
         };
         let row: i64 = line.get(0)?;
-        if was_odd && let Some(line) = witness.odd.last_mut() {
-            line.after = Some(row);
-        }
-        was_odd = false;
         if !line.get::<_, bool>(1)? {
             witness.missing.insert(row);
         } else if line.get::<_, bool>(2)? {
@@ -1526,13 +1549,12 @@ fn hear(new: &Connection, table: &str, index: &Index, rows: i64) -> Result<Witne
                     value => Value::try_from(value).map_err(rusqlite::Error::from)?,
                 });
             }
-            witness.odd.push(OddLine { row, key, before, after: None });
-            was_odd = true;
+            waiting = Some(OddLine { row, key, before: last, after: None });
         }
         if witness.odd.len() + witness.missing.len() > MOST_ODD_LINES {
             return Err(Error::Damaged(format!("{name} has too many wrong lines")));
         }
-        before = Some(row);
+        last = Some(row);
     }
 }
 

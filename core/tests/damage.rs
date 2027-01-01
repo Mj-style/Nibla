@@ -1188,7 +1188,7 @@ impl Shelves {
                 is_whole = false;
             } else {
                 // The same strokes in the same order.
-                assert_eq!(after.list(List::Items), page.list(List::Items), "{name}: nothing says so");
+                assert!(after.list(List::Items) == page.list(List::Items), "{name}: nothing says so");
             }
         }
         is_whole
@@ -1411,34 +1411,48 @@ fn a_damaged_stroke_is_still_reported_after_a_rebuild() {
 /// damage look like the truth.
 #[test]
 fn a_rebuild_is_refused_if_a_row_is_wrong_or_gone() {
-    let closed = Closed::new(60, 1);
+    let closed = Closed::new(200, 1);
     let folder = tempfile::tempdir().unwrap();
     let table_leaf = *closed.trees[0].last().unwrap();
     let last = closed.others[0];
-    let change = |bytes: &mut Vec<u8>, what: &str| match what {
-        // The block says that it has one row less. Its last stroke is still in both indexes.
-        "gone" => bytes[table_leaf + 4] -= 1,
-        // The last stroke of page 2 says that it's on page 1. The number of the page is 1 and has
-        // no byte of its own then, so the kind of the value changes too.
-        _ => {
-            let cell = *cells(bytes, table_leaf).1.last().unwrap();
-            let start = bytes[cell..].iter().position(|byte| *byte < 0x80).unwrap() + cell + 1;
-            let start = bytes[start..].iter().position(|byte| *byte < 0x80).unwrap() + start + 1;
-            let header = bytes[start] as usize;
-            assert_eq!((bytes[start + 1], bytes[start + header]), (1, 2), "the page's number");
-            bytes[start + header] = 3;
+    // The last row: the sizes of its values come first, and then the values.
+    let cell = *cells(&closed.bytes, table_leaf).1.last().unwrap();
+    let start = closed.bytes[cell..].iter().position(|byte| *byte < 0x80).unwrap() + cell + 1;
+    let start = closed.bytes[start..].iter().position(|byte| *byte < 0x80).unwrap() + start + 1;
+    let values = start + closed.bytes[start] as usize;
+    // It's on page 2, which takes one byte. The list is 0, which takes none. Then comes its place,
+    // in six bytes of which the second counts the strokes.
+    assert_eq!(closed.bytes[start + 1..start + 4], [1, 8, 5]);
+    assert_eq!(closed.bytes[values..values + 3], [2, 0, 200]);
+    let change = |bytes: &mut Vec<u8>, what: &str| {
+        if what == "gone" {
+            // The block says that it has one row less. Its last stroke is still in both indexes.
+            bytes[table_leaf + 4] -= 1;
+        } else if what == "on another page" {
+            bytes[values] = 3;
+        } else {
+            bytes[values + 2] = 2;
+            bytes[values + 6] = 1;
+        }
+        if what == "elsewhere, and its index is broken" {
+            // The start of the index can't be read, but the end still shows where the row was.
+            let leaf = closed.trees[1].iter().copied().filter(|block| !is_inner(bytes, *block)).min_by_key(|block| {
+                let first = cells(bytes, *block).1[0];
+                bytes[first + 1..first + 12].to_vec()
+            });
+            bytes[leaf.unwrap()] ^= 0x40;
         }
     };
-    for what in ["gone", "on another page"] {
+    for what in ["gone", "on another page", "elsewhere", "elsewhere, and its index is broken"] {
         let mut bytes = closed.bytes.clone();
         change(&mut bytes, what);
         put_bytes(folder.path(), &bytes);
         for _ in 0..3 {
             let library = Library::open(folder.path()).unwrap();
-            assert_eq!(library.page(closed.page).unwrap().list(List::Items).len(), 60, "{what}");
+            assert_eq!(library.page(closed.page).unwrap().list(List::Items).len(), 200, "{what}");
             let page = library.page(last).unwrap();
             assert!(page.damage().is_some(), "{what}");
-            assert!(page.list(List::Items).len() >= 59, "{what}");
+            assert!(page.list(List::Items).len() >= 199, "{what}");
         }
         assert!(!folder.path().join("library.damaged-1.sqlite").exists(), "{what}");
         assert!(bytes_in(folder.path())[100..] == bytes[100..], "{what}");
