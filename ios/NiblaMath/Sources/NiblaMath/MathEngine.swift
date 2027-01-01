@@ -125,7 +125,7 @@ actor MathEngine {
     }
 
     private func hear(_ report: MathThread.Report, from threadID: Int) {
-        if work == nil {
+        if threadID != lastThreadID || work == nil {
             // A thread that was given up on has ended after all.
             stuck -= 1
             startNext()
