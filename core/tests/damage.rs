@@ -1660,6 +1660,30 @@ fn a_value_that_no_index_confirms_must_not_hide_anything() {
     }
 }
 
+/// A stroke's place changed, and the line that knew the right one can't be read. But the lines around
+/// that spot still show that the stroke doesn't belong there.
+#[test]
+fn a_place_that_does_not_fit_the_unread_spot_stops_a_rebuild() {
+    // One block holds the lines of about 200 strokes, so the first page needs a few.
+    let closed = Closed::new(500, 1);
+    let folder = tempfile::tempdir().unwrap();
+    put_bytes(folder.path(), &closed.bytes);
+    // The first stroke of the first page goes to the end.
+    let sql = "UPDATE entry SET place = place * 1000 WHERE rowid = (SELECT min(rowid) FROM entry)";
+    assert_eq!(open_db(folder.path()).execute(sql, []), Ok(1));
+    let mut bytes = bytes_in(folder.path());
+    for block in closed.trees[1].iter().chain(&closed.trees[2]) {
+        bytes[*block..block + BLOCK].copy_from_slice(&closed.bytes[*block..block + BLOCK]);
+    }
+    break_block(&mut bytes, leaves(&closed.bytes, &closed.trees[1])[0]);
+    put_bytes(folder.path(), &bytes);
+    for _ in 0..2 {
+        let page = Library::open(folder.path()).unwrap().page(closed.page).unwrap();
+        assert!(page.damage().is_some(), "the order changed and nothing says so");
+    }
+    assert!(!folder.path().join("library.damaged-1.sqlite").exists());
+}
+
 /// What a killed app leaves behind: a half-written copy, and a second name for the old library.
 #[test]
 fn what_an_unfinished_rebuild_left_does_no_harm() {

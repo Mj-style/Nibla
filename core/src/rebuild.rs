@@ -18,7 +18,8 @@
 //! keep saying that they are damaged.
 //!
 //! What can still go wrong: if a row and the index that knew its place are damaged at the same spot,
-//! a stroke or page can end up in front of or behind another near it. In the same way, a folder or
+//! a stroke can end up in front of or behind others that were in the same unread block, which holds
+//! about 200 of them. The same goes for the order of a notebook's pages. In the same way, a folder or
 //! notebook can end up in another folder that can be seen or get another id, and a page can show
 //! another date. Names and colors are in no index, so nothing can tell if those changed.
 
@@ -38,7 +39,7 @@ use crate::{Error, Result, page};
 /// because nothing may be written to a damaged page's blocks.
 const NOTE: &str = "library.damage";
 
-/// What the name of an unfinished rebuilt library starts with.
+/// What the names of unfinished files start with, such as half of a rebuilt library.
 const UNFINISHED: &str = "library.rebuild-";
 
 /// How often a rebuild is started for the same page. If the app is killed each time, it must still
@@ -104,7 +105,11 @@ pub(crate) fn write_note(folder: &Path, noted: &[(Uuid, u32)]) -> Result<()> {
     for (page, tries) in noted {
         text.push_str(&format!("{page} {tries}\n"));
     }
-    Ok(std::fs::write(folder.join(NOTE), text)?)
+    // Under another name first, because an app that is killed while it writes would leave an empty
+    // note. If this name is left behind, it's removed like any other unfinished file.
+    let unfinished = Unfinished(folder.join(format!("{UNFINISHED}note")));
+    std::fs::write(&unfinished.0, text)?;
+    Ok(std::fs::rename(&unfinished.0, folder.join(NOTE))?)
 }
 
 /// Rebuilds the library if a page was noted as damaged. Nothing may have it open yet.
@@ -116,7 +121,7 @@ pub(crate) fn rebuild_if_noted(folder: &Path) -> Vec<(Uuid, u32)> {
     if noted.is_empty() {
         return noted;
     }
-    // A killed app may have left one. It's only ever a copy.
+    // A killed app may have left some. They are only ever copies.
     for file in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         if file.file_name().to_string_lossy().starts_with(UNFINISHED) {
             let _ = std::fs::remove_file(file.path());
@@ -211,7 +216,10 @@ fn rebuild(folder: &Path) -> Result<()> {
     let copy = Unfinished(folder.join(format!("{UNFINISHED}{}.sqlite", Uuid::new_v4())));
     let new = Connection::open(&copy.0)?;
     fill(&new, &file)?;
-    check_rebuilt(&new)?;
+    // In one transaction, because otherwise SQLite locks the file again for every row it looks up.
+    let reading = new.unchecked_transaction()?;
+    check_rebuilt(&reading)?;
+    drop(reading);
     new.close().map_err(|(_, error)| error)?;
     std::fs::OpenOptions::new().write(true).open(&copy.0)?.sync_all()?;
 
@@ -860,8 +868,9 @@ mod tests {
             let is_known = round < TRIES + 2;
             if is_known {
                 ROOM.set(Some(size + SPARE_ROOM - 1));
+            } else {
+                FULL.set(true);
             }
-            FULL.set(true);
             let library = Library::open(folder.path()).unwrap();
             FULL.set(false);
             ROOM.set(None);
