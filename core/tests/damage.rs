@@ -1436,11 +1436,9 @@ fn a_rebuild_is_refused_if_a_row_is_wrong_or_gone() {
         }
         if what == "elsewhere, and its index is broken" {
             // The start of the index can't be read, but the end still shows where the row was.
-            let leaf = closed.trees[1].iter().copied().filter(|block| !is_inner(bytes, *block)).min_by_key(|block| {
-                let first = cells(bytes, *block).1[0];
-                bytes[first + 1..first + 12].to_vec()
-            });
-            bytes[leaf.unwrap()] ^= 0x40;
+            let first = closed.trees[1][1];
+            assert!(!is_inner(bytes, first) && closed.trees[1].len() > 2);
+            bytes[first] ^= 0x40;
         }
     };
     for what in ["gone", "on another page", "elsewhere", "elsewhere, and its index is broken"] {
@@ -1456,6 +1454,41 @@ fn a_rebuild_is_refused_if_a_row_is_wrong_or_gone() {
         }
         assert!(!folder.path().join("library.damaged-1.sqlite").exists(), "{what}");
         assert!(bytes_in(folder.path())[100..] == bytes[100..], "{what}");
+    }
+}
+
+/// Changes one value in a table, and puts every index back as it was. Then the row is wrong, and
+/// only the indexes still tell.
+#[test]
+fn an_index_that_is_right_stops_a_rebuild_from_a_wrong_row() {
+    let shelves = Shelves::new(12);
+    for (table, change) in [
+        ("shelf", "parent = 5 WHERE num = 2"),
+        ("shelf", "parent = NULL WHERE num = 2"),
+        ("page", "deleted = 5 WHERE num = 3"),
+        ("page", "notebook = 7, place = place * 8 WHERE num = 3"),
+        ("page", "place = place * 8 WHERE num = 3"),
+        ("page", "id = zeroblob(16) WHERE num = 3"),
+        ("entry", "page = 9, place = place * 8 WHERE rowid = 30"),
+        ("entry", "list = 1 WHERE rowid = 30"),
+        ("entry", "place = place * 8 WHERE rowid = 30"),
+        ("entry", "id = zeroblob(16) WHERE rowid = 30"),
+    ] {
+        let folder = tempfile::tempdir().unwrap();
+        put_bytes(folder.path(), &shelves.bytes);
+        assert_eq!(open_db(folder.path()).execute(&format!("UPDATE {table} SET {change}"), []), Ok(1));
+        let mut bytes = bytes_in(folder.path());
+        assert_eq!(bytes.len(), shelves.bytes.len());
+        for index in INDEXES {
+            for block in shelves.blocks(index) {
+                bytes[block..block + BLOCK].copy_from_slice(&shelves.bytes[block..block + BLOCK]);
+            }
+        }
+        put_bytes(folder.path(), &bytes);
+        leave_note(folder.path(), shelves.pages[0].id());
+        drop(Library::open(folder.path()).unwrap());
+        assert!(!folder.path().join("library.damaged-1.sqlite").exists(), "{change}: it was rebuilt");
+        assert!(bytes_in(folder.path())[100..] == bytes[100..], "{change}: the file changed");
     }
 }
 
