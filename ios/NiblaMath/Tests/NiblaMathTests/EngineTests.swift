@@ -120,6 +120,24 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(answer, "busy 3")
     }
 
+    func testAPauseDuringTheSecondTryAsksAThirdTime() async throws {
+        let clock = JumpingClock()
+        let engine = badEngine(timeLimit: .seconds(3), now: { clock.now() })
+        await engine.prepare()
+        _ = try await engine.answer(["count"])
+        let call = Task {
+            try await engine.answer(["busy", "1500"])
+        }
+        // Once in the first try, and once in the second, which starts after 1.5 seconds.
+        try await Task.sleep(for: .milliseconds(500))
+        clock.jump(.seconds(3600))
+        try await Task.sleep(for: .milliseconds(1700))
+        clock.jump(.seconds(3600))
+        // The second answer may only say that time ran out too, so it isn't given.
+        let answer = try await call.value
+        XCTAssertEqual(answer, "busy 4")
+    }
+
     func testRepeatedLargeCallsDoNotFillTheMemory() async throws {
         let engine = badEngine(timeLimit: .seconds(30))
         _ = try await engine.answer(["garbage"])
@@ -153,6 +171,9 @@ final class EngineTests: XCTestCase {
         await engine.releaseMemory()
         let answer = try await call.value
         XCTAssertEqual(answer, "busy 1")
+        // The warning wasn't forgotten: the context went after the call, so this one is new.
+        let count = try await engine.answer(["count"])
+        XCTAssertEqual(count, "1")
     }
 
     func testACancelledCallThatWaitsNeverRuns() async throws {

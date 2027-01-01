@@ -59,6 +59,33 @@ final class AnswerTests: XCTestCase {
         }
     }
 
+    /// Prints how long the two slowest steps take. The test engine waits much longer than the app's,
+    /// so that a slow Mac still gives a time. The app's own limit is 5.5 seconds.
+    func testTheTwoSlowStepsAreTimed() async throws {
+        var script = MathScript.reading(checkerFile, ask: MathScript.askChecker)
+        script.newId = { "test-id" }
+        let checker = StepChecker(engine: MathEngine(script, timeLimit: .seconds(60)))
+        // So that loading isn't counted.
+        _ = try await checker.check(step: #"{"from":[{"line":"a","latex":"2x=4"}],"to":{"line":"b","latex":"x=2"}}"#)
+        let slow = try known("slow")
+        XCTAssertEqual(slow.count, 2)
+        for one in slow {
+            let before = ContinuousClock.now
+            let answer = try await checker.check(step: one.question)
+            let took = ContinuousClock.now - before
+            var note = "within the app's limit"
+            if took >= .milliseconds(5500) {
+                note = "PAST the app's limit"
+            }
+            var compiler = "with"
+            if isFastCompilerOff {
+                compiler = "without"
+            }
+            print("NIBLA-SLOW \(one.id) took \(took) \(compiler) the fast compiler, \(note)")
+            XCTAssertEqual(Data(answer.utf8), Data(one.answer.utf8), "\(one.id): \(answer)")
+        }
+    }
+
     func testEveryHintGetsItsOwnID() async throws {
         struct Answer: Decodable {
             struct Hint: Decodable {

@@ -60,12 +60,7 @@ final class MathThread: Sendable {
         report(.loaded)
 
         while true {
-            let order = orders.next {
-                // Nothing to do for a while, so this is a good time to give memory back.
-                // JavaScriptCore would do it with a timer, but this thread runs no timers.
-                JSGarbageCollect(context.jsGlobalContextRef)
-            }
-            switch order {
+            switch orders.next() {
             case .ask(let words):
                 let result = autoreleasepool {
                     answer(words, with: ask, in: context)
@@ -150,12 +145,9 @@ private final class Orders: Sendable {
         bell.signal()
     }
 
-    /// Waits for the next order. Calls `whenIdle` once if it takes more than two seconds to come.
-    func next(whenIdle: () -> Void) -> Order {
-        if bell.wait(timeout: .now() + 2) == .timedOut {
-            whenIdle()
-            bell.wait()
-        }
+    /// Waits for the next order.
+    func next() -> Order {
+        bell.wait()
         return waiting.withLock { $0.removeFirst() }
     }
 }

@@ -77,6 +77,34 @@ final class StuckTests: XCTestCase {
         XCTAssertEqual(count, "1")
     }
 
+    func testACancelledCallThatThenGetsStuckIsStillGivenUpOn() async throws {
+        let engine = badEngine(timeLimit: .seconds(1))
+        _ = try await engine.answer(["count"])
+        let cancelled = Task {
+            try await engine.answer(["busy", "4000"])
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        cancelled.cancel()
+        do {
+            _ = try await cancelled.value
+            XCTFail("It answered")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+        // This one gets a new context once the engine gives up, and doesn't wait for the script.
+        let count = try await engine.answer(["count"])
+        XCTAssertEqual(count, "1")
+        // The cancelled call counts as stuck, so one more turns the math off.
+        await assertThrows(.tookTooLong) {
+            try await engine.answer(["busy", "4000"])
+        }
+        await assertThrows(.turnedOff) {
+            try await engine.answer(["count"])
+        }
+        // Both scripts end, so that they don't slow the tests that follow.
+        try await Task.sleep(for: .seconds(5))
+    }
+
     func testTwoStuckCallsTurnTheMathOffUntilOneEnds() async throws {
         let engine = badEngine()
         for _ in 0..<2 {
