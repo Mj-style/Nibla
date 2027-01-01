@@ -31,6 +31,8 @@
 //! - A library whose rows are damaged in a way that loses or moves some of them is never rebuilt,
 //!   because the new file would make that look right. If a row and the index that could tell are
 //!   both damaged, a rebuild can still miss that a stroke moved in front of another.
+//! - A rebuild needs free room for a second library, and the old file keeps taking that room.
+//!   Nothing deletes it yet.
 //! - If the first block of the file is damaged, the library may not open at all. A page whose
 //!   own row can't be found doesn't open, and may look as if it doesn't exist.
 
