@@ -1,5 +1,6 @@
 import NiblaCore
 import SwiftUI
+import UIKit
 
 /// Takes a tool in hand. A second tap opens its menu.
 struct ToolButton: View {
@@ -23,7 +24,7 @@ struct ToolButton: View {
         .accessibilityHint(hint)
         .accessibilityAddTraits(selectedTraits(isOn))
         .accessibilityShowsLargeContentViewer { Label(name, systemImage: symbol) }
-        .popover(isPresented: showsMenu, arrowEdge: menuEdge) {
+        .toolMenu(isPresented: showsMenu, arrowEdge: menuEdge, isPage: takesInk) {
             menu
         }
     }
@@ -65,7 +66,7 @@ struct ToolButton: View {
             if let tint {
                 RoundedRectangle(cornerRadius: 1.5)
                     .fill(Color(ink: tint))
-                    .stroke(Color.toolLine, lineWidth: 0.5)
+                    .stroke(Color.toolEdge, lineWidth: 0.5)
                     .frame(width: 14, height: 3)
             }
         }
@@ -99,12 +100,18 @@ struct ToolButton: View {
 
     /// The menu opens over the page, away from the tools.
     private var menuEdge: Edge {
-        switch choices.place {
+        switch choices.shown.place {
         case .top: .top
         case .left: .leading
         case .right: .trailing
         }
     }
+}
+
+/// Knows the page among all views, for the parts that must let the pen write.
+@MainActor
+func takesInk(_ view: UIView) -> Bool {
+    view is PenInput
 }
 
 /// Gives the pen a color.

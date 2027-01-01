@@ -8,10 +8,10 @@ import UIKit.UIGestureRecognizerSubclass
 /// Put it behind the page. It only looks on: no touch is taken from the page or delayed.
 public struct PageWatch: UIViewRepresentable {
     private let choices: ToolChoices
-    private let isPage: (UIView) -> Bool
+    private let isPage: @MainActor (UIView) -> Bool
 
     /// `isPage` knows the views that take ink.
-    public init(choices: ToolChoices, isPage: @escaping (UIView) -> Bool) {
+    public init(choices: ToolChoices, isPage: @escaping @MainActor (UIView) -> Bool) {
         self.choices = choices
         self.isPage = isPage
     }
@@ -50,12 +50,12 @@ final class PageTouches: UIGestureRecognizer, UIGestureRecognizerDelegate {
     static let patience = 1.0
 
     private let choices: ToolChoices
-    private let isPage: (UIView) -> Bool
+    private let isPage: @MainActor (UIView) -> Bool
     private var down: Set<ObjectIdentifier> = []
     private var hadPencil = false
     private var waiting: Task<Void, Never>?
 
-    init(choices: ToolChoices, isPage: @escaping (UIView) -> Bool) {
+    init(choices: ToolChoices, isPage: @escaping @MainActor (UIView) -> Bool) {
         self.choices = choices
         self.isPage = isPage
         super.init(target: nil, action: nil)
