@@ -1534,7 +1534,7 @@ fn killing_the_app_during_a_rebuild_costs_nothing() {
             .unwrap();
         let mut lines = BufReader::new(child.stdout.take().unwrap()).lines().map(Result::unwrap);
         lines.find(|line| line == "opening").unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(round * 25));
+        std::thread::sleep(std::time::Duration::from_millis(round * 8));
         child.kill().unwrap();
         child.wait().unwrap();
         if !folder.path().join("library.damaged-1.sqlite").exists() {
