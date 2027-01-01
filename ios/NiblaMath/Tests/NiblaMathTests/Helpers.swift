@@ -34,7 +34,7 @@ let badJobs = """
       break: () => { throw new Error('secretName is not a function at nibla-calculator.js:12'); },
       nothing: () => undefined,
       hugeText: () => { let text = 'ab'; for (;;) { text += text; } },
-      garbage: () => { let all = []; (globalThis.kept ??= []).push(all); for (let i = 0; i < 1000000; i += 1) { all.push([i]); } return String(all.length); },
+      garbage: () => { let all = []; for (let i = 0; i < 1000000; i += 1) { all.push([i]); } return String(all.length); },
       deep: () => { const down = () => down() + 1; return String(down()); },
     };
     """

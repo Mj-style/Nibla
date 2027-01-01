@@ -8,7 +8,7 @@ struct MathScript: Sendable {
     /// answers questions. Questions and answers are texts.
     let ask: String
     /// Makes the id of each hint, because JavaScriptCore has no crypto.randomUUID.
-    var newId: @Sendable () -> String = { "same" }
+    var newId: @Sendable () -> String = { UUID().uuidString.lowercased() }
 
     static let askChecker = """
         (newId, onError) => {
@@ -17,13 +17,13 @@ struct MathScript: Sendable {
             if (job === 'line') {
               return JSON.stringify(NiblaChecker.checkLine(JSON.parse(text), line, options));
             }
-            return JSON.stringify(NiblaChecker.check(JSON.parse(text), options)) + ' ';
+            return JSON.stringify(NiblaChecker.check(JSON.parse(text), options));
           };
         }
         """
 
     static let askCalculator = """
-        () => (text) => JSON.stringify(NiblaCalculator.calculate(JSON.parse(text))) + ' '
+        () => (text) => JSON.stringify(NiblaCalculator.calculate(JSON.parse(text)))
         """
 
     static func reading(_ file: URL, ask: String) -> MathScript {
