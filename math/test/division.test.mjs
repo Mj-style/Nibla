@@ -130,7 +130,20 @@ const conditions = [
   ['\\frac{x^{3}-a}{x^{2}+x+1}=0', 'x=\\sqrt[3]{a}', []],
   // The same condition is not repeated as a power.
   ['\\frac{x^{2}-a}{x^{2}-4}=0', 'x=\\sqrt{a}\\lor x=-\\sqrt{a}', ['a-4\\ne0', 'a\\ge0']],
+  // The number in front of x^2 is 0 when k is, and then x=-1/k has no value.
+  ['\\frac{kx^{2}+x}{x-1}=0', 'x=0\\lor x=-\\frac{1}{k}', ['k+1\\ne0', 'k\\ne0']],
+  // A factor in front of the whole top stays out of the other condition.
+  ['\\frac{ax+a}{x^{2}+b}=0', 'x=-1', ['a\\ne0', 'b+1\\ne0']],
+  // Letters in an x^2 on the top and on the bottom, also with a loose x.
+  ['\\frac{x^{2}-a}{x^{2}-b}=0', 'x=\\sqrt{a}\\lor x=-\\sqrt{a}', ['a-b\\ne0', 'a\\ge0']],
+  ['\\frac{x(x^{2}-a)}{x^{2}-b}=0', 'x=0\\lor x=\\sqrt{a}\\lor x=-\\sqrt{a}', ['ab-b^{2}\\ne0', 'a\\ge0']],
+  // (x-a)^2+1 is never 0, so only x=0 has to stay off the bottom.
+  ['\\frac{x((x-a)^{2}+1)}{x^{2}+b}=0', 'x=0', ['b\\ne0']],
+  // These can never be 0, so they are always true.
+  ['\\frac{(a^{2}+b^{2}+1)x^{2}+1}{x-1}=0', null, ['a^{2}+b^{2}+1\\ne0']],
+  ['\\frac{(a^{2}-a+1)(x^{2}+1)}{x-a}=0', null, ['a^{2}-a+1\\ne0']],
   // Roots next to the letters.
+  ['\\frac{bx+\\sqrt{2}}{abx+\\sqrt{2}}=0', 'x=-\\frac{\\sqrt{2}}{b}', ['\\sqrt{2}ab-\\sqrt{2}b\\ne0', 'b\\ne0']],
   ['\\frac{x-1}{(\\sqrt{2}ax-1)^{2}}=0', 'x=1', ['\\sqrt{2}a-1\\ne0']],
 ];
 for (const [latex, answer, assuming] of conditions) {
@@ -146,6 +159,10 @@ test('refuses when it cannot tell whether a condition is needed', () => {
   assert.equal(solve('\\frac{x^{3}-c}{x^{2}+ax+1}=0').problem, 'unsupported');
   // x^2+a^2 = 0 needs a to be 0, but then x is 0 as well, which isn't allowed.
   assert.equal(solve('\\frac{x^{2}+a^{2}}{x}=0').problem, 'unsupported');
+  // a^2-2ab+b^2+1 is never 0, but it can't see that.
+  assert.equal(solve('\\frac{((a-b)^{2}+1)(x^{2}+1)}{x-a}=0').problem, 'unsupported');
+  // Dividing out a factor with a root can leave ab+sqrt(2) in front, and that must not become a condition.
+  assert.equal(solve('\\frac{(\\sqrt{2}x+a)(x-1)}{(\\sqrt{2}x+a)^{2}(bx-1)}=0').problem, 'unsupported');
 });
 
 test('refuses a condition that is never needed', () => {
@@ -192,6 +209,10 @@ test('refuses an unknown in an inverse matrix that also holds a root', () => {
     assert.equal(solve(latex).problem, 'not-linear', latex);
   }
   assert.equal(solve([`\\det(${inverse('x+1&k', 'x+4&x+2')})=0`, 'k=\\sqrt{2}'], 'x').problem, 'not-linear');
+});
+test('still solves next to a matrix with roots that is not inverted', () => {
+  const squared = '\\det(\\begin{pmatrix}a&\\sqrt{2}\\\\1&1\\end{pmatrix}^{2})';
+  assert.equal(solve(`\\frac{1}{x}+${squared}=0`, 'x').latex, 'x=-\\frac{1}{a^{2}-2\\sqrt{2}a+2}');
 });
 test('still solves for an unknown in an inverse matrix without roots', () => {
   assert.equal(solve(`\\det(${inverse('x+1&2', 'x+4&x+2')})=0`).outcome, 'none');
