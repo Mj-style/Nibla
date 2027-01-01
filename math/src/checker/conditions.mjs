@@ -124,11 +124,18 @@ function pairUp({ points, answers, beside, to, letter, isOld }) {
   return { left, kept, added: fresh.some((answer) => !used.has(answer)) };
 }
 
-/** Whether a new answer may be this old one, rounded: 7.6, 7.5 or 8 for 7.589, but not 6.59. */
+/**
+ * Whether a new answer may be this old one, rounded: 7.6, 7.5 or 8 for 7.589, but not 6.59. A fraction can be
+ * written exactly, so nobody rounds 5/4 to 1.
+ */
 function isNear(old, answer) {
   const size = toNumber(old);
   const gap = Math.abs(size - toNumber(answer));
-  return gap <= mostRounding * Math.abs(size) || gap < lastPlace(answer);
+  if (gap <= mostRounding * Math.abs(size)) {
+    return true;
+  }
+  const place = lastPlace(answer);
+  return gap < place && (place < 1 || v.asRational(old) === null);
 }
 
 /** What one more in the last digit of a number is worth: 0.01 for 1.41, 1 for 20, and 0 for \sqrt{2} or 1/3. */

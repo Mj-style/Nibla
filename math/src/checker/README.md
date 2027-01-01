@@ -39,7 +39,7 @@ The whole explanation has one limit on its work, as big as the one for the verdi
 - A condition has to be about that letter alone. One on `x_{i}` counts for `x_{1}` too.
 - A condition that also rules out an answer the step keeps explains nothing. If it belongs to this problem, the kept answer is wrong.
 - A condition we can't read in full, such as `\ln x>0`, may rule out any answer.
-- Each number in the new line stands for one old answer. After (2x - 3)(x - 2) = 0, x = 2 is not also 3/2 rounded to a whole number, so 3/2 is left out. A new number counts as an old answer rounded if it is off by less than one in its last digit, or by at most 2%. Any other new number is an added answer.
+- Each number in the new line stands for one old answer. After (2x - 3)(x - 2) = 0, x = 2 is not also 3/2 rounded to a whole number, so 3/2 is left out. A new number counts as an old answer rounded if it is off by less than one in its last digit, or by at most 2%. A whole number has to be within 2% of a fraction, because nobody rounds 5/4 to 1. Any other new number is an added answer.
 - If we can't find every answer of the new line, the step keeps its verdict. For the old line, the answers we can find decide. So a left-out answer we can't find, such as the cube root of 3 in (x² - 4)(x³ - 3) = 0, stays hidden.
 - A list such as `x\in\{2,3\}` may be a condition or the answers of another problem. It counts as answers if it follows an equation, or if all its numbers fit an equation elsewhere on the page.
 - It can't tell which problem a condition belongs to. So a condition of another problem on the page can hide a forgotten answer.

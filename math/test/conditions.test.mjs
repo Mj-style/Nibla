@@ -425,6 +425,8 @@ const answersCloseTogether = [
   // Too far off to be a rounded answer.
   ['0<x', 'x^{2}=2', 'x=1.6'], ['1<x\\ x<6', '(x-2)(x^{2}+x-83)=0', 'x=2\\lor x=9.62'], ['x\\in\\mathbb{N}', '(x-10)(2x-21)(2x+11)=0', 'x=9\\lor x=10'],
   ['x\\in\\mathbb{N}', '(x-18)(2x-37)(2x+1)=0', 'x=18\\lor x=20'],
+  // A fraction can be written exactly, so a whole number close to it isn't that answer.
+  ['x\\in\\mathbb{N}', '(x+1)(4x-5)(x-21)=0', 'x=21\\lor x=1'],
   // Another line under the same equation gives the close answer already.
   ['0<x', '(x-20)(x+18)=0', 'x=20', 'x=18'], ['x\\in\\mathbb{N}', '(x-20)(x+18)=0', 'x=20', 'x=18'], ['0<x', '(x-20)(x+18)=0', 'x=20', 'x=17'],
   ['0<x', '(x-20)(x+18)=0', 'x=20', 'x=21'], ['0<x', '(x-20)(x+18)=0', 'x=20', 'x=23'], ['0<x', 'x^{2}-x-110=0', 'x=11', 'x=10'],
@@ -450,6 +452,8 @@ test('quiet: a close answer that the condition rules out, and answers that are e
   // 201.414 and 198.586: each number is close enough to be either answer.
   assert.notEqual(beside(['0<x'], '(x+1)(x^{2}-400x+39998)=0', 'x=201.41\\lor x=198.59'), 'slip');
   assert.notEqual(beside(['0<x'], '(x+1)(x^{2}-400x+39998)=0', 'x=198.59\\lor x=201.41'), 'slip');
+  assert.notEqual(beside(['0<x'], '(x+1)(3x-5)=0', 'x=1.67'), 'slip');
+  assert.notEqual(beside(['0<x'], 'x^{2}=5', 'x=2'), 'slip');
   assert.notEqual(beside(['0<x'], '(x^{2}-3)(x-2)=0', 'x=1.73\\lor x=2'), 'slip');
   assert.notEqual(beside(['0<x'], 'x^{2}=2', 'x=\\sqrt{2}=1.41'), 'slip');
   // The same two answers on two lines.
