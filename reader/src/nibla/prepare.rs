@@ -8,7 +8,7 @@
 //! well, because the network was trained on a few of them.
 
 /// Points nearer than this to the last kept one are dropped, in writing sizes.
-const THINNING: f64 = 0.03;
+const THINNING: f64 = 0.029;
 /// Distance between points, in typical stroke sizes.
 const SPACING: f64 = 0.08;
 /// A very long stroke gets wider spacing instead of more points.
@@ -81,12 +81,18 @@ impl Bounds {
 /// Strokes in any unit, with y growing downward, become the network's input. A line that is
 /// too long is refused. Every program that reads ink should call this one.
 pub fn prepare_to_read(strokes: &[Vec<Point>]) -> Result<Prepared, Refused> {
-    let spaced = resample(&lay_out(strokes)?, SPACING);
-    let points = count(&spaced);
+    let strokes = lay_out(strokes)?;
+    // The spacing follows `typical_size`. Beside one long bar that is far too wide for the
+    // digits, which hides a long line, so this counts by `writing_size`.
+    let mut size = writing_size(&strokes);
+    if size <= 0.0 || size > 1.0 {
+        size = 1.0;
+    }
+    let points = count(&resample(&strokes, SPACING * size));
     if points > MAX_POINTS {
         return Err(Refused::TooLong { points });
     }
-    Ok(describe(&spaced))
+    Ok(describe(&resample(&strokes, SPACING)))
 }
 
 /// The same, but a line that is too long gets wider spacing and loses detail, as in training.

@@ -222,6 +222,18 @@ fn a_line_that_is_too_long_is_refused_only_for_reading() {
 }
 
 #[test]
+fn a_long_bar_does_not_hide_that_a_line_is_too_long() {
+    // The bar counts as the normal size here, so the digits would get far too few points.
+    let mut strokes = vec![vec![(0.0, 60.0), (6000.0, 60.0)]];
+    for place in 0..60 {
+        strokes.push(circle(f64::from(place) * 100.0, 60, 0.0));
+    }
+    assert!(prepare(&strokes).unwrap().points < 200);
+    assert!(matches!(prepare_to_read(&strokes), Err(Refused::TooLong { points }) if points > 2048));
+    assert_eq!(prepare_to_read(&strokes[..20]), prepare(&strokes[..20]));
+}
+
+#[test]
 fn reading_refuses_what_preparing_refuses() {
     assert_eq!(prepare_to_read(&[]), Err(Refused::NoInk));
     assert_eq!(prepare_to_read(&[vec![(f64::NAN, 1.0)]]), Err(Refused::BadPoint));

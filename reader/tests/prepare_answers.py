@@ -93,8 +93,8 @@ def edge_cases():
     add("no strokes", [])
     add("only empty strokes", [[], []])
 
-    # Crowded points. The limit is 3% of the size, and the size is 100 here.
-    for name, far in [("just nearer than the limit", 2.9999999), ("exactly at the limit", 3), ("just past the limit", 3.0000001)]:
+    # Crowded points. The limit is 2.9% of the size, and the size is 100 here.
+    for name, far in [("just nearer than the limit", 2.8999999), ("exactly at the limit", 2.9), ("just past the limit", 2.9000001)]:
         add(name, [[[0, 0], [far, 0], [50, 40], [100, 0]]])
     add("crowded near the end", [[[0, 0], [99, 1], [99.5, 0.5], [100, 0]], [[7, 9], [7, 10], [8, 9]], [[3, 3]]])
     add("drifting away slowly", [[[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [90, 100]]])
@@ -103,6 +103,11 @@ def edge_cases():
     for place in range(8):
         bar.append(shaky_circle(random.Random(place), place * 200, 0, 40, 60, 0))
     add("a long bar over digits", bar)
+    for name, digits in [("a long bar hides a line that is too long", 60), ("a long bar over a line that fits", 30)]:
+        strokes = [[[0, 60], [6000, 60]]]
+        for place in range(digits):
+            strokes.append(shaky_circle(random.Random(place), place * 100, 0, 40, 12, 0))
+        add(name, strokes)
     for count, left_out in [(4, "a quarter"), (5, "under a quarter")]:
         sizes = [[[0, 0], [1000, 0]]]
         for place in range(count - 1):
@@ -122,11 +127,11 @@ def edge_cases():
     add("a resting pen", [rested])
     for unit in [0.01, 1, 100]:
         line = []
-        for place in range(101):
+        for place in range(1001):
             line.append([place * unit, 0])
-        for place in range(1, 51):
-            line.append([100 * unit, place * unit])
-        add("steps of a third of the limit, in units of " + str(unit), [line])
+        for place in range(1, 101):
+            line.append([1000 * unit, place * unit])
+        add("29 steps are exactly the limit, in units of " + str(unit), [line])
 
     # A stroke 1 wide and 2 long wants exactly 25 steps of 0.08. Under 1e-9 of a step is forgiven.
     for name, extra in [("exactly 25 steps", 0), ("25 steps and a forgiven bit", 4e-11), ("just over 25 steps", 1.6e-10)]:
