@@ -159,7 +159,8 @@ mod tests {
     use crate::nibla::samples::{answers, floats, tiny_or_named};
     use crate::nibla::LineReader;
 
-    /// Rounding alone puts the real network up to 1.1e-4 away from PyTorch.
+    /// Rounding alone puts the real network up to 2.8e-4 away from PyTorch. That is after its
+    /// last layer, where the numbers are large. After the last norm it is 1e-5.
     const CLOSE: f32 = 5e-4;
 
     #[test]
