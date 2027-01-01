@@ -7,8 +7,9 @@ description = "Turns the strokes of a handwritten line into LaTeX, on an iPad or
 publish = false
 
 [lib]
-# cdylib is the browser build (WebAssembly), staticlib is linked into the iPad app.
-crate-type = ["rlib", "cdylib", "staticlib"]
+# cdylib is the browser build (WebAssembly). The iPad app gets the reader through core/swift,
+# because two Rust static libraries in one app can clash.
+crate-type = ["rlib", "cdylib"]
 
 [dependencies]
 libm = "0.2"
@@ -18,7 +19,7 @@ serde_json = "1"
 [profile.release]
 lto = true
 codegen-units = 1
-panic = "abort"
+panic = "abort" # Only for the browser. The app uses the settings of core/, where a panic can be caught.
 
 [profile.dev]
 opt-level = 2

@@ -1,5 +1,9 @@
-//! The door that Swift and JavaScript use. Both can call plain C functions, so one door
-//! serves the iPad and Chrome. Text goes in and out as UTF-8 JSON.
+//! The door that JavaScript uses. Text goes in and out as UTF-8 JSON. A bug in the reader
+//! ends this whole program, and Chrome then gets an error from the call.
+//!
+//! The iPad app must not come in here, because there the same bug would end the app and lose
+//! ink. It uses `LineReader` in `core/swift/src/lib.rs`, which turns a bug into an error. So
+//! only the browser build gives these functions their C names.
 //!
 //! JavaScript copies bytes into memory from `nibla_alloc`. Every buffer the caller gets
 //! has to be handed back with `nibla_free`.
@@ -37,14 +41,14 @@ struct Sent {
 }
 
 /// Memory for the caller to write into.
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn nibla_alloc(len: usize) -> *mut u8 {
     Buffer::new(vec![0; len]).data
 }
 
 /// # Safety
 /// `data` and `len` must come from this library, and must not be used afterwards.
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub unsafe extern "C" fn nibla_free(data: *mut u8, len: usize) {
     if !data.is_null() {
         drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(data, len)));
@@ -55,7 +59,7 @@ pub unsafe extern "C" fn nibla_free(data: *mut u8, len: usize) {
 ///
 /// # Safety
 /// `weights` must point to `len` readable bytes.
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub unsafe extern "C" fn nibla_reader_new(weights: *const u8, len: usize) -> *mut Model {
     if weights.is_null() {
         return std::ptr::null_mut();
@@ -68,7 +72,7 @@ pub unsafe extern "C" fn nibla_reader_new(weights: *const u8, len: usize) -> *mu
 
 /// # Safety
 /// `reader` must come from `nibla_reader_new`, and must not be used afterwards.
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub unsafe extern "C" fn nibla_reader_free(reader: *mut Model) {
     if !reader.is_null() {
         drop(Box::from_raw(reader));
@@ -81,7 +85,7 @@ pub unsafe extern "C" fn nibla_reader_free(reader: *mut Model) {
 /// # Safety
 /// `reader` must come from `nibla_reader_new`, `strokes` must point to `len` readable
 /// bytes, and `out` to a `Buffer`.
-#[no_mangle]
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub unsafe extern "C" fn nibla_read(reader: *const Model, strokes: *const u8, len: usize, out: *mut Buffer) {
     if out.is_null() {
         return;
