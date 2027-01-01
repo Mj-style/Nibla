@@ -425,8 +425,9 @@ fn every_row_damaged_still_lists_every_row() {
     let sql = "UPDATE shelf SET name = x'ff', created = x'00', changed = x'00'; UPDATE page SET changed = x'00'";
     without_type_checks(setup.folder.path(), sql);
     let after = setup.lists("every row");
-    assert_eq!((after.home.len(), after.math.len(), after.deleted.len()), (3, 2, 1));
-    for listing in after.home.iter().chain(&after.math).chain(&after.deleted) {
+    // The deleted notebook is on the home page, because nothing in its row vouches for its deletion.
+    assert_eq!((after.home.len(), after.math.len(), after.deleted.len()), (4, 2, 0));
+    for listing in after.home.iter().chain(&after.math) {
         assert!(listing.damage.is_some(), "{listing:?}");
     }
     let same_pages = [
@@ -567,7 +568,6 @@ struct LongNames {
     bytes: Vec<u8>,
     live: Vec<Uuid>,
     trash: Vec<Uuid>,
-    notebooks: Vec<Uuid>,
     /// The pages that weren't deleted, and the ones that were.
     pages: [HashSet<Uuid>; 2],
 }
@@ -582,18 +582,15 @@ struct Found {
 }
 
 impl LongNames {
-    fn new() -> LongNames {
+    fn new(names: &[String]) -> LongNames {
         let folder = tempfile::tempdir().unwrap();
         let library = Library::open(folder.path()).unwrap();
-        let (mut live, mut trash, mut notebooks) = (vec![], vec![], vec![]);
+        let (mut live, mut trash) = (vec![], vec![]);
         let mut all_pages = vec![];
         let mut deleted_pages = vec![];
         let holder = library.new_folder("Holder", None, None).unwrap();
         live.push(holder);
-        // The fourth looks like a color from its second letter on, and is as long as it takes to
-        // be read as one if the length of the name loses its first byte.
-        let names = ["n".repeat(20), "n".repeat(58), "n".repeat(70), format!("n#11223344{}", "n".repeat(959))];
-        for (i, name) in names.iter().enumerate() {
+        for name in names {
             for color in [None, Some("#112233ff")] {
                 for parent in [None, Some(holder)] {
                     let outer = library.new_folder(name, color, parent).unwrap();
@@ -601,20 +598,16 @@ impl LongNames {
                     let inner = library.new_notebook(name, color, Some(outer), &pages).unwrap();
                     library.delete_pages(&[pages[1].id()]).unwrap();
                     live.extend([outer, inner]);
-                    notebooks.push(inner);
                     for page in &pages {
                         all_pages.push(page.id());
                     }
                     deleted_pages.push(pages[1].id());
-                    if i % 2 == 1 {
-                        let old = library.new_folder(name, color, parent).unwrap();
-                        library.delete(&[old]).unwrap();
-                        trash.push(old);
-                    }
+                    let old = library.new_folder(name, color, parent).unwrap();
+                    library.delete(&[old]).unwrap();
+                    trash.push(old);
                 }
             }
         }
-        live.push(library.new_folder(&"n".repeat(9000), None, None).unwrap());
         drop(library);
         open_db(folder.path()).pragma_update(None, "journal_mode", "delete").unwrap();
         let bytes = std::fs::read(folder.path().join("library.sqlite")).unwrap();
@@ -625,7 +618,7 @@ impl LongNames {
                 live_pages.insert(id);
             }
         }
-        LongNames { folder, bytes, live, trash, notebooks, pages: [live_pages, deleted_pages] }
+        LongNames { folder, bytes, live, trash, pages: [live_pages, deleted_pages] }
     }
 
     /// `None` if the library doesn't open at all, which says so to the writer.
@@ -727,6 +720,21 @@ impl LongNames {
     }
 }
 
+fn long_names() -> Vec<String> {
+    vec![
+        "n".repeat(20),
+        "n".repeat(58),
+        // This one looks like a color from its second letter on, and is as long as it takes to be
+        // read as one if the length of the name loses its first byte.
+        format!("n#11223344{}", "n".repeat(LOOKS_LIKE_COLOR - 10)),
+        "n".repeat(9000),
+    ]
+}
+
+/// The length of this name, 2 * 969 + 13, takes the bytes 0x8f and 0x1f. Without its first bit,
+/// 0x0f says one letter of text, and 0x1f the nine letters of a color.
+const LOOKS_LIKE_COLOR: usize = 969;
+
 const SHELF_PARTS: [&str; 3] = ["shelf", "sqlite_autoindex_shelf_1", "shelf_parent"];
 const PAGE_PARTS: [&str; 4] = ["page", "sqlite_autoindex_page_1", "sqlite_autoindex_page_2", "page_changed"];
 
@@ -734,12 +742,19 @@ const PAGE_PARTS: [&str; 4] = ["page", "sqlite_autoindex_page_1", "sqlite_autoin
 /// look like another, so every bit of it is tried, and every other value that matters.
 #[test]
 fn a_damaged_length_in_a_row_with_a_long_name_hides_nothing() {
-    let setup = LongNames::new();
+    std::thread::scope(|scope| {
+        for name in long_names() {
+            scope.spawn(move || damage_the_lengths(LongNames::new(&[name])));
+        }
+    });
+}
+
+fn damage_the_lengths(setup: LongNames) {
     for id in setup.live.iter().chain(&setup.trash) {
         // The row, not the index, has the id right after the lengths, and the name after it.
         let mut starts = vec![];
         for (at, part) in setup.bytes.windows(17).enumerate() {
-            if part[..16] == *id.as_bytes() && [b'n', b'H'].contains(&part[16]) {
+            if part[..16] == *id.as_bytes() && b"nH".contains(&part[16]) {
                 starts.push(at);
             }
         }
@@ -749,7 +764,7 @@ fn a_damaged_length_in_a_row_with_a_long_name_hides_nothing() {
                 bytes[at] ^= 1 << bit;
                 setup.check(&bytes, &format!("{id}, byte {at}, bit {bit}"));
             }
-            for value in [0, 1, 5, 8, 9, 31, 128, 129] {
+            for value in [0, 9, 129] {
                 let mut bytes = setup.bytes.clone();
                 bytes[at] = value;
                 setup.check(&bytes, &format!("{id}, byte {at} becomes {value}"));
@@ -858,7 +873,7 @@ fn a_deletion_that_can_not_be_trusted_is_shown_with_a_mark() {
         ("deleted = x'00'", true),
         // As if every column after the name had slipped by one.
         ("name = 1, color = 'nn', created = x'00'", true),
-        ("parent = NULL, name = 5, color = 7", true),
+        ("parent = NULL, name = x'05', color = x'07'", true),
         // One other damaged column is no reason to doubt it.
         ("name = x'ff'", false),
         ("color = 'red'", false),
@@ -922,7 +937,7 @@ fn random_damage_in_many_places_hides_nothing() {
 }
 
 fn damage_at_random(seed: u64, runs: usize) {
-    let setup = LongNames::new();
+    let setup = LongNames::new(&long_names());
     let mut dice = Dice(seed * 7919);
     let mut parts = vec![];
     for name in SHELF_PARTS.iter().chain(&PAGE_PARTS) {

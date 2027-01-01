@@ -58,7 +58,14 @@ pub struct Listing {
     /// id that can't be read is replaced by one that only works for listing, until the damage is
     /// repaired.
     ///
-    /// `None` doesn't promise that all is well. A changed letter in a name can't be noticed.
+    /// A deleted folder or notebook whose deletion date can't be read or trusted is listed where it
+    /// was, not with the deleted ones, and this names the deletion date. Nothing else knows that it
+    /// was deleted, and showing it is safer than hiding a healthy one. Changes to it may be refused
+    /// with [`Error::Deleted`] until it is restored. In the same way, something whose folder is
+    /// unclear is also on the home page if it would only be in a deleted folder.
+    ///
+    /// `None` doesn't promise that all is well. A changed letter in a name can't be noticed. For a
+    /// notebook, damage to one of its pages is often only said in [`PageListing::damage`].
     pub damage: Option<String>,
 }
 
@@ -68,9 +75,10 @@ pub struct PageListing {
     pub id: Uuid,
     /// If this has changed, a saved thumbnail is out of date.
     pub changed: u64,
-    /// Says what is wrong if the page's own row is damaged. It is still listed, in its place as
-    /// far as that can be told. A date that can't be read is 0. If no id can be read, it has one
-    /// that doesn't open.
+    /// Says what is wrong if the page's own row is damaged, or what an index says about the page.
+    /// It is still listed, in its place as far as that can be told. A date that can't be read is
+    /// 0. If no id can be read, it has one that doesn't open. If it's unclear whether the page was
+    /// deleted, it's listed with the others, not with the deleted ones.
     ///
     /// `None` doesn't promise that the whole page is fine, because listing doesn't read the ink.
     /// [`Page::damage`] tells that once the page is open.
@@ -86,6 +94,9 @@ impl Library {
     }
 
     /// One folder or notebook, even if it has been deleted.
+    ///
+    /// This reads every folder and notebook, as [`Library::contents`] does, so it takes longer in
+    /// a big library (16 ms with 10,000 notebooks on a laptop). Don't call it for each one in turn.
     pub fn listing(&self, id: Uuid) -> Result<Listing> {
         self.store().listing(id)
     }
@@ -478,20 +489,37 @@ struct IndexPlan {
     name: &'static str,
     /// Its columns, in its own order. Unused ones are NULL.
     keys: [&'static str; 3],
-    /// Where its first column is in the row.
-    column: usize,
+    /// Where those columns are in the row.
+    columns: &'static [usize],
+}
+
+impl IndexPlan {
+    /// How many of its columns say the same in this line and this row.
+    fn count_same(&self, line: &Stored<3>, row: &Stored<8>) -> usize {
+        let mut count = 0;
+        for (i, column) in self.columns.iter().enumerate() {
+            if line.cell(i).is_some() && line.cell(i) == row.cell(*column) {
+                count += 1;
+            }
+        }
+        count
+    }
+
+    fn is_same(&self, line: &Stored<3>, row: &Stored<8>) -> bool {
+        self.count_same(line, row) == self.columns.len()
+    }
 }
 
 /// The first one is always the index on ids.
 const SHELF_INDEXES: [IndexPlan; 2] = [
-    IndexPlan { name: "sqlite_autoindex_shelf_1", keys: ["id", "NULL", "NULL"], column: 0 },
-    IndexPlan { name: "shelf_parent", keys: ["parent", "NULL", "NULL"], column: 4 },
+    IndexPlan { name: "sqlite_autoindex_shelf_1", keys: ["id", "NULL", "NULL"], columns: &[0] },
+    IndexPlan { name: "shelf_parent", keys: ["parent", "NULL", "NULL"], columns: &[4] },
 ];
 
 const PAGE_INDEXES: [IndexPlan; 3] = [
-    IndexPlan { name: "sqlite_autoindex_page_1", keys: ["id", "NULL", "NULL"], column: 0 },
-    IndexPlan { name: "sqlite_autoindex_page_2", keys: ["notebook", "place", "NULL"], column: 1 },
-    IndexPlan { name: "page_changed", keys: ["notebook", "deleted", "changed"], column: 1 },
+    IndexPlan { name: "sqlite_autoindex_page_1", keys: ["id", "NULL", "NULL"], columns: &[0] },
+    IndexPlan { name: "sqlite_autoindex_page_2", keys: ["notebook", "place", "NULL"], columns: &[1, 2] },
+    IndexPlan { name: "page_changed", keys: ["notebook", "deleted", "changed"], columns: &[1, 3, 5] },
 ];
 
 /// One row of a table, or of an index.
@@ -511,6 +539,7 @@ impl<const N: usize> Stored<N> {
 
 /// A whole table with its indexes.
 struct Copies {
+    plans: &'static [IndexPlan],
     rows: Vec<Stored<8>>,
     /// Each is sorted by row number.
     indexes: Vec<Vec<Stored<3>>>,
@@ -683,15 +712,18 @@ fn lines_of(index: &[Stored<3>], num: i64) -> &[Stored<3>] {
 }
 
 impl Copies {
-    fn read(db: &Connection, table: &str, columns: [&str; 8], plans: &[IndexPlan]) -> Result<Copies> {
+    fn read(db: &Connection, table: &str, columns: [&str; 8], plans: &'static [IndexPlan]) -> Result<Copies> {
         let rows = read_table(db, table, columns)?;
         let mut indexes = vec![];
         for plan in plans {
             indexes.push(read_index(db, table, plan)?);
         }
-        let mut copies = Copies { rows, indexes };
-        if !copies.have_same_rows() {
-            copies.match_rows(db, table, columns, plans)?;
+        let mut copies = Copies { plans, rows, indexes };
+        if copies.have_same_rows() {
+            // Two lines can still have changed places.
+            copies.drop_strays();
+        } else {
+            copies.match_rows(db, table, columns)?;
         }
         Ok(copies)
     }
@@ -710,7 +742,7 @@ impl Copies {
 
     /// Makes a row for everything that only an index knows, after finding out which of those are
     /// only a damaged number of a row that is there.
-    fn match_rows(&mut self, db: &Connection, table: &str, columns: [&str; 8], plans: &[IndexPlan]) -> Result<()> {
+    fn match_rows(&mut self, db: &Connection, table: &str, columns: [&str; 8]) -> Result<()> {
         // A damaged block can list the same row twice.
         let mut same: HashMap<i64, Vec<Cell>> = HashMap::new();
         let mut counts: HashMap<i64, usize> = HashMap::new();
@@ -764,12 +796,15 @@ impl Copies {
             self.rows[i].num = num;
         }
 
-        // If the number in one index is damaged, a row is missing there that has the same key.
-        for (i, plan) in plans.iter().enumerate() {
+        self.drop_strays();
+
+        // If more than the number is damaged in a line, the first column still says which row it
+        // may be about: one that is missing in that index.
+        for (i, plan) in self.plans.iter().enumerate() {
             let mut missing: Vec<Option<&Value>> = vec![];
             for row in &self.rows {
                 if lines_of(&self.indexes[i], row.num).is_empty() {
-                    missing.push(row.cell(plan.column));
+                    missing.push(row.cell(plan.columns[0]));
                 }
             }
             let mut wrong = HashSet::new();
@@ -793,11 +828,75 @@ impl Copies {
         Ok(())
     }
 
+    /// Takes out every line that has the number of one row, but says exactly what another row
+    /// says that has no line of its own. It is about that other row, and its number is damaged.
+    /// Left in, it would say wrong things about the row whose number it has.
+    fn drop_strays(&mut self) {
+        for (i, plan) in self.plans.iter().enumerate() {
+            let index = &self.indexes[i];
+            let mut is_used = vec![false; index.len()];
+            let mut without_line = vec![];
+            for row in &self.rows {
+                let start = index.partition_point(|line| line.num < row.num);
+                let mut own = None;
+                for (j, line) in lines_of(index, row.num).iter().enumerate() {
+                    if own.is_none() && !is_used[start + j] && plan.is_same(line, row) {
+                        own = Some(start + j);
+                    }
+                }
+                match own {
+                    Some(at) => is_used[at] = true,
+                    None => without_line.push(row),
+                }
+            }
+            if without_line.is_empty() {
+                continue;
+            }
+
+            // By what they say, so that a badly damaged index doesn't take forever.
+            let mut unused: HashMap<String, Vec<usize>> = HashMap::new();
+            for (at, line) in index.iter().enumerate() {
+                if !is_used[at] {
+                    let mut key = vec![];
+                    for j in 0..plan.columns.len() {
+                        key.push(line.cell(j));
+                    }
+                    unused.entry(format!("{key:?}")).or_default().push(at);
+                }
+            }
+            let mut strays = HashSet::new();
+            for row in without_line {
+                let mut key = vec![];
+                for column in plan.columns {
+                    key.push(row.cell(*column));
+                }
+                // What can't be read proves nothing.
+                if key.contains(&None) {
+                    continue;
+                }
+                if let Some(at) = unused.get_mut(&format!("{key:?}")).and_then(|lines| lines.pop()) {
+                    strays.insert(at);
+                }
+            }
+            let mut at = 0;
+            self.indexes[i].retain(|_| {
+                at += 1;
+                !strays.contains(&(at - 1))
+            });
+        }
+    }
+
     /// What an index says about a row. If it has more than one line for it, the one that agrees
-    /// with the row counts.
-    fn line(&self, index: usize, row: &Stored<8>, column: usize) -> Option<&Stored<3>> {
-        let lines = lines_of(&self.indexes[index], row.num);
-        lines.iter().find(|line| line.cell(0) == row.cell(column)).or(lines.first())
+    /// with the row in the most columns counts.
+    fn line(&self, index: usize, row: &Stored<8>) -> Option<&Stored<3>> {
+        let mut best: Option<(usize, &Stored<3>)> = None;
+        for line in lines_of(&self.indexes[index], row.num) {
+            let count = self.plans[index].count_same(line, row);
+            if best.is_none_or(|(most, _)| count > most) {
+                best = Some((count, line));
+            }
+        }
+        best.map(|(_, line)| line)
     }
 }
 
@@ -830,11 +929,16 @@ fn time_in(cell: Option<&Value>) -> Option<u64> {
     number_in(cell).and_then(|time| u64::try_from(time).ok()).filter(|time| *time <= LARGEST_NUMBER)
 }
 
+/// The smallest date of a deletion, in milliseconds since 1970. SQLite stores a 0 or a 1 inside the
+/// byte that says what a column holds, and "nothing" too, so damage to that one byte can turn
+/// "not deleted" into either. No clock gives those.
+const FIRST_DELETION: u64 = 2;
+
 /// When something was deleted, with `Some(None)` if it wasn't, and `None` if that can't be read.
 fn deletion_in(cell: Option<&Value>) -> Option<Option<u64>> {
     match cell {
         Some(Value::Null) => Some(None),
-        other => time_in(other).filter(|time| *time > 0).map(Some),
+        other => time_in(other).filter(|time| *time >= FIRST_DELETION).map(Some),
     }
 }
 
@@ -887,10 +991,16 @@ struct Shelves<'a> {
 impl<'a> Shelves<'a> {
     fn read(db: &'a Connection) -> Result<Shelves<'a>> {
         let mut shelves = Shelves { db, all: read_shelves(db)?, by_num: HashMap::new(), pages: OnceCell::new() };
+        // If two have the same number, the one that can hold something and show it counts.
+        let can_show = |shelf: &Shelf| shelf.kind == Kind::Folder && shelf.deleted.is_none();
         for (i, shelf) in shelves.all.iter().enumerate() {
-            shelves.by_num.entry(shelf.num).or_insert(i);
+            let known = shelves.by_num.entry(shelf.num).or_insert(i);
+            if can_show(shelf) && !can_show(&shelves.all[*known]) {
+                *known = i;
+            }
         }
         shelves.check_places();
+        shelves.show_unclear();
         Ok(shelves)
     }
 
@@ -965,6 +1075,17 @@ impl<'a> Shelves<'a> {
         }
     }
 
+    /// A deleted folder hides what is in it. If it's unclear that something is in there, it goes to
+    /// the home page too, because it may be healthy and in no other list.
+    fn show_unclear(&mut self) {
+        for i in 0..self.all.len() {
+            let shelf = &self.all[i];
+            if shelf.deleted.is_none() && shelf.wrong.contains(&"folder") && self.hidden_by(shelf).is_some() {
+                self.all[i].places.push(None);
+            }
+        }
+    }
+
     fn find(&self, id: Uuid) -> Result<&Shelf> {
         if let Some(shelf) = self.all.iter().find(|shelf| shelf.id == id) {
             return Ok(shelf);
@@ -983,9 +1104,18 @@ impl<'a> Shelves<'a> {
         if folder.kind != Kind::Folder {
             return Err(Error::WrongKind(id));
         }
+        match self.hidden_by(folder) {
+            Some(id) => Err(Error::Deleted(id)),
+            None => Ok(folder.num),
+        }
+    }
+
+    /// The id of what hides this: itself or a folder around it, if that is deleted. `None` if there
+    /// is a way to the home page.
+    fn hidden_by(&self, shelf: &Shelf) -> Option<Uuid> {
         let mut deleted = None;
         let mut seen = HashSet::new();
-        let mut next = vec![folder];
+        let mut next = vec![shelf];
         while let Some(shelf) = next.pop() {
             if shelf.deleted.is_some() {
                 deleted = deleted.or(Some(shelf.id));
@@ -995,16 +1125,12 @@ impl<'a> Shelves<'a> {
                 continue;
             }
             for place in &shelf.places {
-                match place {
-                    Some(num) => next.extend(self.get(*num)),
-                    None => return Ok(folder.num),
-                }
+                // No number means the home page, so it isn't hidden.
+                let num = (*place)?;
+                next.extend(self.get(num));
             }
         }
-        match deleted {
-            Some(id) => Err(Error::Deleted(id)),
-            None => Ok(folder.num),
-        }
+        deleted
     }
 
     fn listing(&self, shelf: &Shelf, place: Option<i64>) -> Result<Listing> {
@@ -1069,9 +1195,9 @@ impl Shelf {
 fn read_shelves(db: &Connection) -> Result<Vec<Shelf>> {
     let copies = Copies::read(db, "shelf", SHELF, &SHELF_INDEXES)?;
     // What the row says, then what the index says.
-    let ids_of = |row: &Stored<8>| [id_in(row.cell(0)), id_in(copies.line(0, row, 0).and_then(|line| line.cell(0)))];
+    let ids_of = |row: &Stored<8>| [id_in(row.cell(0)), id_in(copies.line(0, row).and_then(|line| line.cell(0)))];
     let places_of =
-        |row: &Stored<8>| [place_in(row.cell(4)), place_in(copies.line(1, row, 4).and_then(|line| line.cell(0)))];
+        |row: &Stored<8>| [place_in(row.cell(4)), place_in(copies.line(1, row).and_then(|line| line.cell(0)))];
 
     // How many shelves have an id in any copy, and in both.
     let mut claims: HashMap<Uuid, (usize, usize)> = HashMap::new();
@@ -1168,7 +1294,15 @@ fn read_shelves(db: &Connection) -> Result<Vec<Shelf>> {
         if created.is_none() || changed.is_none() {
             wrong.push("date");
         }
-        let deleted = deletion_in(row.cell(7));
+        // No other copy has the deletion date, so the rest of the row has to vouch for it. If the
+        // length of a long name is damaged, every later column shows the one before it, and the
+        // date of a change looks like that of a deletion. Then the folder holds the color, and the
+        // creation date holds the folder, so at least one of these two can't be right.
+        let has_slipped = created.is_none() || one.is_none() || (one == Some(None) && matches!(other, Some(Some(_))));
+        let mut deleted = deletion_in(row.cell(7));
+        if matches!(deleted, Some(Some(_))) && (has_slipped || wrong.len() > 1) {
+            deleted = None;
+        }
         if deleted.is_none() {
             wrong.push("deletion date");
         }
@@ -1219,11 +1353,11 @@ fn find_healthy_notebook(db: &Connection, id: Uuid) -> Result<Option<i64>> {
 /// if the two indexes that know this don't agree, or hold something that can't be right.
 fn count_pages(db: &Connection, num: i64) -> Result<Option<(u64, u64)>> {
     let sql = "SELECT count(*), min(changed), max(changed),
-            (SELECT count(*) FROM page INDEXED BY page_changed WHERE notebook = ?1 AND deleted BETWEEN 1 AND ?2),
+            (SELECT count(*) FROM page INDEXED BY page_changed WHERE notebook = ?1 AND deleted BETWEEN ?3 AND ?2),
             (SELECT count(*) FROM page INDEXED BY sqlite_autoindex_page_2 WHERE notebook = ?1)
         FROM page INDEXED BY page_changed WHERE notebook = ?1 AND deleted IS NULL";
     let read = db.prepare_cached(sql).and_then(|mut find| {
-        find.query_row(params![num, LARGEST_NUMBER as i64], |row| {
+        find.query_row(params![num, LARGEST_NUMBER as i64, FIRST_DELETION as i64], |row| {
             let (count, deleted, all): (i64, i64, i64) = (row.get(0)?, row.get(3)?, row.get(4)?);
             let (oldest, newest) = (time_in(read_cell(row, 1)?.as_ref()), time_in(read_cell(row, 2)?.as_ref()));
             let are_dates_fine = count == 0 || (oldest.is_some() && newest.is_some());
@@ -1241,7 +1375,7 @@ fn healthy_pages(db: &Connection, num: i64, deleted: bool) -> Result<Option<Vec<
             typeof(p.id) = 'blob' AND length(p.id) = 16 AND p.notebook IS ?1 AND p.place IS i.place
             AND typeof(p.version) = 'integer' AND p.version > 0 AND typeof(p.head) = 'text'
             AND typeof(p.changed) = 'integer' AND p.changed BETWEEN 0 AND ?2
-            AND (p.deleted IS NULL OR (typeof(p.deleted) = 'integer' AND p.deleted BETWEEN 1 AND ?2))
+            AND (p.deleted IS NULL OR (typeof(p.deleted) = 'integer' AND p.deleted BETWEEN ?3 AND ?2))
             AND (SELECT count(*) = 1 AND max(x.num) = p.num
                 FROM page x INDEXED BY sqlite_autoindex_page_1 WHERE x.id BETWEEN p.id AND p.id)
             AND EXISTS (SELECT 1 FROM page x INDEXED BY page_changed
@@ -1252,7 +1386,7 @@ fn healthy_pages(db: &Connection, num: i64, deleted: bool) -> Result<Option<Vec<
         let mut pages = vec![];
         let (mut count, mut last_place) = (0, 0);
         let mut find = db.prepare_cached(sql)?;
-        let mut rows = find.query(params![num, LARGEST_NUMBER as i64])?;
+        let mut rows = find.query(params![num, LARGEST_NUMBER as i64, FIRST_DELETION as i64])?;
         while let Some(row) = rows.next()? {
             let place = number_in(read_cell(row, 3)?.as_ref()).unwrap_or(0);
             // No place is 0 or less, and no two are equal.
@@ -1285,7 +1419,7 @@ struct KnownPage {
 /// notebooks. That is slow in a big library, so it's only for a damaged one.
 fn read_every_page(db: &Connection) -> Result<HashMap<i64, Vec<KnownPage>>> {
     let copies = Copies::read(db, "page", PAGE, &PAGE_INDEXES)?;
-    let ids_of = |row: &Stored<8>| [id_in(row.cell(0)), id_in(copies.line(0, row, 0).and_then(|line| line.cell(0)))];
+    let ids_of = |row: &Stored<8>| [id_in(row.cell(0)), id_in(copies.line(0, row).and_then(|line| line.cell(0)))];
     let mut counts: HashMap<Uuid, usize> = HashMap::new();
     for row in &copies.rows {
         let [one, other] = ids_of(row);
@@ -1299,8 +1433,8 @@ fn read_every_page(db: &Connection) -> Result<HashMap<i64, Vec<KnownPage>>> {
     let mut notebooks: HashMap<i64, Vec<KnownPage>> = HashMap::new();
     for row in &copies.rows {
         let mut wrong = vec![];
-        let by_place = copies.line(1, row, 1);
-        let by_date = copies.line(2, row, 1);
+        let by_place = copies.line(1, row);
+        let by_date = copies.line(2, row);
 
         let [one, other] = ids_of(row);
         let is_taken = one.is_some_and(|id| counts.get(&id).is_some_and(|count| *count > 1));
@@ -1346,9 +1480,28 @@ fn read_every_page(db: &Connection) -> Result<HashMap<i64, Vec<KnownPage>>> {
             wrong.push("place");
         }
 
-        // If it's unclear whether it was deleted, it's better to show it.
+        // If it's unclear whether it was deleted, it's better to show it. One copy alone is only
+        // believed if everything else in it is right.
         let deletions = [deletion_in(key(by_date, 1).as_ref()), deletion_in(row.cell(3))];
-        let is_deleted = !deletions.contains(&Some(None)) && deletions.iter().any(|deletion| deletion.is_some());
+        let is_row_fine = one.is_some()
+            && one == other
+            && votes[2].is_some()
+            && votes[2] == votes[0]
+            && places[0].is_some()
+            && places[0] == places[1]
+            && time_in(row.cell(5)).is_some()
+            && number_in(row.cell(4)).is_some_and(|version| version > 0)
+            && row.cell(6) == Some(&Value::Text("text".into()));
+        let is_line_fine = votes[1].is_some()
+            && (votes[1] == votes[0] || votes[1] == votes[2])
+            && time_in(key(by_date, 2).as_ref()).is_some()
+            && lines_of(&copies.indexes[2], row.num).len() == 1;
+        let is_deleted = match deletions {
+            [Some(Some(_)), Some(Some(_))] => true,
+            [None, Some(Some(_))] => is_row_fine,
+            [Some(Some(_)), None] => is_line_fine,
+            _ => false,
+        };
         if deletions[0].is_none() || deletions[0] != deletions[1] {
             wrong.push("deletion date");
         }
