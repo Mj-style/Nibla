@@ -25,7 +25,8 @@ A full page takes 370 KB on the disk, or 754 KB as plain JSON. Compressing whole
 ## Consequences
 
 - Nobody needs Nibla to read their notes only once they are exported, because the database itself is compressed. Backup (version 15) should write the shared JSON and the `files` folder, because a page holds only its file's fingerprint.
-- Each row carries a checksum, so damaged ink gives an error and never opens as different ink.
+- Each entry carries a checksum, so damaged ink is reported and never opens as different ink.
+- A page that is known to be damaged opens with what can be read, and is never written to. Its edits are handed back to the app. We tried twice to write around the damage, and each time a review found ways to lose good ink: SQLite trusts its own blocks, so one wrong number can make it write over other strokes. Pages share blocks, so this lowers the risk for the pages beside it but doesn't remove it. Repairing means copying what can be read into a new file, which is a later task.
 - PDFs and images are separate files in a `files` folder beside the database, named by fingerprint. A 32 MB PDF in the database would make every backup and tidy-up of it slower, and the iPad draws a PDF from a file on disk.
 - A file is copied under a temporary name, then renamed once all of it is on the disk. So a crash can leave a stray copy, but never half a file under its real name.
 - 100,000 completely full pages would need about 37 GB. If real libraries get too big, pages that haven't been touched for a while can be compressed whole.

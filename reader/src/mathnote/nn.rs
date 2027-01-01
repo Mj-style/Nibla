@@ -1,5 +1,7 @@
 //! The few neural-network building blocks MathNote's three models use.
 
+use std::borrow::Borrow;
+
 use super::weights::{Tensor, Weights};
 
 type Load<T> = Result<T, String>;
@@ -41,7 +43,8 @@ pub fn dot(a: &[f32], b: &[f32]) -> f32 {
     sums.iter().sum::<f32>() + rest
 }
 
-fn gelu(x: f32) -> f32 {
+/// The exact GELU, a smooth bend. Not the tanh shortcut.
+pub fn gelu(x: f32) -> f32 {
     0.5 * x * (1.0 + libm::erff(x * std::f32::consts::FRAC_1_SQRT_2))
 }
 
@@ -164,58 +167,84 @@ impl LayerNorm {
     }
 }
 
-/// One transformer layer. `bias(head, i, j)` adds what is known about the pair of
-/// symbols (i, j) to how much i pays attention to j.
-pub struct AttentionLayer {
+/// What one place shows to the places that look at it.
+pub struct Seen {
+    /// Compared with what the other place asks for, to decide how much attention this gets.
+    key: Vec<f32>,
+    /// What is handed over.
+    value: Vec<f32>,
+}
+
+/// Lets one place gather what it needs from others. It asks a question, and every other
+/// place counts as much as its key fits that question. Each head asks its own question.
+pub struct Attention {
     q: Linear,
     k: Linear,
     v: Linear,
     o: Linear,
+    heads: usize,
+}
+
+impl Attention {
+    pub fn load(w: &mut Weights, name: &str, size: usize, heads: usize) -> Load<Self> {
+        let mut linear = |part: &str| Linear::load(w, &format!("{name}.{part}"), size, size);
+        Ok(Self { q: linear("W_q")?, k: linear("W_k")?, v: linear("W_v")?, o: linear("W_o")?, heads })
+    }
+
+    pub fn show(&self, x: &[f32]) -> Seen {
+        Seen { key: self.k.apply(x), value: self.v.apply(x) }
+    }
+
+    /// `bias(head, j)` adds what is already known about place j to the attention it gets.
+    pub fn look<S: Borrow<Seen>>(&self, x: &[f32], seen: &[S], bias: impl Fn(usize, usize) -> f32) -> Vec<f32> {
+        let question = self.q.apply(x);
+        let size = question.len();
+        let part = size / self.heads;
+        let root = (part as f32).sqrt();
+        let mut out = vec![0.0; size];
+        for head in 0..self.heads {
+            let span = head * part..(head + 1) * part;
+            let mut attention = Vec::with_capacity(seen.len());
+            for (j, other) in seen.iter().enumerate() {
+                let fit = dot(&question[span.clone()], &other.borrow().key[span.clone()]);
+                attention.push(fit / root + bias(head, j));
+            }
+            softmax(&mut attention);
+            for (a, other) in attention.iter().zip(seen) {
+                for (o, x) in out[span.clone()].iter_mut().zip(&other.borrow().value[span.clone()]) {
+                    *o += a * x;
+                }
+            }
+        }
+        self.o.apply(&out)
+    }
+}
+
+/// One transformer layer. `bias(head, i, j)` adds what is known about the pair of
+/// symbols (i, j) to how much i pays attention to j.
+pub struct AttentionLayer {
+    attention: Attention,
     norm1: LayerNorm,
     norm2: LayerNorm,
     ff: Mlp,
-    heads: usize,
 }
 
 impl AttentionLayer {
     pub fn load(w: &mut Weights, name: &str, size: usize, heads: usize, hidden: usize) -> Load<Self> {
-        let mut linear = |part: &str| Linear::load(w, &format!("{name}.{part}"), size, size);
-        let (q, k, v, o) = (linear("W_q")?, linear("W_k")?, linear("W_v")?, linear("W_o")?);
         Ok(Self {
-            q,
-            k,
-            v,
-            o,
+            attention: Attention::load(w, name, size, heads)?,
             norm1: LayerNorm::load(w, &format!("{name}.norm1"), size)?,
             norm2: LayerNorm::load(w, &format!("{name}.norm2"), size)?,
             ff: Mlp::load(w, &format!("{name}.ff"), size, hidden, size)?,
-            heads,
         })
     }
 
     pub fn apply(&self, xs: &mut [Vec<f32>], bias: impl Fn(usize, usize, usize) -> f32) {
-        let n = xs.len();
         let normed: Vec<_> = xs.iter().map(|x| self.norm1.apply(x)).collect();
-        let q: Vec<_> = normed.iter().map(|x| self.q.apply(x)).collect();
-        let k: Vec<_> = normed.iter().map(|x| self.k.apply(x)).collect();
-        let v: Vec<_> = normed.iter().map(|x| self.v.apply(x)).collect();
-        let size = q[0].len();
-        let part = size / self.heads;
-        let root = (part as f32).sqrt();
-        for i in 0..n {
-            let mut out = vec![0.0; size];
-            for head in 0..self.heads {
-                let span = head * part..(head + 1) * part;
-                let mut attention: Vec<f32> =
-                    (0..n).map(|j| dot(&q[i][span.clone()], &k[j][span.clone()]) / root + bias(head, i, j)).collect();
-                softmax(&mut attention);
-                for (a, value) in attention.iter().zip(&v) {
-                    for (o, x) in out[span.clone()].iter_mut().zip(&value[span.clone()]) {
-                        *o += a * x;
-                    }
-                }
-            }
-            for (x, d) in xs[i].iter_mut().zip(self.o.apply(&out)) {
+        let seen: Vec<_> = normed.iter().map(|x| self.attention.show(x)).collect();
+        for (i, x) in xs.iter_mut().enumerate() {
+            let change = self.attention.look(&normed[i], &seen, |head, j| bias(head, i, j));
+            for (x, d) in x.iter_mut().zip(change) {
                 *x += d;
             }
         }

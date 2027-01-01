@@ -5,6 +5,7 @@
 
 pub mod ffi;
 pub mod mathnote;
+pub mod nibla;
 pub mod page;
 pub mod score;
 
