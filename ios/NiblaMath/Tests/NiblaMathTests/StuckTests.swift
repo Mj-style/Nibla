@@ -48,18 +48,17 @@ final class StuckTests: XCTestCase {
     }
 
     func testAnAnswerThatComesTooLateIsNeverGivenToTheNextCall() async throws {
-        let engine = badEngine()
+        let engine = badEngine(timeLimit: .seconds(1))
+        _ = try await engine.answer(["count"])
+        // This one would say "busy 2", half a second after the engine gives up on it.
         await assertThrows(.tookTooLong) {
             try await engine.answer(["busy", "1500"])
         }
-        // A new context, so the count starts again.
-        for expected in ["1", "2"] {
-            let count = try await engine.answer(["count"])
-            XCTAssertEqual(count, expected)
-        }
-        try await Task.sleep(for: .seconds(2))
+        // That is in the middle of this call, which is the first one in a new context.
+        let answer = try await engine.answer(["busy", "800"])
+        XCTAssertEqual(answer, "busy 1")
         let count = try await engine.answer(["count"])
-        XCTAssertEqual(count, "3")
+        XCTAssertEqual(count, "2")
     }
 
     func testCallsThatWaitedBehindAStuckOneStillGetAnswers() async throws {
