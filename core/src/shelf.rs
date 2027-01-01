@@ -40,14 +40,30 @@ pub struct Listing {
     pub deleted: Option<u64>,
     /// How many pages it holds, without deleted ones. 0 for a folder.
     pub pages: u64,
+    /// Says what is wrong if the disk damaged something shown here. It is still listed, so that
+    /// nobody thinks it has vanished, and what it holds can still be opened.
+    ///
+    /// Then a name that can't be read is empty, and a date that can't be read is 0. If its two
+    /// records of which folder it's in don't agree, it's listed in both. An id that can't be read
+    /// is replaced by one that only works for reading what is inside, until the damage is repaired.
+    ///
+    /// `None` doesn't promise that all is well. A changed letter in a name can't be noticed.
+    pub damage: Option<String>,
 }
 
 /// One page in a notebook's list of pages.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PageListing {
     pub id: Uuid,
     /// If this has changed, a saved thumbnail is out of date.
     pub changed: u64,
+    /// Says what is wrong if the page's own row is damaged. It is still listed, in its place as
+    /// far as that can be told, and a date that can't be read is 0. If no id can be read, it has
+    /// one that doesn't open.
+    ///
+    /// `None` doesn't promise that the whole page is fine, because listing doesn't read the ink.
+    /// [`Page::damage`] tells that once the page is open.
+    pub damage: Option<String>,
 }
 
 /// Everything here is on the disk when it returns, or nothing has changed.
@@ -157,6 +173,7 @@ fn read_listing(row: &Row) -> rusqlite::Result<Listing> {
         deleted: row.get::<_, Option<i64>>(6)?.map(|time| time as u64),
         changed: time(7)?,
         pages: time(8)?,
+        damage: None,
     })
 }
 
@@ -281,7 +298,7 @@ impl Store {
         let mut rows = tx.prepare_cached(
             "SELECT id, changed FROM page WHERE notebook = ?1 AND (deleted IS NOT NULL) = ?2 ORDER BY place",
         )?;
-        let read = |row: &Row| Ok(PageListing { id: row.get(0)?, changed: row.get::<_, i64>(1)? as u64 });
+        let read = |row: &Row| Ok(PageListing { id: row.get(0)?, changed: row.get::<_, i64>(1)? as u64, damage: None });
         Ok(rows.query_map(params![notebook, deleted], read)?.collect::<rusqlite::Result<_>>()?)
     }
 
