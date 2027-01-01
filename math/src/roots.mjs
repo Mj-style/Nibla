@@ -203,7 +203,7 @@ function keptApart(parts, bottoms, letter) {
 
 /**
  * Refuses, unless it can show that the condition "value is not 0" is needed. It is needed if the
- * equation has more solutions than the answer gives (`count`) once the value is 0.
+ * answer, which has `count` solutions, is wrong once the value is 0.
  *
  * x^2+a^2 = 0 has no solution while a isn't 0. With a = 0 it has x = 0, so the condition is needed.
  * But if x is also on the bottom, x = 0 isn't allowed, and there is no solution with a = 0 either.
@@ -231,7 +231,7 @@ function checkNeeded(value, parts, bottoms, count) {
       throw new Problem('unsupported', 'telling whether a condition is needed');
     }
     for (const place of places) {
-      if (!hasMoreSolutions(parts, bottoms, place, count)) {
+      if (!isWrongAt(parts, bottoms, place, count)) {
         throw new Problem('unsupported', 'telling whether a condition is needed');
       }
       isShown = true;
@@ -284,8 +284,11 @@ function zerosFor(value, name, others, numbers) {
   return [];
 }
 
-/** Whether parts = 0, with these numbers in it, has more than `count` solutions that no bottom forbids. */
-function hasMoreSolutions(parts, bottoms, numbers, count) {
+/**
+ * Whether parts = 0, with these numbers in it, can't have the `count` solutions of the answer. That
+ * is so if it has more, or none at all. Just fewer is no proof, because x=a and x=-a can be the same.
+ */
+function isWrongAt(parts, bottoms, numbers, count) {
   const putIn = (values) => {
     const left = [];
     for (const value of values) {
@@ -302,7 +305,7 @@ function hasMoreSolutions(parts, bottoms, numbers, count) {
   }
   // A bottom that is 0 for every x allows no solution at all.
   if (bottomsLeft.some((bottom) => !bottom.length)) {
-    return false;
+    return count > 0;
   }
   const top = putIn(parts);
   if (!top.length) {
@@ -312,7 +315,10 @@ function hasMoreSolutions(parts, bottoms, numbers, count) {
     const allowed = withoutShared(top, bottomsLeft);
     return solvePolynomial(joinParts(allowed, standIn).top, standIn, nothing, nothing);
   });
-  return solutions !== null && solutions.length > count;
+  if (!solutions) {
+    return false;
+  }
+  return solutions.length > count || (solutions.length === 0 && count > 0);
 }
 
 /** The value with numbers in place of its letters. */

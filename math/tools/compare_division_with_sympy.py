@@ -118,8 +118,25 @@ def factor(kind):
     return linear(kind)
 
 
+def squares():
+    """A sum of squares on the top, which is 0 only where several things are 0 at once."""
+    front = constant("1", 1)
+    if random.random() < 0.4:
+        front = power(small("letters"), 2)
+    top = add(times(front, power(variable("x"), 2)), power(small("letters"), 2))
+    if random.random() < 0.5:
+        top = add(top, power(small("letters"), 2))
+    if random.random() < 0.3:
+        top = times(factor("letters"), top)
+    if random.random() < 0.2:
+        top = times(add(power(variable("a"), 2), power(variable("b"), 2)), top)
+    return with_right(fraction(top, factor("letters")), constant("0", 0))
+
+
 def equation(kind):
     """An equation as (LaTeX, a function for left minus right)."""
+    if kind == "squares":
+        return squares()
     shape = random.choice(["product", "product", "product", "sum", "nested", "matrix"])
     if shape == "matrix":
         entries = [linear(kind), small(kind), small(kind), linear(kind)]
@@ -267,7 +284,7 @@ def places(conditions):
     """Numbers for a and b: a few at random, and some where a condition doesn't hold."""
     chosen = random.sample(list(product(VALUES, VALUES)), 8)
     for expression, _ in conditions:
-        chosen.extend(where_zero(expression, random.sample(VALUES, 3)))
+        chosen.extend(where_zero(expression, [sp.Integer(0), *random.sample(VALUES, 3)]))
     return chosen
 
 
@@ -324,7 +341,7 @@ def main():
     random.seed(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
     problems = []
     for i in range(count):
-        kind = ["numbers", "letters", "letters", "roots"][i % 4]
+        kind = ["numbers", "letters", "squares", "roots"][i % 4]
         problems.append((kind, *equation(kind)))
     sent = "\n".join(json.dumps({"asked": "solve", "lines": [latex], "variable": "x"}) for _, latex, _ in problems)
     script = Path(__file__).with_name("answer-lines.mjs")

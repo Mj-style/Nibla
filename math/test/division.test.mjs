@@ -120,6 +120,8 @@ const conditions = [
   ['\\frac{x^{2}+(a^{2}-2)^{2}}{x-1}=0', null, ['a^{2}-2\\ne0']],
   // With a and b both 0 every x but 1 is a solution.
   ['\\frac{(a^{2}+b^{2})(x^{2}+1)}{x-1}=0', null, ['a^{2}+b^{2}\\ne0']],
+  // With a = 0 the solution x=0 isn't allowed. Otherwise it stays right.
+  ['\\frac{x(x^{2}+a^{2})}{x-a}=0', 'x=0', ['a\\ne0']],
   // With b = 0 there is one more solution, x=a.
   ['\\frac{x((x-a)^{2}+b^{2})}{x^{2}+1}=0', 'x=0', ['b\\ne0']],
   // x^2+1 is never 0, so what a does to it says nothing about the answer.
