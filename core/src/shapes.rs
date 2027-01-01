@@ -22,13 +22,16 @@ const MOST_STROKES: usize = 6;
 /// The ink is looked at in about this many evenly spaced points.
 const SAMPLES: usize = 120;
 
-/// Ink longer than this many times the drawing's size is a scribble. A square drawn once is 2.8.
-const LONGEST_INK: f64 = 5.0;
+// The next two are parts of the drawing's width or height, whichever is larger. That is quick to
+// find for any amount of ink, unlike the longest distance across.
 
-// The limits below are parts of the drawing's size: the longest distance across it.
+/// Longer ink than this is a scribble. A square drawn once is 4.0 when upright, and 2.8 on its corner.
+const LONGEST_INK: f64 = 5.0;
 
 /// Points closer together than this say nothing about the shape, such as while the pen is held still.
 const STILL: f64 = 0.01;
+
+// The limits below are parts of the drawing's size: the longest distance across it.
 
 /// How far the ink may be from the shape on average (as a root mean square), and at worst.
 const USUAL_MISS: f64 = 0.028;
@@ -37,6 +40,12 @@ const WORST_MISS: f64 = 0.09;
 /// The same for a line. A line is the easiest to mistake for a bracket, so it's stricter.
 const LINE_USUAL_MISS: f64 = 0.018;
 const LINE_WORST_MISS: f64 = 0.045;
+
+/// If both ends of a line turn off to the same side by this much, it's a shallow bracket.
+const BOTH_ENDS_TURN: f64 = 0.035;
+
+/// A line can be drawn in pieces, but one shorter than this is a dot or a comma beside it.
+const SHORTEST_PIECE: f64 = 0.25;
 
 /// Two strokes whose ends are this close continue each other.
 const JOIN: f64 = 0.15;
@@ -69,6 +78,24 @@ const THINNEST: f64 = 0.1;
 
 /// How far the drawn corners may be from the corners of the rectangle.
 const CORNER_MISS: f64 = 0.06;
+
+/// Each side needs ink this close to its middle, as a part of the side. Otherwise two close
+/// lines, such as an equals sign, would be a rectangle without its short sides.
+const SIDE_INK: f64 = 0.33;
+
+/// The biggest opening in the ink of an arrow's wing or between it and the tip, as a part of the
+/// wing. Without this, any marks above and below a line would be a head, as in a division sign.
+const WING_OPENING: f64 = 0.3;
+
+/// How far the line may stop before the tip, as a part of the longer wing. A comma after a
+/// minus is a small bent stroke with more space before it.
+const LINE_STOPS_SHORT: f64 = 0.45;
+
+/// One wing can be this many times longer than the other. In a head smaller than `SMALL_HEAD`
+/// of the arrow they must be more alike, because a comma looks most like a small head.
+const UNEVEN: f64 = 2.0;
+const UNEVEN_SMALL: f64 = 1.5;
+const SMALL_HEAD: f64 = 0.09;
 
 /// A place on the page, in hundredths of a point.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,8 +174,9 @@ pub fn snap(strokes: &[Stroke]) -> Option<Shape> {
     if total > box_size * LONGEST_INK {
         return None;
     }
+    let spacing = total / SAMPLES as f64;
     for path in &mut paths {
-        *path = evenly_spaced(path, total / SAMPLES as f64);
+        *path = evenly_spaced(path, spacing);
     }
     let size = longest_distance(&paths);
     if size < SMALLEST as f64 {
@@ -156,11 +184,11 @@ pub fn snap(strokes: &[Stroke]) -> Option<Shape> {
     }
 
     let found = match joined(&paths, size) {
-        Some(path) => line(&path, size)
+        Some(path) => lone_line(&paths, &path, size)
             .or_else(|| closed_shape(&path, size))
             .filter(|found| found.explains(&paths, size))
-            .or_else(|| arrow(&paths, size)),
-        None => arrow(&paths, size),
+            .or_else(|| arrow(&paths, size, spacing)),
+        None => arrow(&paths, size, spacing),
     };
     Some(found?.placed(origin))
 }
@@ -474,6 +502,24 @@ fn line(path: &[Place], size: f64) -> Option<Found> {
     Some(Found::Line(on_line(first), on_line(last)))
 }
 
+/// A line that is the whole drawing, so not a bracket, or a bar with a dot after it.
+fn lone_line(paths: &[Vec<Place>], path: &[Place], size: f64) -> Option<Found> {
+    let found = line(path, size)?;
+    if paths.len() > 1 && paths.iter().any(|piece| length(piece) < size * SHORTEST_PIECE) {
+        return None;
+    }
+    // Measure how far both ends are from the line through the ink between them.
+    let end = path.len() / 8;
+    let (middle, direction) = best_line(&path[end..path.len() - end]);
+    let first = path[0].minus(middle).cross(direction);
+    let last = path[path.len() - 1].minus(middle).cross(direction);
+    let same_side = first * last > 0.0;
+    if same_side && first.abs().min(last.abs()) > size * BOTH_ENDS_TURN {
+        return None;
+    }
+    Some(found)
+}
+
 // ---- Closed shapes ----
 
 /// A shape before it's put back in its place on the page and rounded.
@@ -762,6 +808,19 @@ fn off_side(place: Place, from: Place, to: Place) -> f64 {
     place.distance(from.plus(side.times(along)))
 }
 
+/// True if every side between these corners has ink near its middle.
+fn sides_have_ink(path: &[Place], corners: &[Place]) -> bool {
+    for i in 0..corners.len() {
+        let (from, to) = (corners[i], corners[(i + 1) % corners.len()]);
+        let middle = from.plus(to).times(0.5);
+        let reach = from.distance(to) * SIDE_INK;
+        if !path.iter().any(|place| place.distance(middle) <= reach) {
+            return false;
+        }
+    }
+    true
+}
+
 /// How far the ink is from the straight sides between these corners.
 fn off_sides(path: &[Place], corners: &[Place]) -> Miss {
     let mut miss = Miss::new();
@@ -796,6 +855,9 @@ fn triangle(path: &[Place], size: f64) -> Option<(Found, Miss)> {
     }
     // The lowest height is the one on the longest side.
     if 2.0 * whole < longest * size * THINNEST || longest > size * 1.3 || !goes_round_once(path, whole) {
+        return None;
+    }
+    if !sides_have_ink(path, &corners) {
         return None;
     }
     let miss = off_sides(path, &corners);
@@ -834,7 +896,7 @@ fn rectangle(path: &[Place], size: f64) -> Option<(Found, Miss)> {
             return None;
         }
     }
-    if !goes_round_once(path, area(&corners)) {
+    if !goes_round_once(path, area(&corners)) || !sides_have_ink(path, &corners) {
         return None;
     }
     let miss = off_sides(path, &corners);
@@ -878,7 +940,8 @@ fn off_piece(place: Place, from: Place, to: Place) -> f64 {
 }
 
 /// One straight line, and at one end two wings that lean back. The strokes can be in any order.
-fn arrow(paths: &[Vec<Place>], size: f64) -> Option<Found> {
+/// `spacing` is how far apart the points of a stroke are.
+fn arrow(paths: &[Vec<Place>], size: f64, spacing: f64) -> Option<Found> {
     let (stroke, from, to) = longest_piece(paths, size);
     let Some(Found::Line(start, stop)) = line(&paths[stroke][from..=to], size) else {
         return None;
@@ -891,11 +954,33 @@ fn arrow(paths: &[Vec<Place>], size: f64) -> Option<Found> {
             }
         }
     }
-    head(&rest, start, stop).or_else(|| head(&rest, stop, start))
+    head(&rest, start, stop, spacing).or_else(|| head(&rest, stop, start, spacing))
+}
+
+/// True if there is ink all along a wing, from the tip to its end, but for small openings.
+fn wing_has_ink(rest: &[Place], tip: Place, end: Place, spacing: f64) -> bool {
+    let wing = end.minus(tip);
+    let reach = wing.length();
+    let mut along = vec![];
+    for place in rest {
+        if off_side(*place, tip, end) <= reach * 0.25 {
+            along.push(place.minus(tip).dot(wing) / reach);
+        }
+    }
+    along.sort_by(|a, b| a.total_cmp(b));
+    let mut reached = 0.0;
+    for place in along {
+        // Points on one stroke are this far apart, so that much isn't an opening.
+        if place - reached > reach * WING_OPENING + spacing {
+            return false;
+        }
+        reached = place.max(reached);
+    }
+    true
 }
 
 /// The arrow with this tail and tip, if the rest of the ink is its two wings.
-fn head(rest: &[Place], tail: Place, tip: Place) -> Option<Found> {
+fn head(rest: &[Place], tail: Place, tip: Place, spacing: f64) -> Option<Found> {
     let long = tail.distance(tip);
     let back = tail.minus(tip).times(1.0 / long);
     let side = back.sideways();
@@ -934,12 +1019,21 @@ fn head(rest: &[Place], tail: Place, tip: Place) -> Option<Found> {
         beside += step.dot(side).abs() / 2.0;
     }
     let (shorter, longer) = (wings[0].0.min(wings[1].0), wings[0].0.max(wings[1].0));
-    if longer > shorter * 2.0 {
+    let mut uneven = UNEVEN;
+    if shorter < long * SMALL_HEAD {
+        uneven = UNEVEN_SMALL;
+    }
+    if longer > shorter * uneven || short > longer * LINE_STOPS_SHORT {
         return None;
     }
     for place in rest {
         let off = off_side(*place, tip, wings[0].1).min(off_side(*place, tip, wings[1].1));
         if off > longer * 0.25 {
+            return None;
+        }
+    }
+    for (_, end) in wings {
+        if !wing_has_ink(rest, tip, end, spacing) {
             return None;
         }
     }

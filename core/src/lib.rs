@@ -10,6 +10,7 @@ mod ink;
 mod library;
 mod order;
 mod page;
+pub mod shapes;
 mod shelf;
 pub mod smooth;
 mod store;

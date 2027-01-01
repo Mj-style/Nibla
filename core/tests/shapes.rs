@@ -7,15 +7,10 @@ use std::f64::consts::{PI, TAU};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use nibla_core::shapes::{Point, SMALLEST, Shape, snap};
 use nibla_core::{Channel, Stroke, Uuid};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-
-// `lib.rs` doesn't list this file yet. This finds `Stroke` through the line above, as it will in the core.
-#[path = "../src/shapes.rs"]
-mod shapes;
-
-use shapes::{Point, SMALLEST, Shape, snap};
 
 type Place = (f64, f64);
 
@@ -265,6 +260,29 @@ fn an_arrow_whose_line_stops_short_ends_at_its_head() {
 }
 
 #[test]
+fn a_long_arrow_may_have_a_small_head() {
+    // Each wing is about 7% of the arrow.
+    let wings = [(19_400.0, 19_600.0), (19_400.0, 20_400.0)];
+    let ways: [&[Stroke]; 3] = [
+        &[straight(&[TAIL, TIP]), straight(&[wings[0], TIP, wings[1]])],
+        &[straight(&[TIP, TAIL]), straight(&[TIP, wings[0]]), straight(&[wings[1], TIP])],
+        &[straight(&[TAIL, TIP, wings[0], TIP, wings[1]])],
+    ];
+    for (i, way) in ways.iter().enumerate() {
+        assert_eq!(found(way), "arrow", "way {i}");
+    }
+}
+
+#[test]
+fn a_dot_after_a_line_is_not_part_of_it() {
+    let dot = straight(&[(20_500.0, 20_000.0), (20_900.0, 20_050.0)]);
+    assert_eq!(found(&[straight(&[TAIL, TIP]), dot]), "none");
+    // But a line may be drawn in two pieces.
+    let rest = straight(&[(20_500.0, 20_000.0), (26_000.0, 20_000.0)]);
+    assert_eq!(found(&[straight(&[TAIL, TIP]), rest]), "line");
+}
+
+#[test]
 fn things_like_an_arrow_are_left_alone() {
     let shaft = straight(&[TAIL, TIP]);
     // One wing, wings that open forward like a Y, a T, and a head with something else beside it.
@@ -273,6 +291,144 @@ fn things_like_an_arrow_are_left_alone() {
     assert_eq!(found(&[shaft.clone(), straight(&[(20_000.0, 17_000.0), (20_000.0, 23_000.0)])]), "none");
     let mark = straight(&[(12_000.0, 17_000.0), (14_000.0, 17_000.0)]);
     assert_eq!(found(&[shaft, straight(&[WINGS[0], TIP, WINGS[1]]), mark]), "none");
+}
+
+/// Numbers from 0 to 1 that look random and are the same every time.
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self) -> f64 {
+        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) as f64 / (1u64 << 31) as f64
+    }
+
+    fn between(&mut self, low: f64, high: f64) -> f64 {
+        low + (high - low) * self.roll()
+    }
+}
+
+/// The strokes of a sign on a bar 1 long, as a hand draws them: `long` is the bar's length, `turn`
+/// its angle and `wobble` how far the ink strays, as a part of the bar. Each stroke goes either way.
+fn by_hand(dice: &mut Dice, sign: &[Vec<Place>], long: f64, turn: f64, wobble: f64) -> Vec<Stroke> {
+    let mut strokes = vec![];
+    for path in sign {
+        let mut places = vec![];
+        let (up, along) = (dice.between(0.0, TAU), dice.between(0.0, TAU));
+        let (off_x, off_y) = (dice.between(-wobble, wobble), dice.between(-wobble, wobble));
+        for (i, pair) in path.windows(2).enumerate() {
+            for k in 0..=30 {
+                let part = k as f64 / 30.0;
+                let wave = (i as f64 + part) * 4.0;
+                let x = pair[0].0 + (pair[1].0 - pair[0].0) * part + off_x + wobble * (along + wave).sin();
+                let y = pair[0].1 + (pair[1].1 - pair[0].1) * part + off_y + wobble * (up + wave * 1.3).sin();
+                let (x, y) = (x * turn.cos() - y * turn.sin(), x * turn.sin() + y * turn.cos());
+                places.push((30_000.0 + long * x, 30_000.0 + long * y));
+            }
+        }
+        if dice.roll() < 0.5 {
+            places.reverse();
+        }
+        strokes.push(stroke(&places));
+    }
+    if dice.roll() < 0.5 {
+        strokes.reverse();
+    }
+    strokes
+}
+
+#[test]
+fn two_dots_beside_a_line_are_not_the_head_of_an_arrow() {
+    // The division sign a reviewer found, 21 mm long.
+    let sign = [
+        straight(&[(0.0, 0.0), (6000.0, 0.0)]),
+        straight(&[(3000.0, -1500.0), (3080.0, -1420.0)]),
+        straight(&[(3000.0, 1500.0), (3080.0, 1580.0)]),
+    ];
+    assert_eq!(found(&sign), "none");
+}
+
+#[test]
+fn division_signs_and_fractions_are_never_arrows() {
+    let mut dice = Dice(47);
+    let mut arrows = BTreeMap::new();
+    for _ in 0..250 {
+        let bar = vec![(0.0, 0.0), (1.0, 0.0)];
+        let (x, away) = (dice.between(0.35, 0.65), dice.between(0.1, 0.35));
+        let dot = |x: f64, y: f64| vec![(x, y), (x + 0.015, y + 0.013)];
+        let (tall, gap) = (dice.between(0.12, 0.45), dice.between(0.03, 0.12));
+        let (top, low) = (-gap - tall, gap + tall);
+        let wide = tall * 0.6;
+        let one_over = vec![(x, top), (x, -gap)];
+        let one_under = vec![(x, gap), (x, low)];
+        let two = vec![(x - wide / 2.0, gap + tall * 0.2), (x, gap), (x + wide / 2.0, gap + tall * 0.25)];
+        let two_foot = vec![(x + wide / 2.0, gap + tall * 0.25), (x - wide / 2.0, low), (x + wide / 2.0, low)];
+        let (mark, end) = (dice.between(0.1, 1.0), dice.between(1.0, 1.1));
+        let signs = [
+            ("division sign", vec![bar.clone(), dot(x, -away), dot(x + 0.02, away)]),
+            ("1 over 1", vec![bar.clone(), one_over.clone(), one_under]),
+            ("1 over 2", vec![bar.clone(), one_over, [two, two_foot].concat()]),
+            (
+                "x over y",
+                vec![
+                    bar.clone(),
+                    vec![(x - wide / 2.0, top), (x + wide / 2.0, -gap)],
+                    vec![(x + wide / 2.0, top), (x - wide / 2.0, -gap)],
+                    vec![(x - wide / 2.0, gap), (x, gap + tall / 2.0)],
+                    vec![(x + wide / 2.0, gap), (x - wide / 2.0, low)],
+                ],
+            ),
+            (
+                "marks above and below",
+                vec![
+                    bar.clone(),
+                    vec![(mark, -away), (mark + 0.05, -away - 0.05)],
+                    vec![(mark, away), (mark + 0.05, away + 0.05)],
+                ],
+            ),
+            ("plus-minus", vec![vec![(0.0, -0.5), (1.0, -0.5)], vec![(0.5, -0.9), (0.5, -0.1)], bar.clone()]),
+            ("dot at the end", vec![bar.clone(), dot(end, 0.0)]),
+            ("comma after it", vec![bar, vec![(end, 0.0), (end + 0.01, 0.06), (end - 0.04, 0.12)]]),
+        ];
+        for (what, sign) in signs {
+            for long in [3700.0, 6000.0, 12_000.0, 30_000.0] {
+                for wobble in [0.0, 0.004, 0.01, 0.02] {
+                    let turn = dice.between(-0.2, 0.2) + PI / 2.0 * (dice.roll() * 4.0).floor();
+                    let ink = by_hand(&mut dice, &sign, long, turn, wobble);
+                    if found(&ink) == "arrow" {
+                        *arrows.entry(what).or_insert(0) += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(arrows.is_empty(), "of 4000 drawings of each: {arrows:?}");
+}
+
+#[test]
+fn two_close_lines_are_not_a_rectangle() {
+    for gap in [0.08, 0.1, 0.11, 0.12, 0.13, 0.15] {
+        let top = straight(&[(10_000.0, 10_000.0), (22_000.0, 10_000.0)]);
+        let low = straight(&[(10_000.0, 10_000.0 + 12_000.0 * gap), (22_000.0, 10_000.0 + 12_000.0 * gap)]);
+        assert_eq!(found(&[top, low]), "none", "{gap}");
+    }
+    // With its short sides it is one.
+    let thin = [(10_000.0, 10_000.0), (22_000.0, 10_000.0), (22_000.0, 11_500.0), (10_000.0, 11_500.0)];
+    assert_eq!(found(&[straight(&[thin[0], thin[1], thin[2], thin[3], thin[0]])]), "rectangle");
+}
+
+#[test]
+fn a_shallow_bracket_is_not_a_line() {
+    for deep in [0.05, 0.06, 0.08] {
+        let mut round = vec![];
+        for i in 0..=100 {
+            let part = i as f64 / 100.0 - 0.5;
+            round.push((10_000.0 + 10_000.0 * deep * 4.0 * part * part, 20_000.0 + 10_000.0 * part));
+        }
+        assert_eq!(found(&[stroke(&round)]), "none", "round, {deep}");
+        let hook = 10_000.0 + 10_000.0 * deep;
+        let square = [(hook, 10_000.0), (10_000.0, 10_000.0), (10_000.0, 20_000.0), (hook, 20_000.0)];
+        assert_eq!(found(&[straight(&square)]), "none", "square, {deep}");
+    }
 }
 
 // ---- When in doubt, no shape ----
@@ -516,7 +672,7 @@ const REAL_SHAPES: &str = "0OoDIl1";
 fn check_set(file: &str) {
     let set = drawings(file);
     let mut results = BTreeMap::new();
-    for group in ["shapes", "letters", "big-letters", "others", "tiny"] {
+    for group in ["shapes", "letters", "big-letters", "others", "tiny", "signs"] {
         let (total, wrong) = score(&set, group);
         println!("{file}: {group}: {} of {total} right", total - wrong.len());
         if file == "tune" {
@@ -524,6 +680,22 @@ fn check_set(file: &str) {
         }
         results.insert(group, (total, wrong));
     }
+    // How each shape did, and arrows by how many strokes they have. Only counts, so it's safe for `check`.
+    let mut kinds = BTreeMap::new();
+    for drawing in &set {
+        if drawing.group == "shapes" {
+            let mut kind = drawing.kind.clone();
+            if kind == "arrow" {
+                kind = format!("arrow in {}", drawing.strokes.len());
+            }
+            let count = kinds.entry(kind).or_insert((0, 0));
+            count.1 += 1;
+            if is_right(drawing, snap(&drawing.ink())) {
+                count.0 += 1;
+            }
+        }
+    }
+    println!("{file}: {kinds:?}");
 
     let (total, wrong) = &results["shapes"];
     assert!((total - wrong.len()) * 100 >= total * 95, "too few shapes snapped to the right one");
@@ -532,6 +704,9 @@ fn check_set(file: &str) {
     let (total, wrong) = &results["others"];
     assert!(wrong.len() * 100 <= total * 2, "too many other drawings snapped");
     assert!(results["tiny"].1.is_empty(), "a tiny shape snapped");
+    let (total, wrong) = &results["signs"];
+    assert!(!wrong.iter().any(|one| one.ends_with("arrow")), "a math sign became an arrow");
+    assert!(wrong.len() * 100 <= total * 2, "too many math signs snapped");
 
     let (total, wrong) = &results["big-letters"];
     let mut surprising = 0;
@@ -605,5 +780,5 @@ fn every_device_finds_the_same_shapes() {
         hex.push_str(&format!("{byte:02x}"));
     }
     // It changes whenever the sets or the limits do. Then copy the new one from this failure.
-    assert_eq!(hex, "c2a09051216f6f333c4e90c214309e656a9c71b2a2e966c299d30e2c8abe9034");
+    assert_eq!(hex, "d26dca5da31cc94cfa8fcbd62c020186c95a22fb3a292143c8f027aaced859a5");
 }

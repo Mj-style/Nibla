@@ -12,8 +12,11 @@ handwriting is in here. They don't replace the drawings by people that the plan 
 
 Each line of a file is one drawing:
 
-- "group" is shapes, letters (at writing size), big-letters (as big as a shape),
-  others (big drawings that are no shape) or tiny (shapes too small to snap).
+- "group" is shapes (15 to 140 mm), letters (at writing size, 3.5 to 12 mm),
+  big-letters (as big as a shape, 12 to 60 mm), others (15 to 140 mm drawings that are
+  no shape), tiny (shapes of 1 to 9 mm, too small to snap) or signs (math signs and
+  fractions, 13 to 60 mm long). Nothing under 12.7 mm snaps, so small letters pass by
+  their size alone. Big letters and signs are what test the rules about shape.
 - "kind" is what should come out: line, circle, ellipse, rectangle, triangle, arrow or none.
 - "what" says what was drawn, such as the letter.
 - "strokes" has one list per stroke: x and y of the first point, then how far each
@@ -665,6 +668,116 @@ def letter(r, name, other):
     return paths
 
 
+# ---- Math signs and fractions, drawn as big as a shape. Each returns paths about 2 wide. ----
+
+def tick(r, x, y, long):
+    """A dot as a pen makes it: a very short stroke, or a small loop."""
+    if r.random() < .5:
+        turn = r.uniform(0, math.tau)
+        return [(x, y), (x + long * math.cos(turn), y + long * math.sin(turn))]
+    path = []
+    for k in range(13):
+        dx, dy = around(k / 12, long / 2)
+        path.append((x + dx, y + dy))
+    return path
+
+
+def bar():
+    return [(-1, 0), (1, 0)]
+
+
+def division(r):
+    away = r.uniform(.2, .7)
+    x = r.uniform(-.2, .2)
+    long = r.uniform(.04, .16)
+    return [bar(), tick(r, x, -away, long), tick(r, x + r.uniform(-.1, .1), away, long)]
+
+
+def written(r, name, tall, x, top):
+    """A letter with its middle at x and its top at `top`."""
+    paths = scaled(letter(r, name, False), tall / 10, (0, top))
+    left, right = math.inf, -math.inf
+    for path in paths:
+        for spot in path:
+            left = min(left, spot[0])
+            right = max(right, spot[0])
+    out = []
+    for path in paths:
+        moved = []
+        for spot in path:
+            moved.append((spot[0] + x - (left + right) / 2, spot[1]))
+        out.append(moved)
+    return out
+
+
+def fraction(r):
+    over, under = r.choice(["11", "11", "12", "xy", "xy", "12", "ab", "1x", "37", "l7", "vA", "1n"])
+    tall = r.uniform(.25, 1.1)
+    gap = r.uniform(.04, .3)
+    lean = r.uniform(-.5, .5)  # The bar is often longer on one side.
+    return [bar()] + written(r, over, tall, lean, -gap - tall) + written(r, under, tall, lean + r.uniform(-.1, .1), gap)
+
+
+def marked_bar(r):
+    """A bar with a short mark above and one below, anywhere along it and at any angle."""
+    paths = [bar()]
+    for side in [-1, 1]:
+        x, y = r.uniform(-1, 1), side * r.uniform(.1, .7)
+        long, turn = r.uniform(.05, .4), r.uniform(0, math.pi)
+        dx, dy = long / 2 * math.cos(turn), long / 2 * math.sin(turn)
+        paths.append([(x - dx, y - dy), (x + dx, y + dy)])
+    return paths
+
+
+def plus_minus(r):
+    tall = r.uniform(.4, 1)
+    low = r.uniform(.15, .5)
+    return [bar(), [(0, -tall), (0, tall)], [(-1, tall + low), (1, tall + low)]]
+
+
+def minus_plus(r):
+    tall = r.uniform(.15, .5)
+    return [bar(), [(0, .1), (0, .1 + 2 * tall)], [(-tall, .1 + tall), (tall, .1 + tall)]]
+
+
+def dot_after_bar(r):
+    return [bar(), tick(r, r.uniform(.98, 1.2), r.uniform(-.1, .1), r.uniform(.03, .2))]
+
+
+def minus_comma(r):
+    x, y, long = r.uniform(.95, 1.2), r.uniform(-.1, .15), r.uniform(.1, .5)
+    return [bar(), [(x, y), (x + .1 * long, y + .5 * long), (x - .4 * long, y + long)]]
+
+
+def close_lines(r):
+    """An equals sign, or the two bars of a norm."""
+    apart = r.uniform(.08, .3)
+    return [[(-1, -apart), (1, -apart)], [(-1, apart), (1, apart)]]
+
+
+def not_equal(r):
+    return close_lines(r) + [[(.3, -.6), (-.3, .6)]]
+
+
+def less_or_equal(r):
+    return [[(.8, -.8), (-.8, -.2), (.8, .4)], [(-.8, r.uniform(.6, .8)), (.8, r.uniform(.6, .8))]]
+
+
+def round_bracket(r):
+    """From 5% to 20% as deep as it is tall."""
+    deep = 2 * r.uniform(.05, .2)
+    return [curve_of(lambda p: (deep * 4 * (p - .5) ** 2, 2 * p - 1))]
+
+
+def square_bracket(r):
+    hook = 2 * r.uniform(.05, .25)
+    return [[(hook, -1), (0, -1), (0, 1), (hook, 1)]]
+
+
+SIGNS = [division, fraction, marked_bar, plus_minus, division, fraction, minus_plus, dot_after_bar, fraction,
+         minus_comma, close_lines, not_equal, less_or_equal, round_bracket, square_bracket]
+
+
 # ---- The sets ----
 
 def saved(strokes):
@@ -719,7 +832,7 @@ def make(seed, other=False, count=100):
         out.append(drawing(hand, "shapes", kind, kind, paths, size, points))
 
     names = (list(GLYPHS) * 3 + list(LOOKALIKES)) * math.ceil(count / 100)
-    for group, low, high in [("letters", 3.5, 12), ("big-letters", 14, 45)]:
+    for group, low, high in [("letters", 3.5, 12), ("big-letters", 12, 60)]:
         for name in names[:count * 2]:
             hand = Hand(r, other)
             tall = r.uniform(low, high) * MM
@@ -743,6 +856,20 @@ def make(seed, other=False, count=100):
         size = r.uniform(1, 9) * MM
         paths, _ = MAKERS[kind](r, hand, size)
         out.append(drawing(hand, "tiny", "none", kind, paths, size))
+
+    for i in range(count * 2):
+        maker = SIGNS[i % len(SIGNS)]
+        hand = Hand(r, other)
+        size = r.uniform(13, 60) * MM
+        middle = place(r)
+        angle = r.choice([0, 0, math.pi / 2, math.pi]) + r.gauss(0, .1)
+        paths = []
+        for path in scaled(maker(r), size / 2, middle):
+            if r.random() < .3:
+                path = path[::-1]
+            paths.append(turned(path, angle, middle))
+        r.shuffle(paths)
+        out.append(drawing(hand, "signs", "none", maker.__name__.replace("_", " "), paths, size))
     return out
 
 

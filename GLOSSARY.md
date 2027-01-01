@@ -40,6 +40,10 @@ _Avoid_: Row, equation
 Anything drawn on a page, such as a **Stroke** or a typed **Line**. Items lie back to front.
 _Avoid_: Object, element
 
+**Shape**:
+A perfect line, circle, ellipse, rectangle, triangle or arrow that Nibla finds in **Strokes** drawn by hand. A straight line here is a shape, not a **Line** of math.
+_Avoid_: Figure, drawing
+
 **Entry**:
 One item, line or hint, as the library stores it.
 _Avoid_: Record, part

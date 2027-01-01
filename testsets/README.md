@@ -77,6 +77,21 @@ Two more files test when Nibla should say nothing: `stay-quiet` has 600 lines wh
 | ODEs | Put your answer back into the equation, count its constants, and check `given` |
 | `question`, `formula`, `working`, `unit` | A physics problem, worked out in full. `constants` lists the values it used, and `vector` is the torque before taking its size |
 
+## Shapes
+
+For turning a drawn shape into a perfect one. `tools/make_shapes.py` makes two files in `core/tests/shapes/`, because the core's tests read them. `tune` is for choosing the limits. `check` is only for measuring: its hand shakes in another way, and nobody may change a limit to suit its failures.
+
+| `group` | In each file | Size | What should come out |
+| --- | --- | --- | --- |
+| `shapes` | 100 | 15 to 140 mm | The shape in `kind`, close to `points` |
+| `letters` | 200 letters and digits | 3.5 to 12 mm tall | No shape |
+| `big-letters` | 200 letters and digits | 12 to 60 mm tall | No shape, except that a big 0, O, o, D, l, I or 1 may be one |
+| `signs` | 200 division signs, fractions, brackets and other math signs | 13 to 60 mm | No shape, and never an arrow |
+| `others` | 100 spirals, stars, trapezoids and the like | 15 to 140 mm | No shape |
+| `tiny` | 20 shapes | 1 to 9 mm | No shape |
+
+Nothing shorter than 12.7 mm becomes a shape, so `letters` and `tiny` pass by size alone. `big-letters`, `signs` and `others` test the rules about shape. Every triangle has corners of at least 22 degrees, and every rectangle is at least a quarter as tall as it is wide.
+
 ## Big files
 
 These are too big for the repository. The commands below make the same files each time, with the package versions in `requirements.txt`. Checking the PDF needs Poppler.

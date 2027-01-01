@@ -38,7 +38,7 @@ def test_each_set_has_the_promised_drawings(name):
             assert drawing["kind"] == "none"
         if drawing["group"] == "letters":
             written.add(drawing["what"])
-    assert groups == {"shapes": 100, "letters": 200, "big-letters": 200, "others": 100, "tiny": 20}
+    assert groups == {"shapes": 100, "letters": 200, "big-letters": 200, "others": 100, "tiny": 20, "signs": 200}
     assert set(kinds) == set(make_shapes.KINDS)
     assert min(kinds.values()) >= 16
     assert written == set("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
