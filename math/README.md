@@ -129,7 +129,8 @@ An exact value is one sum divided by another, where each sum is made of letters,
 An unknown under a division is multiplied out first: 1/(x-1)=x becomes x²-x-1=0.
 
 - A solution that makes something that was divided by zero is left out. So x²/x=0 has no solution.
-- With other letters, `assuming` says what keeps the solutions allowed. (x-2)/(ax-1)²=0 gives `x=2` with `2a-1\ne0`. Only real solutions count for that. If Nibla can't tell whether a condition is needed, the equation is `unsupported`.
+- With other letters, `assuming` says what keeps the solutions allowed. (x-2)/(ax-1)²=0 gives `x=2` with `2a-1\ne0`. Only real solutions count for that.
+- A condition on another letter is only given if the answer would be wrong without it. Nibla shows that with algebra, or by putting in numbers that break the condition. If it can't, the equation is `unsupported`. So (x²+a²+b²)/(x-1)=0 has no solution with `a^{2}+b^{2}\ne0`, but (x²+a²+b²)/(x-a)=0 is refused: with a=b=0 it has no solution either. A condition that leaves nothing out can still be there. It is always true, such as `a^{2}+1\ne0`, or another condition already covers it.
 - When x cancels, as in x/x=1, the outcome is `infinite`, and `assuming` says which x are not allowed.
 
 Not there yet: an unknown under a division in a system or in the inverse of a matrix with roots, an unknown in a root, letters in a cubic that isn't one of the easy kinds, other irrational coefficients in cubics, and polynomials of degree above 10 that need splitting.
