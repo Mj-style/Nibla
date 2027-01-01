@@ -326,36 +326,6 @@ export function rightSomewhere(work, { points, groups, free }) {
   });
 }
 
-/**
- * For a step that isn't right anywhere sensible: the ways it could have been right in `rightSomewhere`, each as
- * { wrong, isIn }. `wrong` has the points that show it isn't. If a condition leaves at least one of them for every
- * way, the step is still wrong beside that condition, whatever other numbers may show. `isIn` tells whether some
- * values count for this way, such as only the positive ones, or is null if that isn't about values alone. Gives
- * null if one good point would have been enough.
- */
-export function waysToBeRight(work, { points, groups, free }) {
-  const { from, beside, to } = work;
-  if (from.length > 1 || from[0].every || from[0].relations.length > 1 || beside.length > 0) {
-    return null;
-  }
-  const wrong = (list) => list.filter((point) => point.proof);
-  const ways = [points, ...groups].map((list) => ({ wrong: wrong(list), isIn: () => true }));
-  const letters = points[0].letters;
-  if (!to.continued) {
-    for (const pair of swaps(to)) {
-      ways.push({ wrong: points.filter(({ values }) => swapped(to, values, pair)?.true === false), isIn: null });
-    }
-  }
-  const hasRegions = letters.length > 1 || (free.size > 0 && !(isInequality(to) && isLinear(letters[0], [...from, to])));
-  if (hasRegions) {
-    for (const region of regions(letters)) {
-      const isIn = (values) => region((name) => toNumber(values.get(name)));
-      ways.push({ wrong: wrong(points).filter(({ values }) => isIn(values)), isIn });
-    }
-  }
-  return ways;
-}
-
 /** (2x-1)(x+3)=0, then 2x-1=0, then x+3=0: the new line answers the first one, not the one above it. */
 function answersEarlier({ earlier, to }) {
   if (to.continued || to.letters.size !== 1 || !earlier.length || !isEquation(to)) return false;
@@ -366,19 +336,16 @@ function answersEarlier({ earlier, to }) {
 /** Swapping x and y finds the inverse of a function. The writer may tidy up in the same step. */
 function isInverse({ from, to }, points) {
   if (from.length > 1 || to.continued) return false;
-  return swaps(to).some((pair) => {
-    const worked = points.map(({ values }) => swapped(to, values, pair)).filter(Boolean);
-    return worked.length > 2 && worked.every((one) => one.true);
-  });
+  const letters = [...to.letters];
+  return letters.some((a, i) =>
+    letters.slice(i + 1).some((b) => {
+      // Among three letters or more, only x and y get swapped. F=ma, then a=Fm, is a slip.
+      if (letters.length > 2 && ![a, b].some((name) => /^[xy]$/.test(name))) return false;
+      const swapped = points.map(({ values }) => workOut(to, new Map([...values, [a, values.get(b)], [b, values.get(a)]]))).filter(Boolean);
+      return swapped.length > 2 && swapped.every((worked) => worked.true);
+    }),
+  );
 }
-
-/** The pairs of letters that may be swapped. Among three letters or more, only x and y are. F=ma, then a=Fm, is a slip. */
-function swaps({ letters: all }) {
-  const letters = [...all];
-  const pairs = letters.flatMap((a, i) => letters.slice(i + 1).map((b) => [a, b]));
-  return pairs.filter((pair) => letters.length === 2 || pair.some((name) => /^[xy]$/.test(name)));
-}
-const swapped = (line, values, [a, b]) => workOut(line, new Map([...values, [a, values.get(b)], [b, values.get(a)]]));
 
 /** Parts of the number line, each as a test on the letters' values. */
 function regions(letters) {

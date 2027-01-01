@@ -184,7 +184,7 @@ export function pageProblems(page) {
       if (other.follows.length > 0 || !other.reading || stepLines.has(other.id)) {
         continue;
       }
-      const defined = definitions(other.reading.latex).find((one) => !one.isWorkedOut && mattersTo(one, letters));
+      const defined = definitions(other.reading.latex).find((one) => mattersTo(one, letters));
       if (defined) {
         found.push(`hint ${hint.id}: line ${other.id} defines ${defined.name}, but the step does not follow it`);
       }

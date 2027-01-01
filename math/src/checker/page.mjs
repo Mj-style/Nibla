@@ -1,17 +1,19 @@
 // Finds the step that ends at one line of a page, and checks it.
-import { conditions, definitions, isContinued, isStatement, lettersUsed, mattersTo, tokens } from '../../../formats/latex.mjs';
+import { conditions, definition, definitions, isContinued, isStatement, lettersUsed, mattersTo, tokens } from '../../../formats/latex.mjs';
 import { attempt, isOutOfSteps } from '../attempt.mjs';
+import { spend } from '../rational.mjs';
 import { check, idMaker } from './check.mjs';
-import { excusedByConditions } from './conditions.mjs';
+import { missingAnswers, ruleOutAll } from './conditions.mjs';
 import { readLine } from './line.mjs';
 
 const unsure = { verdict: 'unsure' };
-// All the readings that count another line in share this much work, which is about a second. A page can have many
-// lines that need one, and with a limit for each they would add up. All the conditions on a page share as much
-// again, so nothing on a page can take more than twice this.
+// All the other readings of a page share this much work, which is about a second. A page can have many lines
+// that need one, and with a limit for each they would add up. All the conditions on a page share as much again.
 const mostSteps = 250000;
 // One reading may not spend all of it on explaining. No step in our test sets needs more than 60000.
 const mostToExplain = 100000;
+// For each symbol in a line that may hold a condition.
+const stepsToRead = 10;
 
 /** Checks one line of a page in the shared format against the lines it follows. */
 export function checkLine(page, id, options) {
@@ -23,7 +25,7 @@ export function checkLine(page, id, options) {
   if (answer.verdict !== 'slip') return answer;
   // Something else on the page may show what the writer had in mind. If the step isn't a slip
   // once that is counted, stay quiet.
-  if (mayBeExcused(page, step, options) || mayBeExplained(page, step)) {
+  if (mayBeExcused(page, step, options) || mayBeRuledOut(page, step)) {
     return unsure;
   }
   return answer;
@@ -65,26 +67,39 @@ function mayBeExcused(page, step, { onError, explainSteps = mostToExplain } = {}
   return excused !== false;
 }
 
-/** Whether a condition somewhere on the page explains the step, or might. */
-function mayBeExplained(page, step) {
+/** Whether the step only leaves out answers that conditions elsewhere on the page rule out, or might. */
+function mayBeRuledOut(page, step) {
+  const ruledOut = attempt(() => {
+    // If the answers take too much work to find, the step keeps its verdict.
+    const missing = attempt(() => missingAnswers(step));
+    if (missing === null || missing.problem) {
+      return false;
+    }
+    return ruleOutAll(missing, conditionsBeside(page, step));
+  }, mostSteps);
+  // As above, too much work gives a problem instead of an answer.
+  return ruledOut !== false;
+}
+
+/** What `conditions` gives for each line that isn't part of the step. */
+function* conditionsBeside(page, step) {
   const quotes = [...step.from, ...(step.earlier ?? []), ...(step.beside ?? []), step.to];
-  const found = [];
+  const below = linesBelow(page, step.to.line);
   for (const line of page.lines) {
     if (!line.reading || quotes.some((quote) => quote.line === line.id)) {
       continue;
     }
-    const inLine = conditions(line.reading.latex);
+    const found = conditions(line.reading.latex);
+    if (found === null) {
+      continue;
+    }
+    // Reading is work too.
+    spend(line.reading.latex.length * stepsToRead);
     // What follows from a step can't explain it.
-    if (inLine !== null && !isBelow(page, line, step.to.line)) {
-      found.push(inLine);
+    if (!below.has(line.id)) {
+      yield found;
     }
   }
-  if (found.length === 0) {
-    return false;
-  }
-  const letters = lettersUsed([...step.from, step.to].map(({ latex }) => latex));
-  // As above, too much work gives a problem instead of an answer.
-  return attempt(() => excusedByConditions(step, found, letters), mostSteps) !== false;
 }
 
 /**
@@ -124,7 +139,7 @@ function stepTo(page, id) {
   // If a line of its own says a=5 and this step uses a, the writer may have put the 5 in.
   // validate.mjs refuses a hint for which this is so, with the same rule from latex.mjs.
   const letters = lettersUsed([...first, id].map(latexOf));
-  if (page.lines.some((other) => !other.follows.length && !all.includes(other.id) && valuesIn(other, letters).some(({ isWorkedOut }) => !isWorkedOut))) return null;
+  if (page.lines.some((other) => !other.follows.length && !all.includes(other.id) && givesValue(other, letters))) return null;
 
   const earlier = above.filter((name) => !first.includes(name) && isStatement(latexOf(name)));
   const assuming = [...new Set(above.flatMap((name) => lines.get(name).assuming ?? []))];
@@ -137,12 +152,16 @@ function stepTo(page, id) {
   };
 }
 
-/** The values that a line gives to these letters. For f(x)= or y_{1}=, that is the f or the y. */
-function valuesIn(line, letters) {
+/** Whether a line gives a value to one of these letters, in any of the ways that `definitions` reads. */
+const givesValue = (line, letters) => line.reading && definitions(line.reading.latex).some((defined) => mattersTo(defined, letters));
+
+/** Whether a line says what one of these letters is. For f(x)= or y_{1}=, that is the f or the y. */
+function defines(line, letters) {
   if (!line.reading) {
-    return [];
+    return false;
   }
-  return definitions(line.reading.latex).filter((defined) => mattersTo(defined, letters));
+  const defined = definition(line.reading.latex);
+  return defined !== null && mattersTo(defined, letters);
 }
 
 /** The step again, each time with something else from the page counted in, and the verdicts that would excuse it. */
@@ -155,23 +174,15 @@ function otherReadings(page, step) {
 
   for (const line of others) {
     const { latex } = line.reading;
-    // x>0 or x\ne0 rules numbers out, wherever it is written. This wide rule, older than conditions.mjs, also
-    // excuses any answer that meets the condition. It stays for these plain forms, so that nothing gets a new mark.
+    // x>0 or x\ne0 rules numbers out, wherever it is written.
     if (/^(?:[a-zA-Z]|\\[a-z]+)\s*(?:<|>|\\[lgn]eq?(?![a-zA-Z]))/.test(latex)) {
       if (!mattersTo({ letter: tokens(latex)[0], isPlain: true }, letters)) {
         continue;
       }
       readings.push({ step: { ...step, earlier: [...(step.earlier ?? []), quote(line)] }, excuses: ['holds', 'unsure'] });
-    } else if (!isBelow(page, line, step.to.line)) {
+    } else if (defines(line, letters) && !isBelow(page, line, step.to.line)) {
       // a=5, worked out somewhere else, may have been put in.
-      const values = valuesIn(line, letters).map(({ latex: value }) => ({ line: line.id, latex: value }));
-      for (const value of values) {
-        readings.push({ step: { ...step, from: [...step.from, value] }, excuses: ['holds'] });
-      }
-      // From x=3,\ y=2 both may have been put in.
-      if (values.length > 1) {
-        readings.push({ step: { ...step, from: [...step.from, ...values] }, excuses: ['holds'] });
-      }
+      readings.push({ step: { ...step, from: [...step.from, quote(line)] }, excuses: ['holds'] });
     }
   }
 
@@ -193,4 +204,28 @@ function isBelow(page, line, id, seen = new Set()) {
   if (seen.has(line?.id)) return false;
   seen.add(line?.id);
   return Boolean(line?.follows.some((ref) => ref.line === id || isBelow(page, page.lines.find((other) => other.id === ref.line), id, seen)));
+}
+
+/** The ids of all lines that `isBelow` is true for, found in one go. */
+function linesBelow(page, id) {
+  const next = new Map();
+  for (const line of page.lines) {
+    for (const ref of line.follows) {
+      if (!next.has(ref.line)) {
+        next.set(ref.line, []);
+      }
+      next.get(ref.line).push(line.id);
+    }
+  }
+  const below = new Set();
+  const queue = [id];
+  while (queue.length > 0) {
+    for (const line of next.get(queue.pop()) ?? []) {
+      if (!below.has(line)) {
+        below.add(line);
+        queue.push(line);
+      }
+    }
+  }
+  return below;
 }
