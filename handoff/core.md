@@ -9,6 +9,7 @@
 | `library.rs` | What the app uses. `change` returns at once, and a thread saves it |
 | `shelf.rs` | Folders, notebooks and their pages |
 | `store.rs` | The SQLite database |
+| `rebuild.rs` | Makes damaged indexes of the database anew, when the library opens |
 | `files.rs` | PDFs and images |
 | `order.rs` | Keeps strokes and pages in order |
 | `page.rs` | A page in memory, kept as the JSON it came with |
@@ -43,6 +44,7 @@
 - A new page where two entries share an id is refused, unless they are a typed line and the item that draws it. A page stored that way earlier still opens.
 - Call `save` when the app goes to the background, inside an iOS background task so that iOS doesn't pause it halfway.
 - Never save the path that `file` gives. iOS can move the app's folder between launches, so ask again each time.
+- Before the app goes to the App Store, name disk space in its privacy manifest (reason E174.1 in Apple's list). The core asks how much room is left before a repair.
 - Call everything except `change` off the main thread. Only `change` never waits for the disk.
 - Check `has_unsaved_changes` on every page that `page` gives back. If it's true, don't keep a picture of that page, because its `changed` time isn't final. Read the page again once `save` works. Don't warn the writer because of it: it can be true for a moment on a healthy device, when a stroke arrives while the page is being read. Warn from `trouble`.
 - Expect `page` to leave out a change that will be rejected, with everything sent in the same call. All of it comes back through `take_rejected` once the device can save.
@@ -60,7 +62,8 @@
 - All speeds were measured on made-up ink on a cloud machine. Measure again on the iPad, where making sure data is on the disk takes longer.
 - Losing power can't be tested here. We rely on SQLite's own promise for that. PDFs and images rely on being fully on the disk before they get their real name.
 - A library can't be opened, even to read, while the device has almost no room at all (under about 32 KB). Nothing is lost, and it opens once there is room.
-- Nothing can repair a damaged page yet. It opens with every entry that can be read, and edits to it are never saved. Its own row can still change when it is moved, deleted or restored, or when pages are added or moved in its notebook.
+- Only damage to SQLite's own indexes is repaired. A page that meets it leaves a note, `library.damage`, and the next `Library::open` copies every row into a new library. That opening is slow (6 to 16 seconds for 374 MB on a laptop) and nothing tells the app, so open the library off the main thread. The old file stays as `library.damaged-1.sqlite` and takes as much room again, and nothing deletes it yet. The repair is refused if no index can confirm that the rows are all there, waits if the device lacks room, and is given up for those pages after the app is killed during it three times.
+- Nothing can repair any other damaged page yet. It opens with every entry that can be read, and edits to it are never saved. Its own row can still change when it is moved, deleted or restored, or when pages are added or moved in its notebook.
 - Some damage can still cost ink on other pages. Pages share blocks of the file, so writing to a healthy page can lose entries of another one, or stop it from opening. Only the page that was written is checked before a save counts. Damage that comes after a page was read may also go unseen. The top of `core/src/store.rs` lists all the limits.
 - The first save to a page that wasn't opened reads all of it (about 120 ms for 5,000 strokes on a laptop). Every save also looks up each entry of its page, which adds about 1 ms for each 1,000 strokes. Measure it on the iPad.
 - If the disk damages a page's date, that page opens, but its notebook can't list its pages, and the folder that holds the notebook can't list what is in it (`core/src/shelf.rs`).

@@ -1103,6 +1103,12 @@ struct Shelves {
 
 impl Shelves {
     fn new(strokes: usize) -> Shelves {
+        Shelves::with_undone(strokes, 0)
+    }
+
+    /// After each stroke, this many more are added to the page and undone again. SQLite leaves
+    /// their bytes in the file.
+    fn with_undone(strokes: usize, undone: usize) -> Shelves {
         let folder = tempfile::tempdir().unwrap();
         let library = Library::open(folder.path()).unwrap();
         let mut folders = vec![];
@@ -1121,6 +1127,13 @@ impl Shelves {
         for _ in 0..strokes {
             for id in &ids {
                 library.change(*id, vec![new_ink()]);
+                for _ in 0..undone {
+                    let gone = Uuid::new_v4();
+                    library.change(*id, vec![add(List::Items, stroke(gone, 5), Place::End)]);
+                    // Saved in between, because otherwise the two could cancel out in memory.
+                    library.save().unwrap();
+                    library.change(*id, vec![Change::Remove { list: List::Items, id: gone }]);
+                }
             }
         }
         library.save().unwrap();
@@ -1467,6 +1480,7 @@ fn an_index_that_is_right_stops_a_rebuild_from_a_wrong_row() {
         ("shelf", "parent = 5 WHERE num = 2"),
         ("shelf", "parent = 5 WHERE num = 4"),
         ("shelf", "parent = NULL WHERE num = 2"),
+        ("shelf", "id = zeroblob(16) WHERE id = (SELECT max(id) FROM shelf)"),
         ("page", "deleted = 5 WHERE num = 3"),
         ("page", "deleted = 5 WHERE num = 2"),
         ("page", "notebook = 7, place = place * 8 WHERE num = 3"),
@@ -1492,6 +1506,157 @@ fn an_index_that_is_right_stops_a_rebuild_from_a_wrong_row() {
         drop(Library::open(folder.path()).unwrap());
         assert!(!folder.path().join("library.damaged-1.sqlite").exists(), "{change}: it was rebuilt");
         assert!(bytes_in(folder.path())[100..] == bytes[100..], "{change}: the file changed");
+    }
+}
+
+/// Makes a block unreadable: its kind becomes one that doesn't exist.
+fn break_block(bytes: &mut [u8], block: usize) {
+    bytes[block] ^= 0x40;
+}
+
+/// The lowest blocks of a tree, which hold its rows or lines.
+fn leaves(bytes: &[u8], tree: &[usize]) -> Vec<usize> {
+    tree.iter().copied().filter(|block| !is_inner(bytes, *block)).collect()
+}
+
+/// A stroke is gone from the table, and the line for it can't be read in either index. Nothing is
+/// left that knows of it, so silence must not count as a yes.
+#[test]
+fn a_row_that_no_index_can_ask_for_keeps_the_page_marked() {
+    let closed = Closed::new(200, 1);
+    let folder = tempfile::tempdir().unwrap();
+    for one in leaves(&closed.bytes, &closed.trees[1]) {
+        for other in leaves(&closed.bytes, &closed.trees[2]) {
+            let mut bytes = closed.bytes.clone();
+            bytes[closed.trees[0].last().unwrap() + 4] -= 1;
+            break_block(&mut bytes, one);
+            break_block(&mut bytes, other);
+            put_bytes(folder.path(), &bytes);
+            for _ in 0..3 {
+                let library = Library::open(folder.path()).unwrap();
+                let page = library.page(closed.others[0]).unwrap();
+                assert!(page.list(List::Items).len() >= 199);
+                assert!(page.damage().is_some(), "blocks {one} and {other}: a stroke is gone and nothing says so");
+            }
+            assert!(!folder.path().join("library.damaged-1.sqlite").exists());
+        }
+    }
+}
+
+/// An undone stroke leaves its bytes in the block. One wrong bit in how many rows the block has
+/// makes it a row again, but no index lists it.
+#[test]
+fn an_undone_stroke_does_not_come_back_without_a_word() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let page = Page::blank("null", PAPER).unwrap();
+    library.new_notebook("Test", None, None, std::slice::from_ref(&page)).unwrap();
+    for _ in 0..100 {
+        assert!(send(&library, page.id(), &[vec![new_ink()]]).is_empty());
+    }
+    let undone = Uuid::new_v4();
+    let add_it = vec![add(List::Items, stroke(undone, 5), Place::End)];
+    assert!(send(&library, page.id(), &[add_it]).is_empty());
+    assert!(send(&library, page.id(), &[vec![Change::Remove { list: List::Items, id: undone }]]).is_empty());
+    let healthy = library.page(page.id()).unwrap();
+    drop(library);
+    let mut good = bytes_in(folder.path());
+    let roots = |name: &str| {
+        let sql = "SELECT rootpage FROM sqlite_schema WHERE name = ?1";
+        let root: i64 = open_db(folder.path()).query_row(sql, [name], |row| row.get(0)).unwrap();
+        (root as usize - 1) * BLOCK
+    };
+    let (table, indexes) = (roots("entry"), INDEXES.map(roots));
+    let mut tree = vec![];
+    walk(&good, table, &mut tree);
+    good[tree.last().unwrap() + 4] += 1;
+    put_bytes(folder.path(), &good);
+    let count = "SELECT count(*) FROM entry NOT INDEXED";
+    assert_eq!(open_db(folder.path()).query_row(count, [], |row| row.get(0)), Ok(101), "the undone row is back");
+
+    for (name, root) in INDEXES.iter().zip(indexes) {
+        let mut tree = vec![];
+        walk(&good, root, &mut tree);
+        for leaf in leaves(&good, &tree) {
+            let mut bytes = good.clone();
+            break_block(&mut bytes, leaf);
+            put_bytes(folder.path(), &bytes);
+            leave_note(folder.path(), page.id());
+            for _ in 0..2 {
+                let shown = Library::open(folder.path()).unwrap().page(page.id());
+                // If the page's own row can't be found, it doesn't open, and that says enough.
+                let Ok(shown) = shown else { continue };
+                if shown.damage().is_none() {
+                    assert!(shown.list(List::Items) == healthy.list(List::Items), "{name}: nothing says so");
+                }
+            }
+            assert!(!folder.path().join("library.damaged-1.sqlite").exists(), "{name}: it was rebuilt");
+        }
+    }
+}
+
+/// Wrong numbers of rows in every block of the table, in a library with many undone strokes, and a
+/// block of one index or of both that can't be read.
+#[test]
+fn a_wrong_number_of_rows_is_never_made_to_look_right() {
+    let shelves = Shelves::with_undone(8, 1);
+    let mut random = Random(11);
+    let table = leaves(&shelves.bytes, &shelves.blocks("entry"));
+    let places = leaves(&shelves.bytes, &shelves.blocks("sqlite_autoindex_entry_1"));
+    let ids = leaves(&shelves.bytes, &shelves.blocks("sqlite_autoindex_entry_2"));
+    let changed = leaves(&shelves.bytes, &shelves.blocks("page_changed"));
+    let folder = tempfile::tempdir().unwrap();
+    for block in table {
+        for bit in 0..4 {
+            for broken in [vec![&places], vec![&ids], vec![&changed], vec![&places, &ids]] {
+                let mut bytes = shelves.bytes.clone();
+                bytes[block + 4] ^= 1 << bit;
+                let mut name = format!("block {block}, bit {bit}");
+                for leaves in broken {
+                    let leaf = leaves[random.below(leaves.len())];
+                    break_block(&mut bytes, leaf);
+                    name.push_str(&format!(", leaf {leaf}"));
+                }
+                put_bytes(folder.path(), &bytes);
+                let before = shelves.look_at_every_page(folder.path());
+                leave_note(folder.path(), shelves.pages[0].id());
+                shelves.expect_nothing_hidden(&before, folder.path(), &name);
+                assert!(!folder.path().join("library.damaged-1.sqlite").exists(), "{name}: it was rebuilt");
+            }
+        }
+    }
+}
+
+/// Changes one value in a table, and breaks the indexes that knew the right one. Then nothing can
+/// confirm the value, so it must at least be possible, and hide nothing.
+#[test]
+fn a_value_that_no_index_confirms_must_not_hide_anything() {
+    let shelves = Shelves::new(2);
+    for (table, change, broken) in [
+        ("page", "deleted = 0 WHERE num = 3", vec!["page_changed"]),
+        ("page", "notebook = 7, place = place * 8 WHERE num = 3", vec!["sqlite_autoindex_page_2", "page_changed"]),
+        ("page", "id = zeroblob(16) WHERE num = 3", vec!["sqlite_autoindex_page_1"]),
+        ("shelf", "parent = 1 WHERE num = 1", vec!["shelf_parent"]),
+        ("shelf", "parent = 3 WHERE num = 2", vec!["shelf_parent"]),
+    ] {
+        let folder = tempfile::tempdir().unwrap();
+        put_bytes(folder.path(), &shelves.bytes);
+        assert_eq!(open_db(folder.path()).execute(&format!("UPDATE {table} SET {change}"), []), Ok(1));
+        let mut bytes = bytes_in(folder.path());
+        for index in INDEXES {
+            for block in shelves.blocks(index) {
+                bytes[block..block + BLOCK].copy_from_slice(&shelves.bytes[block..block + BLOCK]);
+            }
+        }
+        for index in broken {
+            for leaf in leaves(&shelves.bytes, &shelves.blocks(index)) {
+                break_block(&mut bytes, leaf);
+            }
+        }
+        put_bytes(folder.path(), &bytes);
+        leave_note(folder.path(), shelves.pages[0].id());
+        drop(Library::open(folder.path()).unwrap());
+        assert!(!folder.path().join("library.damaged-1.sqlite").exists(), "{change}: it was rebuilt");
     }
 }
 
