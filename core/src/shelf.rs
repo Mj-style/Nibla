@@ -12,7 +12,7 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use rusqlite::types::{Value, ValueRef};
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use uuid::Uuid;
 
 use crate::ink::is_color;
@@ -542,22 +542,69 @@ fn read_cells<const N: usize>(row: &Row, first: usize) -> rusqlite::Result<[Cell
     Ok(cells)
 }
 
+fn is_out_of_memory(error: &rusqlite::Error) -> bool {
+    error.sqlite_error_code() == Some(ErrorCode::OutOfMemory)
+}
+
+/// The same as `unless_damaged`, for a quick look that has a careful one behind it. That one finds
+/// out what a lack of memory means.
+fn unless_unusual<T>(read: rusqlite::Result<T>) -> Result<Option<T>> {
+    match read {
+        Err(error) if is_out_of_memory(&error) => Ok(None),
+        read => unless_damaged(read),
+    }
+}
+
+/// Says whether SQLite can get much more memory than any row here needs.
+fn has_memory(db: &Connection) -> bool {
+    let read = db.query_row("SELECT zeroblob(1048576)", [], |row| Ok(row.get_ref(0)?.as_blob()?.len()));
+    read == Ok(1_048_576)
+}
+
 /// Reads rows until the end, or until damage stops it. Says whether it came to the end.
+///
+/// SQLite also says that it's out of memory if damage makes an entry look 2 GB long, without even
+/// asking for memory. So that counts as damage if it stops at the same row twice while there is
+/// plenty of memory. Otherwise the device is short of it, and that error is passed on.
 fn read_rows<const N: usize>(db: &Connection, sql: &str) -> Result<(Vec<Stored<N>>, bool)> {
-    let mut found = vec![];
-    let Some(mut query) = unless_damaged(db.prepare_cached(sql))? else {
+    let (found, stopped) = read_rows_once(db, sql)?;
+    let Some(error) = stopped else { return Ok((found, true)) };
+    if !is_out_of_memory(&error) {
+        unless_damaged::<()>(Err(error))?;
         return Ok((found, false));
+    }
+    if !has_memory(db) {
+        return Err(error.into());
+    }
+    let (again, stopped) = read_rows_once(db, sql)?;
+    match stopped {
+        None => Ok((again, true)),
+        Some(error) if !is_out_of_memory(&error) => {
+            unless_damaged::<()>(Err(error))?;
+            Ok((again, false))
+        }
+        Some(_) if again.len() == found.len() && has_memory(db) => Ok((again, false)),
+        Some(error) => Err(error.into()),
+    }
+}
+
+/// Reads rows until the end or the first error, and gives that back too.
+fn read_rows_once<const N: usize>(db: &Connection, sql: &str) -> Result<(Vec<Stored<N>>, Option<rusqlite::Error>)> {
+    let mut found = vec![];
+    let mut query = match db.prepare_cached(sql) {
+        Ok(query) => query,
+        Err(error) => return Ok((found, Some(error))),
     };
     let mut rows = query.query([])?;
     loop {
         let read = match rows.next() {
             Ok(Some(row)) => row.get(0).and_then(|num| Ok((num, read_cells(row, 1)?))),
-            Ok(None) => return Ok((found, true)),
+            Ok(None) => return Ok((found, None)),
             Err(error) => Err(error),
         };
-        match unless_damaged(read)? {
-            Some((num, cells)) => found.push(Stored { num, own_num: num, cells: Some(cells) }),
-            None => return Ok((found, false)),
+        match read {
+            Ok((num, cells)) => found.push(Stored { num, own_num: num, cells: Some(cells) }),
+            Err(error) => return Ok((found, Some(error))),
         }
     }
 }
@@ -1152,7 +1199,7 @@ fn find_healthy_notebook(db: &Connection, id: Uuid) -> Result<Option<i64>> {
     let sql = "SELECT s.num FROM shelf i INDEXED BY sqlite_autoindex_shelf_1
         CROSS JOIN shelf s NOT INDEXED ON s.num = i.num WHERE i.id = ?1 AND s.id = ?1 AND s.kind = 1";
     let read = db.prepare_cached(sql).and_then(|mut find| find.query_row([id], |row| row.get(0)).optional());
-    match unless_damaged(read)?.flatten() {
+    match unless_unusual(read)?.flatten() {
         Some(num) if has_pages(db, num)? => Ok(Some(num)),
         _ => Ok(None),
     }
@@ -1174,7 +1221,7 @@ fn count_pages(db: &Connection, num: i64) -> Result<Option<(u64, u64)>> {
             Ok(if is_fine { Some((count as u64, newest.unwrap_or(0))) } else { None })
         })
     });
-    Ok(unless_damaged(read)?.flatten())
+    Ok(unless_unusual(read)?.flatten())
 }
 
 /// The pages of a notebook in order. `None` if anything about any of them looks wrong.
@@ -1212,7 +1259,7 @@ fn healthy_pages(db: &Connection, num: i64, deleted: bool) -> Result<Option<Vec<
         let other_count: i64 = find.query_row([num], |row| row.get(0))?;
         Ok(if count == other_count { Some(pages) } else { None })
     };
-    Ok(unless_damaged(read(db))?.flatten())
+    Ok(unless_unusual(read(db))?.flatten())
 }
 
 /// A page with the best that its copies say.
