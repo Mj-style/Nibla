@@ -1,0 +1,74 @@
+name: Math on the iPad
+
+on:
+  pull_request:
+    paths: [ios/NiblaMath/**, math/**, formats/**, testsets/problems/**, testsets/steps/**, .github/workflows/ipad-math.yml]
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request replaces the older run, because Macs are slow to get.
+concurrency:
+  group: ipad-math-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    # With this, a command that fails before a | fails the step too.
+    shell: bash
+
+jobs:
+  test:
+    # The same Mac as in ipad.yml, for the same reasons.
+    runs-on: macos-26-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Bundle the math, and write down Node's answers
+        run: |
+          npm ci --prefix formats
+          npm ci --prefix math
+          npm run bundle --prefix math
+          node ios/NiblaMath/Tests/make-answers.mjs
+
+      - name: Start one simulated iPad Air
+        run: |
+          id=$(xcrun simctl list devices available -j | jq -re '.devices["com.apple.CoreSimulator.SimRuntime.iOS-26-2"][] | select(.name == "iPad Air 11-inch (M3)").udid')
+          xcrun simctl bootstatus "$id" -b
+          echo "SIMULATOR=platform=iOS Simulator,id=$id" >>"$GITHUB_ENV"
+
+      - name: Test the math in JavaScriptCore
+        working-directory: ios/NiblaMath
+        run: |
+          mkdir -p ../../build
+          xcodebuild test -scheme NiblaMath -only-testing:NiblaMathTests \
+            -destination "$SIMULATOR" -parallel-testing-enabled NO \
+            -derivedDataPath ../../build/math-test | tee ../../build/fast.log
+          grep -E 'Executed [1-9][0-9]* tests' ../../build/fast.log
+
+      # Apple doesn't let apps on a real iPad use JavaScriptCore's fast compiler, but a simulated
+      # iPad has it. xcodebuild gives the tests every variable that starts with TEST_RUNNER_.
+      - name: Test again without the fast compiler, as on a real iPad
+        if: success() || failure()
+        working-directory: ios/NiblaMath
+        env:
+          TEST_RUNNER_JSC_useJIT: "0"
+        run: |
+          xcodebuild test -scheme NiblaMath -only-testing:NiblaMathTests \
+            -destination "$SIMULATOR" -parallel-testing-enabled NO \
+            -derivedDataPath ../../build/math-test | tee ../../build/slow.log
+          grep -E 'Executed [1-9][0-9]* tests' ../../build/slow.log
+
+      # The same loop ran both times. It must be much slower without the fast compiler.
+      - name: Check that the fast compiler really was off
+        run: |
+          fast=$(sed -n 's/.*NIBLA-LOOP \([0-9]*\).*/\1/p' build/fast.log | head -1)
+          slow=$(sed -n 's/.*NIBLA-LOOP \([0-9]*\).*/\1/p' build/slow.log | head -1)
+          echo "The loop took $fast ms with the fast compiler and $slow ms without it."
+          [[ "$slow" -gt $((fast * 3)) ]] || { echo "::error::The fast compiler was still on"; exit 1; }
