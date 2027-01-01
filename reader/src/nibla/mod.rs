@@ -47,8 +47,7 @@ impl LineReader {
     /// Reads a line that `prepare` made. The first choice is the answer, and the others are
     /// its next best ideas. The list is empty if the line can't be read.
     pub fn read(&self, line: &Prepared) -> Result<Vec<Choice>, String> {
-        let _ = line;
-        Ok(Vec::new())
+        Ok(choices(self.candidates(line)?, &self.names))
     }
 
     /// Everything the network came up with, sensible or not.
@@ -63,20 +62,248 @@ impl LineReader {
 /// Keeps only what can be shown. If the best candidate is cut off, empty or broken, the next
 /// one isn't taken instead: the network was confused, and a wrong reading is worse than none.
 fn choices(candidates: Vec<Candidate>, names: &[String]) -> Vec<Choice> {
-    let _ = (candidates, names);
-    Vec::new()
+    let mut choices = Vec::new();
+    for (place, candidate) in candidates.into_iter().enumerate() {
+        let mut tokens = Vec::with_capacity(candidate.numbers.len());
+        for number in &candidate.numbers {
+            tokens.push(names[*number].clone());
+        }
+        if candidate.ended && !tokens.is_empty() && is_whole(&tokens) {
+            choices.push(Choice { latex: join(&tokens), tokens, chances: candidate.chances, score: candidate.score });
+        } else if place == 0 {
+            return Vec::new();
+        }
+    }
+    choices
 }
 
-/// Joins tokens into LaTeX.
+/// Joins tokens into LaTeX. A space is needed only where a command such as `\pi` would run
+/// into the letter after it. A bare % would hide the rest of the line, so it gets a backslash.
 fn join(tokens: &[String]) -> String {
-    let _ = tokens;
-    String::new()
+    let mut text = String::new();
+    let mut after_command = false;
+    for token in tokens {
+        if after_command && token.starts_with(char::is_alphabetic) {
+            text.push(' ');
+        }
+        if token == "%" {
+            text.push('\\');
+        }
+        text.push_str(token);
+        after_command = token.len() > 1 && token.starts_with('\\') && token.ends_with(char::is_alphabetic);
+    }
+    text
 }
 
-/// Whether the tokens are LaTeX that can be shown.
+/// Something that was opened and must be closed again.
+enum Open {
+    /// The line itself, which ends with the last token.
+    Line,
+    /// Braces.
+    Group,
+    /// The braces after `\text`, with only letters in them.
+    Text,
+    /// The braces after `\begin{array}`, with a letter for each column.
+    Columns { count: usize },
+    /// The brackets of `\sqrt`.
+    Root,
+    /// A matrix, or something else with rows.
+    Table { end: String, columns: usize, most: usize },
+}
+
+/// Where we are in the LaTeX: inside what, and what may come next.
+struct Level {
+    open: Open,
+    /// What the braces that must come now are for, last one first.
+    wanted: Vec<Open>,
+    /// Whether brackets may come before those braces.
+    root: bool,
+    /// What the last symbol already has: something above it, primes, something below it.
+    above: bool,
+    primes: bool,
+    below: bool,
+    previous: String,
+}
+
+impl Level {
+    fn new(open: Open) -> Self {
+        Self {
+            open,
+            wanted: Vec::new(),
+            root: false,
+            above: false,
+            primes: false,
+            below: false,
+            previous: String::new(),
+        }
+    }
+
+    /// A new symbol has nothing above or below it yet.
+    fn forget(&mut self) {
+        self.above = false;
+        self.primes = false;
+        self.below = false;
+    }
+}
+
+/// Whether the tokens are LaTeX that can be shown: everything that opens also closes, in the
+/// right order, and every command has what it needs. It keeps its own list of what is open,
+/// so very deep LaTeX can't use up the program's room.
 fn is_whole(tokens: &[String]) -> bool {
-    let _ = tokens;
-    false
+    let mut above = Vec::new();
+    let mut level = Level::new(Open::Line);
+    for token in tokens {
+        // Of these, `<unk>` is a symbol that the network has no token for.
+        if token.len() > 1 && token.starts_with('<') {
+            return false;
+        }
+        // These two are not LaTeX, so they have their own rules.
+        match &mut level.open {
+            Open::Text if token != "}" => {
+                if token.len() > 1 || "{^_&".contains(token.as_str()) {
+                    return false;
+                }
+                continue;
+            }
+            Open::Columns { count } if token != "}" => {
+                match token.as_str() {
+                    "c" | "l" | "r" => *count += 1,
+                    "|" => {}
+                    _ => return false,
+                }
+                continue;
+            }
+            _ => {}
+        }
+
+        let previous = std::mem::replace(&mut level.previous, token.clone());
+        if !level.wanted.is_empty() {
+            let inside = if token == "{" {
+                level.root = false;
+                level.wanted.pop().expect("something is wanted")
+            } else if token == "[" && level.root {
+                level.root = false;
+                Open::Root
+            } else {
+                return false;
+            };
+            above.push(std::mem::replace(&mut level, Level::new(inside)));
+            continue;
+        }
+
+        match token.as_str() {
+            "{" => {
+                level.forget();
+                above.push(std::mem::replace(&mut level, Level::new(Open::Group)));
+            }
+            "}" => {
+                let Some(outer) = above.pop() else {
+                    return false;
+                };
+                let inner = std::mem::replace(&mut level, outer);
+                match inner.open {
+                    Open::Group | Open::Text => {}
+                    Open::Columns { count } if count > 0 => {
+                        let Open::Table { most, .. } = &mut level.open else {
+                            return false;
+                        };
+                        *most = count;
+                    }
+                    _ => return false,
+                }
+            }
+            "]" if matches!(level.open, Open::Root) => {
+                let Some(outer) = above.pop() else {
+                    return false;
+                };
+                level = outer;
+            }
+            "^" => {
+                if level.above {
+                    return false;
+                }
+                level.above = true;
+                level.wanted.push(Open::Group);
+            }
+            "_" => {
+                if level.below {
+                    return false;
+                }
+                level.below = true;
+                level.wanted.push(Open::Group);
+            }
+            "'" => {
+                // Primes stand above a symbol too, and they must come together.
+                if level.above || (level.primes && previous != "'") {
+                    return false;
+                }
+                level.primes = true;
+            }
+            "&" => {
+                let Open::Table { columns, most, .. } = &mut level.open else {
+                    return false;
+                };
+                *columns += 1;
+                if *columns > *most {
+                    return false;
+                }
+                level.forget();
+            }
+            "\\\\" => {
+                let Open::Table { columns, .. } = &mut level.open else {
+                    return false;
+                };
+                *columns = 1;
+                level.forget();
+            }
+            // After a new row, LaTeX takes brackets for the space between the rows.
+            "[" if previous == "\\\\" => return false,
+            "\\frac" => {
+                level.forget();
+                level.wanted = vec![Open::Group, Open::Group];
+            }
+            "\\sqrt" => {
+                level.forget();
+                level.wanted.push(Open::Group);
+                level.root = true;
+            }
+            "\\text" => {
+                level.forget();
+                level.wanted.push(Open::Text);
+            }
+            "\\vec" | "\\hat" | "\\overline" | "\\underline" | "\\dot" | "\\ddot" | "\\tilde" => {
+                level.forget();
+                level.wanted.push(Open::Group);
+            }
+            other => {
+                if let Some(name) = other.strip_prefix("\\begin") {
+                    level.forget();
+                    let most = match name {
+                        "{cases}" => 2,
+                        // LaTeX's own limit for a matrix.
+                        _ => 10,
+                    };
+                    let mut table = Level::new(Open::Table { end: format!("\\end{name}"), columns: 1, most });
+                    if name == "{array}" {
+                        table.wanted.push(Open::Columns { count: 0 });
+                    }
+                    above.push(std::mem::replace(&mut level, table));
+                } else if other.starts_with("\\end") {
+                    match &level.open {
+                        Open::Table { end, .. } if end == other => {}
+                        _ => return false,
+                    }
+                    let Some(outer) = above.pop() else {
+                        return false;
+                    };
+                    level = outer;
+                } else {
+                    level.forget();
+                }
+            }
+        }
+    }
+    above.is_empty() && level.wanted.is_empty()
 }
 
 /// What the tests of both halves share.
@@ -391,6 +618,10 @@ mod tests {
             r"\begin{array} 1 & 2 \end{array}",
             r"\begin{array} { x } 1 \end{array}",
             r"\begin{array} { c",
+            r"\begin{array} { | } 1 \end{array}",
+            r"\begin{array} { c c } 1 & 2 \\ 1 & 2 & 3 \end{array}",
+            r"\begin{cases} 1 & 2 & 3 \end{cases}",
+            "x ' _ { 1 } '",
             r"\text { x ^ { 2 } }",
             r"\text { \pi }",
             "x <unk>",

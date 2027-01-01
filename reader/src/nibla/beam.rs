@@ -19,6 +19,8 @@ const CTC_SHARE: f64 = 0.3;
 /// The worst second opinion. It is also for candidates with more tokens than the line has
 /// frames, which the CTC head could never write.
 const CTC_WORST: f64 = 200.0;
+/// Totals below this stand for a chance of 0.
+const IMPOSSIBLE: f32 = -1e8;
 
 /// Something the line may say.
 #[derive(Debug, Clone, PartialEq)]
@@ -40,21 +42,173 @@ pub fn search<Written: Clone>(
     nothing: Written,
     mut next: impl FnMut(usize, &Written) -> Result<(Vec<f32>, Written), String>,
 ) -> Result<Vec<Candidate>, String> {
-    let _ = (nothing, &mut next);
-    Ok(Vec::new())
+    let mut alive =
+        vec![Beginning { numbers: Vec::new(), chances: Vec::new(), total: 0.0, newest: START, written: nothing }];
+    let mut finished: Vec<Candidate> = Vec::new();
+    for _ in 0..MOST {
+        let mut grown = Vec::with_capacity(alive.len());
+        let mut steps = Vec::new();
+        for (parent, beginning) in alive.iter().enumerate() {
+            let (scores, written) = next(beginning.newest, &beginning.written)?;
+            let logs = log_softmax(&scores);
+            for (number, log) in logs.iter().enumerate() {
+                // The original doesn't forbid these two. They are left out only after the
+                // chances are worked out, so the other tokens keep the chances they had.
+                if number != PAD && number != START {
+                    steps.push(Step { parent, number, log: *log, total: beginning.total + log });
+                }
+            }
+            grown.push(written);
+        }
+        steps.sort_by(|a, b| b.total.total_cmp(&a.total));
+        // At most half of these can be ends, so enough are left to go on with.
+        steps.truncate(WIDTH * 2);
+
+        let mut longer = Vec::with_capacity(WIDTH);
+        for step in steps {
+            if step.total < IMPOSSIBLE {
+                continue;
+            }
+            let parent = &alive[step.parent];
+            let mut chances = parent.chances.clone();
+            chances.push(f64::from(step.log).exp());
+            let mut numbers = parent.numbers.clone();
+            if step.number == END {
+                finished.push(Candidate { numbers, chances, score: f64::from(step.total), ended: true });
+            } else if longer.len() < WIDTH {
+                numbers.push(step.number);
+                let written = grown[step.parent].clone();
+                longer.push(Beginning { numbers, chances, total: step.total, newest: step.number, written });
+            }
+        }
+        best_first(&mut finished);
+        let Some(best) = longer.first() else {
+            break;
+        };
+        // Every further token lowers a total, so nothing alive can catch up.
+        if finished.len() >= WIDTH && finished[WIDTH - 1].score >= f64::from(best.total) {
+            break;
+        }
+        alive = longer;
+    }
+    if finished.is_empty() {
+        for Beginning { numbers, chances, total, .. } in alive {
+            finished.push(Candidate { numbers, chances, score: f64::from(total), ended: false });
+        }
+    }
+    finished.truncate(WIDTH);
+    Ok(finished)
+}
+
+/// The start of an answer that is still being written.
+struct Beginning<Written> {
+    numbers: Vec<usize>,
+    chances: Vec<f64>,
+    /// The logarithms of its chances, added up in 32 bits as the original does.
+    total: f32,
+    newest: usize,
+    /// What `next` gave back for the tokens before the newest one.
+    written: Written,
+}
+
+/// One way for a beginning to go on.
+struct Step {
+    /// Its place in the list of beginnings.
+    parent: usize,
+    number: usize,
+    log: f32,
+    total: f32,
+}
+
+/// Equal scores keep their order, as in the original.
+fn best_first(candidates: &mut [Candidate]) {
+    candidates.sort_by(|a, b| b.score.total_cmp(&a.score));
+}
+
+/// Turns scores into the logarithms of chances.
+fn log_softmax(scores: &[f32]) -> Vec<f32> {
+    let whole = log_of_sum(scores);
+    let mut logs = Vec::with_capacity(scores.len());
+    for score in scores {
+        logs.push(score - whole);
+    }
+    logs
+}
+
+/// Adds up chances that are given as logarithms. Taking the largest out first keeps the
+/// numbers from becoming too big or too small for 32 bits.
+fn log_of_sum(logs: &[f32]) -> f32 {
+    let mut largest = f32::NEG_INFINITY;
+    for log in logs {
+        largest = largest.max(*log);
+    }
+    if largest == f32::NEG_INFINITY {
+        return largest;
+    }
+    let mut sum = 0.0_f32;
+    for log in logs {
+        sum += (log - largest).exp();
+    }
+    largest + sum.ln()
 }
 
 /// Mixes the second opinion into the scores, and sorts again. `frames` are the CTC head's scores.
 pub fn rank(mut candidates: Vec<Candidate>, frames: &[Vec<f32>]) -> Vec<Candidate> {
-    let _ = frames;
-    candidates.clear();
+    let mut logs = Vec::with_capacity(frames.len());
+    for frame in frames {
+        logs.push(log_softmax(frame));
+    }
+    for candidate in &mut candidates {
+        let mut loss = CTC_WORST;
+        // The original gives an empty answer the worst opinion too.
+        if !candidate.numbers.is_empty() {
+            loss = loss.min(f64::from(ctc_loss(&logs, &candidate.numbers)));
+        }
+        candidate.score = (1.0 - CTC_SHARE) * candidate.score - CTC_SHARE * loss;
+    }
+    best_first(&mut candidates);
     candidates
 }
 
 /// Minus the logarithm of the chance that the CTC head writes these tokens, in any timing.
 fn ctc_loss(logs: &[Vec<f32>], numbers: &[usize]) -> f32 {
-    let _ = (logs, numbers);
-    0.0
+    // The CTC head writes one token per frame. Repeats count once, unless there is padding
+    // between them, and padding isn't written down. So "x x _ y" and "x _ _ y" both say "x y".
+    // The steps through an answer are: maybe padding, token, maybe padding, token, and so on.
+    let mut steps = vec![PAD];
+    for number in numbers {
+        steps.push(*number);
+        steps.push(PAD);
+    }
+    // For each step, the logarithm of the chance of being there after the frames so far.
+    let mut before = vec![f32::NEG_INFINITY; steps.len()];
+    for (time, frame) in logs.iter().enumerate() {
+        let mut now = Vec::with_capacity(steps.len());
+        for (at, number) in steps.iter().enumerate() {
+            let arrived = if time == 0 {
+                // A line begins with padding or with its first token.
+                if at < 2 {
+                    0.0
+                } else {
+                    f32::NEG_INFINITY
+                }
+            } else {
+                let mut ways = vec![before[at]];
+                if at >= 1 {
+                    ways.push(before[at - 1]);
+                }
+                // The padding between two different tokens may be skipped.
+                if at >= 2 && *number != PAD && *number != steps[at - 2] {
+                    ways.push(before[at - 2]);
+                }
+                log_of_sum(&ways)
+            };
+            now.push(arrived + frame[*number]);
+        }
+        before = now;
+    }
+    // It may end on the last token or on the padding after it.
+    -log_of_sum(&before[before.len().saturating_sub(2)..])
 }
 
 #[cfg(test)]

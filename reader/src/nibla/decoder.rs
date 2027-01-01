@@ -14,7 +14,7 @@
 
 use std::rc::Rc;
 
-use super::encoder::{rename_attention, rename_bend, waves, About};
+use super::encoder::{rename_attention, rename_bend, waves, About, Sizes};
 use crate::mathnote::nn::{Attention, LayerNorm, Linear, Mlp, Seen};
 use crate::mathnote::weights::{Tensor, Weights};
 
@@ -46,14 +46,29 @@ struct Layer {
 
 impl Decoder {
     pub fn from_weights(w: &mut Weights, about: &About) -> Result<Self, String> {
-        let _ = (w, about);
-        Err("not written yet".into())
+        let Sizes { width, heads, decoder_layers, inner, .. } = about.sizes;
+        let tokens = about.names.len();
+        let embed = w.take("embed.weight", &[tokens, width])?;
+        let mut layers = Vec::new();
+        for number in 0..decoder_layers {
+            layers.push(Layer::load(w, &format!("layers.{number}"), width, heads, inner)?);
+        }
+        let norm = LayerNorm::load(w, "norm", width)?;
+        let out = Linear::load(w, "out", width, tokens)?;
+        Ok(Self { embed, layers, norm, out, width })
     }
 
     /// Prepares the encoder's frames for looking at.
     pub fn ink(&self, frames: &[Vec<f32>]) -> Ink {
-        let _ = frames;
-        Ink(Vec::new())
+        let mut ink = Vec::with_capacity(self.layers.len());
+        for layer in &self.layers {
+            let mut seen = Vec::with_capacity(frames.len());
+            for frame in frames {
+                seen.push(layer.look.show(frame));
+            }
+            ink.push(seen);
+        }
+        Ink(ink)
     }
 
     /// Takes the newest token and everything written before it. Gives a score for every token
@@ -70,8 +85,71 @@ impl Decoder {
         ink: &Ink,
         mut see: impl FnMut(&str, &[f32]),
     ) -> Result<(Vec<f32>, Written), String> {
-        let _ = (token, written, ink, &mut see);
-        Err("not written yet".into())
+        // The network was trained with the token's numbers scaled up, so that the waves, which
+        // say how many tokens came before it, don't drown them.
+        let scale = (self.width as f64).sqrt() as f32;
+        let place = waves(written.len() as f32, self.width, 10000.0);
+        let mut x = Vec::with_capacity(self.width);
+        for (value, wave) in self.embed.row(token).iter().zip(place) {
+            x.push(value * scale + wave);
+        }
+        see("start", &x);
+
+        let mut shown = Vec::with_capacity(self.layers.len());
+        for (number, layer) in self.layers.iter().enumerate() {
+            let asked = layer.norm1.apply(&x);
+            let own = layer.itself.show(&asked);
+            // A token looks at the earlier ones and at itself.
+            let mut seen = Vec::with_capacity(written.len() + 1);
+            for earlier in written {
+                seen.push(&earlier[number]);
+            }
+            seen.push(&own);
+            add(&mut x, layer.itself.look(&asked, &seen, |_, _| 0.0));
+            let found = layer.look.look(&layer.norm2.apply(&x), &ink.0[number], |_, _| 0.0);
+            add(&mut x, found);
+            let thought = layer.bend.apply(&layer.norm3.apply(&x));
+            add(&mut x, thought);
+            shown.push(own);
+            see(&format!("layer{number}"), &x);
+        }
+        let x = self.norm.apply(&x);
+        see("norm", &x);
+        let scores = self.out.apply(&x);
+        see("out", &scores);
+
+        for score in &scores {
+            if !score.is_finite() {
+                return Err("the network's answer isn't a number".into());
+            }
+        }
+        let mut longer = written.clone();
+        longer.push(Rc::new(shown));
+        Ok((scores, longer))
+    }
+}
+
+impl Layer {
+    fn load(w: &mut Weights, name: &str, width: usize, heads: usize, inner: usize) -> Result<Self, String> {
+        let itself = format!("{name}.itself");
+        let look = format!("{name}.look");
+        rename_attention(w, &itself, &itself, width)?;
+        rename_attention(w, &look, &look, width)?;
+        rename_bend(w, name, width, inner)?;
+        Ok(Self {
+            norm1: LayerNorm::load(w, &format!("{name}.norm1"), width)?,
+            itself: Attention::load(w, &itself, width, heads)?,
+            norm2: LayerNorm::load(w, &format!("{name}.norm2"), width)?,
+            look: Attention::load(w, &look, width, heads)?,
+            norm3: LayerNorm::load(w, &format!("{name}.norm3"), width)?,
+            bend: Mlp::load(w, &format!("{name}.ff"), width, inner, width)?,
+        })
+    }
+}
+
+fn add(x: &mut [f32], change: Vec<f32>) {
+    for (value, more) in x.iter_mut().zip(change) {
+        *value += more;
     }
 }
 
