@@ -346,7 +346,7 @@ function solveDivided(value, unknown, wanted, assumptions, givesUnknown) {
     return { ...none, outcome: 'infinite', free: [unknown], assuming: assumptions.latex() };
   }
   // The bottom is made of those, because invertsRoots refused the one case where it isn't. So it
-  // only has to stand in for them if there are none.
+  // only has to stand in for them if there are none. No equation is known where that happens.
   if (!forbidden.length) {
     forbidden.push(value.bottom);
   }

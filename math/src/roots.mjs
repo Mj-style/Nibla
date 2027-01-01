@@ -509,6 +509,7 @@ function isNeeded(factor, others, isSure, about) {
       if (!zeros) {
         continue;
       }
+      // If the degree drops, a part of the factor may have turned into just a number.
       const keepsParts = hasLetterInEachPart && degree === parts.length - 1;
       if (keepsParts && cannotSplit(equation, degree, zeros)) {
         isWhole = true;
@@ -524,6 +525,7 @@ function isNeeded(factor, others, isSure, about) {
         }
         const place = new Map(numbers).set(name, zeroAt.value);
         const verdict = verdictAt(place, others, about);
+        // Then it isn't needed in general, so don't go looking for an accident.
         if (verdict === 'right' && isUnusual) {
           return false;
         }
@@ -545,6 +547,7 @@ function cannotSplit(polynomial, degree, zeros) {
   if (degree === 1) {
     return true;
   }
+  // Next to roots, a factor can have a root in it, and then its solution isn't a fraction.
   if (hasRoots({ top: polynomial })) {
     return degree === 2 && !zeros.length;
   }
@@ -630,10 +633,7 @@ function verdictAt(numbers, others, about) {
     }
     const isMeaningless = about.divided.some(isZeroHere);
     if (!about.solutions) {
-      // Every x was a solution, and all that can change that is a division by 0.
-      if (isMeaningless) {
-        return 'wrong';
-      }
+      // Every x was a solution, and all that can change that is a division by 0. isNeeded knows that already.
       return 'unknown';
     }
     const answer = [];
@@ -669,15 +669,13 @@ function compareAt(answer, top, bottoms) {
   if (answer.some((solution) => solution.value && bottoms.some((bottom) => makesZero(bottom, solution)))) {
     return 'wrong';
   }
-  const allowed = withoutShared(top, bottoms);
-  const solutions = solvePolynomial(joinParts(allowed, standIn).top, standIn, nothing, nothing);
-  if (solutions.length > answer.length || (answer.length && !solutions.length)) {
-    return 'wrong';
-  }
-  // x=a and x=-a can be the same, so fewer solutions than that is only a proof if all are exact.
+  // Answers that aren't exact can't be compared safely: two of them may be the same number.
   if (answer.some((solution) => !solution.value || solution.inside)) {
     return 'unknown';
   }
+  const allowed = withoutShared(top, bottoms);
+  const solutions = solvePolynomial(joinParts(allowed, standIn).top, standIn, nothing, nothing);
+  // x=a and x=-a can be the same too.
   const different = withoutRepeats(answer);
   if (different.length === solutions.length && different.every((solution) => makesZero(top, solution))) {
     return 'right';
@@ -767,6 +765,7 @@ function withoutContent(parts) {
   const left = [];
   for (const part of parts) {
     const divided = v.divide(part, content, nothing);
+    // Only for safety, next to roots: no equation is known that gets here.
     if (p.hasLetters(divided.bottom)) {
       return same;
     }
@@ -820,6 +819,7 @@ function factorsOnce(value) {
     }
   }
   const once = v.divide(v.fromPolynomial(value.top), repeated, nothing);
+  // Only for safety, next to roots: no equation is known that gets here.
   if (p.hasLetters(once.bottom)) {
     return value;
   }
@@ -846,7 +846,8 @@ function quotientOf(parts, divisor) {
   const { quotient } = longDivision(parts, divisor);
   const whole = coefficientsOf(joinParts(quotient, standIn).top, standIn);
   const left = withoutContent(whole).parts;
-  // Next to roots a factor can be missed. There is none if some coefficient is just a number.
+  // Next to roots a factor can be missed, and it must not become a condition. isNeeded would most
+  // likely refuse it later, but this is sure. There is none if some coefficient is just a number.
   const isSure = !left.some(hasRoots) || left.some((part) => !v.isZero(part) && !v.hasLetters(part));
   if (left.some(v.hasLetters) && !isSure) {
     throw new Problem('unsupported', 'letters and roots in what is divided by');

@@ -176,6 +176,21 @@ const conditions = [
   ['\\frac{\\sqrt{2}x+a}{x^{3}-a}=0', 'x=-\\frac{\\sqrt{2}a}{2}', ['a\\ne0']],
   // Here a and b can't be 0, so it has to try numbers below 1 to make a^2+b^2 exactly 1.
   ['\\frac{(a^{2}+b^{2}-1)(ax+b)}{x}=0', 'x=-\\frac{b}{a}', ['a^{2}+b^{2}-1\\ne0', 'b\\ne0', 'a\\ne0']],
+  ['\\frac{1}{k}\\cdot\\frac{1}{k^{3}}\\cdot\\frac{x-2}{x}=0', 'x=2', ['k\\ne0']],
+  // (a^2+1)(a+b), where only a+b can be 0.
+  ['\\frac{(ax+1)(x+b)}{x-a}=0', 'x=-\\frac{1}{a}\\lor x=-b', ['a+b\\ne0', 'a\\ne0']],
+  // (a^2+2)(2a^2-1), where only the second can be 0.
+  ['\\frac{(x^{2}-2)(x^{2}+a^{2})}{ax+1}=0', 'x=-\\sqrt{2}\\lor x=\\sqrt{2}', ['2a^{2}-1\\ne0', 'a\\ne0']],
+  // a^4+a+1 is never 0.
+  ['\\frac{(a^{4}+a+1)(x^{2}+1)}{x-1}=0', null, []],
+  // A cube root also has a value below 0, so a+1 stays.
+  ['\\frac{x^{3}-a}{x-a}=0', 'x=\\sqrt[3]{a}', ['a^{3}-a\\ne0']],
+  ['\\frac{1}{a}\\cdot\\frac{x^{2}-a}{x^{2}+1}=0', 'x=\\sqrt{a}\\lor x=-\\sqrt{a}', ['a\\ne0', 'a\\ge0']],
+  // Two roots at once, also where one of them comes to a whole number.
+  ['\\frac{(x^{2}+b)(x^{2}-2)}{x-a}=0', 'x=\\sqrt{2}\\lor x=-\\sqrt{2}\\lor x=\\sqrt{-b}\\lor x=-\\sqrt{-b}', ['a^{4}+a^{2}b-2a^{2}-2b\\ne0', 'b\\le0']],
+  ['\\frac{(x^{2}-a^{2})(x^{2}+b)}{x-\\sqrt{2}}=0', 'x=a\\lor x=-a\\lor x=\\sqrt{-b}\\lor x=-\\sqrt{-b}', ['a^{2}b+2a^{2}-2b-4\\ne0', 'b\\le0']],
+  // b(ab-1) next to a root.
+  ['\\frac{x}{(ab-1)(ax+b)(x-\\sqrt{2})}=0', 'x=0', ['\\sqrt{2}ab^{2}-\\sqrt{2}b\\ne0']],
   // Several factors, each of them needed by itself.
   ['\\frac{(a^{2}-b^{2})(x^{2}+1)}{x-1}=0', null, ['a^{2}-b^{2}\\ne0']],
   ['\\frac{(a-1)(a+b)(x^{2}+1)}{x-1}=0', null, ['a^{2}+ab-a-b\\ne0']],
@@ -232,6 +247,22 @@ test('refuses a condition that is never needed', () => {
   }
 });
 
+test('refuses conditions that it cannot take apart or cannot find exact numbers for', () => {
+  const refused = [
+    // (a^2+b^2)(a+b^3): only the first factor may be 0 at a place it tries.
+    '\\frac{x+b}{(x^{2}+a^{2})(x^{3}-a)}=0',
+    // b has to be at most 0 as well, and b^3+6b^2+9b+1 is 0 at three numbers that aren't fractions.
+    '\\frac{x^{2}+b}{x^{3}-3x+1}=0',
+    // a^2-b and -b are both at least 0 here, and a^2-b is 0 only where a and b are.
+    '\\frac{x^{2}+b}{(a^{2}-b)(x-a)}=0',
+    // Next to roots it may miss a factor, such as b in b(a^2+sqrt(2)).
+    '\\frac{(a^{2}b+\\sqrt{2}b)(x-a)}{x+b}=0',
+    '\\frac{(ax+1)(\\sqrt{2}x+a)}{x^{2}+1}=0',
+  ];
+  for (const latex of refused) {
+    assert.equal(solve(latex).problem, 'unsupported', latex);
+  }
+});
 test('does not stop at numbers that make a whole condition 0', () => {
   // With b = 0, b(a+sqrt(2)) is 0 for every a. This once crashed.
   assert.deepEqual(solve('\\frac{x-b}{(a+\\sqrt{2})x}=0').assuming, ['a+\\sqrt{2}\\ne0', 'b\\ne0']);
