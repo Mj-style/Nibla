@@ -89,8 +89,17 @@ function* conditionsBeside(page, step) {
   const quotes = [...step.from, ...(step.earlier ?? []), ...(step.beside ?? []), step.to];
   const isInStep = (line) => quotes.some((quote) => quote.line === line.id);
   const below = linesBelow(page, step.to.line);
-  // Most pages have no such list, so this waits for one.
-  let equations = null;
+  const lines = new Map(page.lines.map((line) => [line.id, line]));
+  // The equations in each line, by its id. Most pages have no such list, so this waits for one.
+  const known = new Map();
+  const equationsOf = (line) => {
+    if (!known.has(line.id)) {
+      const { latex } = line.reading;
+      spend(latex.length * stepsToRead);
+      known.set(line.id, equationsIn(latex));
+    }
+    return known.get(line.id);
+  };
   for (const line of page.lines) {
     if (!line.reading || isInStep(line)) {
       continue;
@@ -109,20 +118,17 @@ function* conditionsBeside(page, step) {
       yield found;
       continue;
     }
-    equations ??= page.lines.filter((other) => other.reading && !isInStep(other)).flatMap(equationsOf);
-    const isAnswer = followsEquation(page, line);
-    yield found.filter((part) => !part.isList || !(isAnswer || areAnswers(part, equations)));
+    const others = found.filter(({ isList }) => !isList);
+    if (!followsEquation(lines, line, equationsOf)) {
+      const equations = page.lines.filter((other) => other.reading && !isInStep(other)).flatMap(equationsOf);
+      others.push(...found.filter((part) => part.isList && !areAnswers(part, equations)));
+    }
+    yield others;
   }
 }
 
-function equationsOf({ reading: { latex } }) {
-  spend(latex.length * stepsToRead);
-  return equationsIn(latex);
-}
-
 /** Whether a line further up the same work has an equation, or is on another page, where we can't see it. */
-function followsEquation(page, line) {
-  const lines = new Map(page.lines.map((other) => [other.id, other]));
+function followsEquation(lines, line, equationsOf) {
   const seen = new Set();
   const queue = [...line.follows];
   while (queue.length > 0) {
