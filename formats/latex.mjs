@@ -3,11 +3,8 @@ const relation = /^(?:=|<|>|\\leq?|\\geq?|\\neq?|\\approx)$/;
 
 export const tokens = (latex) => [...latex.matchAll(/\\(?:begin|end)\{[^}]*\}|\\[a-zA-Z]+|\\.|./g)].map(([token]) => token);
 
-/** Leaves out spaces at both ends, and keeps the last space of "x\ ", which belongs to its backslash. */
-const trimmed = (latex) => latex.trimStart().replace(/(?<!\\)\s+$/, '');
-
-/** Splits wherever `isSplit` matches outside braces and brackets. */
-function split(latex, isSplit) {
+/** Splits wherever `isSplit` matches outside braces and brackets. `clean` takes the spaces off each piece. */
+function split(latex, isSplit, clean = (piece) => piece.trim()) {
   const pieces = [''];
   const splitters = [];
   let depth = 0;
@@ -19,7 +16,7 @@ function split(latex, isSplit) {
       pieces.push('');
     } else pieces[pieces.length - 1] += token;
   }
-  return { pieces: pieces.map(trimmed), splitters };
+  return { pieces: pieces.map(clean), splitters };
 }
 
 /**
@@ -272,6 +269,9 @@ const compares = /[<>]|\\(?:[lg]t|[lg]eq?|[lg]eqslant|neq?|gg|ll|not|in|notin)(?
 const usualSign = new Map([
   ['\\lt', '<'], ['\\gt', '>'], ['\\ll', '<'], ['\\gg', '>'], ['\\leq', '\\le'], ['\\geq', '\\ge'], ['\\leqslant', '\\le'], ['\\geqslant', '\\ge'], ['\\neq', '\\ne'],
 ]);
+// What comes after one of these was worked out from what stands before it.
+const leadsTo = /^(?:\\Rightarrow|\\implies|\\iff|\\Leftrightarrow|\\therefore)$/;
+const leadsToWord = /^(?:so|then|hence|thus|therefore)$/;
 const between = /^(?:[,;]|\\\\|\\q?quad|\\land|\\wedge|\\Rightarrow|\\implies|\\iff|\\Leftrightarrow|\\therefore|\\because)$/;
 // Words that rule out no numbers, wherever they stand.
 const plainWord =
@@ -284,6 +284,12 @@ const label = /^(?:\s|~|\\[,;: ])*(?:(?:[a-zA-Z]|\d+|[ivx]+)\)|(?:\d+\.|\((?:[a-
 const mostToRead = 500;
 // No letter with its label is longer than this.
 const mostInName = 40;
+
+/**
+ * Leaves out spaces at both ends, and keeps the last space of "x\ ", which belongs to its backslash. Only
+ * conditions are read this way. A value such as x\ =5 isn't read as one.
+ */
+const trimmed = (latex) => latex.trimStart().replace(/(?<!\\)\s+$/, '');
 
 /** The same with each sign written the usual way, and without the & that only lines things up. */
 function withUsualSigns(latex) {
@@ -361,14 +367,16 @@ function isInsideNumber(before, all, at) {
 }
 
 /**
- * What a line says, piece by piece. 'y=3,\ x>0' has two parts, each { latex, limit }. `limit` is true for words
- * that may rule numbers out, such as "is an integer". Such a part has no LaTeX.
+ * What a line says, piece by piece. 'y=3,\ x>0' has two parts, each { latex, limit, isResult }. `limit` is true
+ * for words that may rule numbers out, such as "is an integer". Such a part has no LaTeX. `isResult` is true for
+ * what comes after an arrow or a word such as "so".
  */
 function partsOf(written) {
   const latex = written.trim().replace(label, '').replace(/[.:]$/, '');
   const parts = [];
   // A system with nothing but words before it. Its rows are like a list.
   let isSystem = false;
+  let isResult = false;
   if (latex.length > mostToRead) {
     return parts;
   }
@@ -396,7 +404,7 @@ function partsOf(written) {
   const endPart = () => {
     const part = withoutSpace(text);
     if (part !== '') {
-      parts.push({ latex: part, limit: false });
+      parts.push({ latex: part, limit: false, isResult });
     }
     startPart();
   };
@@ -424,12 +432,13 @@ function partsOf(written) {
       } else {
         endPart();
       }
+      isResult ||= words.some((word) => leadsToWord.test(word));
       let isLimit = !words.every((word) => plainWord.test(word));
       if (parts.length === 0 && isEmpty) {
         isLimit = words.some((word) => limitingWord.test(word));
       }
       if (isLimit) {
-        parts.push({ latex: null, limit: true });
+        parts.push({ latex: null, limit: true, isResult });
       }
       at = end;
       continue;
@@ -440,7 +449,7 @@ function partsOf(written) {
       }
       endPart();
       const inside = insideBrackets(all, at);
-      parts.push(...partsOf(inside));
+      parts.push(...partsOf(inside).map((part) => ({ ...part, isResult: isResult || part.isResult })));
       at += tokens(inside).length + 1;
     } else if (token === ':' && /^\s*\d+\s*$/.test(text)) {
       // The number in \text{Case }2: only counts the cases.
@@ -450,6 +459,7 @@ function partsOf(written) {
       continue;
     } else if (depth === 0 && between.test(token)) {
       endPart();
+      isResult ||= leadsTo.test(token);
     } else if (depth === 0 && space.test(token) && isBetweenStatements(open, all, at, stop)) {
       endPart();
     } else if (token === '\\not' && all[at + 1] === '=') {
@@ -501,7 +511,7 @@ function withoutSpace(latex) {
 }
 
 /** The two sides of x\in A or 0<x, or more, and the signs between them. */
-const compared = (part) => split(part, (token) => comparison.test(token));
+const compared = (part) => split(part, (token) => comparison.test(token), trimmed);
 const isNumber = (latex) => latex.trim() !== '' && lettersUsed([latex.replaceAll('\\pi', '')]).used.size === 0;
 
 /** The letters in some LaTeX, each with its label, such as x_{1}. Words don't count, and \pi and e are numbers. */
@@ -527,10 +537,11 @@ function namesIn(latex) {
 }
 
 /**
- * The conditions in a line as a list of { latex, names, isWhole }, or null if it has no sign for one. `latex`
+ * The conditions in a line as a list of { latex, names, isWhole, isList }, or null if it has no sign for one. `latex`
  * uses only the signs the step checker reads, or is null if that can't be done, or if it is words such as
  * "is an integer".
  * `names` has the letters it is about. With `isWhole`, `latex` is what stands for a whole number.
+ * `isList` is true for a list of numbers, such as x\in\{2,3\}. Those may be the answers of a problem instead.
  */
 export function conditions(latex) {
   if (!compares.test(latex)) {
@@ -541,8 +552,8 @@ export function conditions(latex) {
   // The x in x,y>0, until its sign comes.
   let waiting = [];
   let last = null;
-  const add = (part, about = part) => found.push({ latex: part, names: namesIn(about), isWhole: false });
-  for (const { latex: part, limit } of parts) {
+  const add = (part, about = part, isList = false) => found.push({ latex: part, names: namesIn(about), isWhole: false, isList });
+  for (const { latex: part, limit, isResult } of parts) {
     if (limit) {
       // "n is an integer" is about n. Other words may be about every letter in the line.
       let names = namesIn(latex);
@@ -551,7 +562,7 @@ export function conditions(latex) {
         waiting = [];
       }
       for (const name of names) {
-        found.push({ latex: null, names: [name], isWhole: false });
+        found.push({ latex: null, names: [name], isWhole: false, isList: false });
       }
       continue;
     }
@@ -576,7 +587,7 @@ export function conditions(latex) {
     waiting = [];
     for (const subject of subjects) {
       if (splitters.includes('\\in') || splitters.includes('\\notin')) {
-        addSet(subject, splitters[0], pieces.slice(1).join(' '), add, found);
+        addSet(subject, splitters[0], pieces.slice(1).join(' '), isResult, add, found);
       } else if (splitters[0] === '\\ne' && splitters.length === 1) {
         addExcluded(subject, pieces[1], add);
       } else {
@@ -587,9 +598,23 @@ export function conditions(latex) {
   return found;
 }
 
+/** The equations in a line, each on its own: both of them in \text{Solve }x^{2}=4\Rightarrow x=\pm2. */
+export function equationsIn(latex) {
+  if (!latex.includes('=')) {
+    return [];
+  }
+  const found = [];
+  for (const { latex: part, limit } of partsOf(latex)) {
+    if (!limit && part.includes('=') && compared(part).splitters.length === 0) {
+      found.push(part);
+    }
+  }
+  return found;
+}
+
 /** x\ne\pm2 and x\ne2\lor-2 rule out both numbers, although the signs say that one is enough. */
 function addExcluded(subject, numbers, add) {
-  for (const choice of split(numbers, (token) => token === '\\lor').pieces) {
+  for (const choice of split(numbers, (token) => token === '\\lor', trimmed).pieces) {
     if (/\\(?:pm|mp)(?![a-zA-Z])/.test(choice)) {
       add(`${subject}\\ne ${choice.replace(/\\(?:pm|mp)(?![a-zA-Z])/g, '+')}`);
       add(`${subject}\\ne ${choice.replace(/\\(?:pm|mp)(?![a-zA-Z])/g, '-')}`);
@@ -599,27 +624,56 @@ function addExcluded(subject, numbers, add) {
   }
 }
 
-/** Writes x\in(0,5] as 0<x\le5. A union gives a choice, and \mathbb{R} says nothing. */
-function addSet(subject, sign, written, add, found) {
+/** The numbers in \{2,3\} or \{2\}\cup\{3\}, or null for another set. */
+function listedIn(set) {
+  const numbers = [];
+  for (const part of set.split('\\cup')) {
+    if (/^\\(?:emptyset|varnothing)$/.test(part)) {
+      continue;
+    }
+    if (!part.startsWith('\\{') || !part.endsWith('\\}')) {
+      return null;
+    }
+    const { pieces } = split(part.slice(2, -2), (token) => token === ',' || token === ';');
+    if (pieces.length === 1 && pieces[0] === '') {
+      continue;
+    }
+    if (!pieces.every(isNumber)) {
+      return null;
+    }
+    numbers.push(...pieces);
+  }
+  return numbers;
+}
+
+/**
+ * Writes x\in(0,5] as 0<x\le5. A union gives a choice, and \mathbb{R} says nothing. Neither does a list of
+ * numbers that the line works out from something else, nor one without numbers.
+ */
+function addSet(subject, sign, written, isResult, add, found) {
   const set = piecesOf(written).join('');
-  const list = set.match(/^(\\mathbb\{?R\}?(?:\\setminus|\\backslash))?\\\{([^{}]*)\\\}$/);
-  if (list && (sign === '\\notin' || list[1])) {
-    for (const number of list[2].split(',')) {
+  const excluded = set.match(/^(\\mathbb\{?R\}?(?:\\setminus|\\backslash))?\\\{([^{}]*)\\\}$/);
+  if (excluded && (sign === '\\notin' || excluded[1])) {
+    for (const number of excluded[2].split(',')) {
       addExcluded(subject, number, add);
     }
     return;
   }
-  if (list && list[2].split(',').every(isNumber)) {
-    add(list[2].split(',').map((number) => `${subject}=${number}`).join('\\lor '));
-    return;
-  }
   if (sign === '\\in') {
+    const numbers = listedIn(set);
+    if (numbers !== null) {
+      if (numbers.length > 0 && !isResult) {
+        const text = numbers.map((number) => `${subject}=${number}`).join('\\lor ');
+        add(text, text, true);
+      }
+      return;
+    }
     if (/^\\mathbb\{?[RC]\}?$/.test(set)) {
       return;
     }
     const whole = set.match(/^\\mathbb\{?[ZN]\}?(\^\{?\+\}?|_\{>0\})?$/);
     if (whole) {
-      found.push({ latex: subject, names: namesIn(subject), isWhole: true });
+      found.push({ latex: subject, names: namesIn(subject), isWhole: true, isList: false });
       if (whole[1]) {
         add(`${subject}>0`);
       } else if (set.includes('N')) {

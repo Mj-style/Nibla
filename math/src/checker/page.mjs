@@ -1,9 +1,9 @@
 // Finds the step that ends at one line of a page, and checks it.
-import { conditions, definition, isContinued, isStatement, lettersUsed, mattersTo, tokens } from '../../../formats/latex.mjs';
+import { conditions, definition, equationsIn, isContinued, isStatement, lettersUsed, mattersTo, tokens } from '../../../formats/latex.mjs';
 import { attempt, isOutOfSteps } from '../attempt.mjs';
 import { spend } from '../rational.mjs';
 import { check, idMaker } from './check.mjs';
-import { missingAnswers, ruleOutAll } from './conditions.mjs';
+import { areAnswers, missingAnswers, ruleOutAll } from './conditions.mjs';
 import { readLine } from './line.mjs';
 
 const unsure = { verdict: 'unsure' };
@@ -81,12 +81,18 @@ function mayBeRuledOut(page, step) {
   return ruledOut !== false;
 }
 
-/** What `conditions` gives for each line that isn't part of the step. */
+/**
+ * What `conditions` gives for each line that isn't part of the step. A list such as x\in\{2,3\} is left out if it
+ * may be the answers of another problem: if it follows an equation, or if all its numbers fit one on the page.
+ */
 function* conditionsBeside(page, step) {
   const quotes = [...step.from, ...(step.earlier ?? []), ...(step.beside ?? []), step.to];
+  const isInStep = (line) => quotes.some((quote) => quote.line === line.id);
   const below = linesBelow(page, step.to.line);
+  // Most pages have no such list, so this waits for one.
+  let equations = null;
   for (const line of page.lines) {
-    if (!line.reading || quotes.some((quote) => quote.line === line.id)) {
+    if (!line.reading || isInStep(line)) {
       continue;
     }
     const found = conditions(line.reading.latex);
@@ -96,10 +102,45 @@ function* conditionsBeside(page, step) {
     // Reading is work too.
     spend(line.reading.latex.length * stepsToRead);
     // What follows from a step can't explain it.
-    if (!below.has(line.id)) {
-      yield found;
+    if (below.has(line.id)) {
+      continue;
     }
+    if (!found.some(({ isList }) => isList)) {
+      yield found;
+      continue;
+    }
+    equations ??= page.lines.filter((other) => other.reading && !isInStep(other)).flatMap(equationsOf);
+    const isAnswer = followsEquation(page, line);
+    yield found.filter((part) => !part.isList || !(isAnswer || areAnswers(part, equations)));
   }
+}
+
+function equationsOf({ reading: { latex } }) {
+  spend(latex.length * stepsToRead);
+  return equationsIn(latex);
+}
+
+/** Whether a line further up the same work has an equation, or is on another page, where we can't see it. */
+function followsEquation(page, line) {
+  const lines = new Map(page.lines.map((other) => [other.id, other]));
+  const seen = new Set();
+  const queue = [...line.follows];
+  while (queue.length > 0) {
+    const next = queue.pop();
+    if (next.page) {
+      return true;
+    }
+    if (seen.has(next.line)) {
+      continue;
+    }
+    seen.add(next.line);
+    const above = lines.get(next.line);
+    if (above?.reading && equationsOf(above).length > 0) {
+      return true;
+    }
+    queue.push(...(above?.follows ?? []));
+  }
+  return false;
 }
 
 /**

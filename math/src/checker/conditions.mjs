@@ -26,36 +26,128 @@ export function missingAnswers(step) {
   // A line further up about other letters says nothing about these answers.
   const earlier = readAll(step.earlier).filter((line) => [...line.letters].every((name) => name === letter));
   const assuming = (step.assuming ?? []).map(readLine);
-  const { points } = pointsFor({ from, earlier, beside: readAll(step.beside), assuming, to });
-  const valuesOf = (list) => list.map(({ values }) => values.get(letter));
-  const left = valuesOf(points.filter((point) => point.proof));
-  const kept = valuesOf(points.filter((point) => !point.proof));
-  if (left.length === 0 || addsAnswer(to, [...from, ...earlier, ...assuming], letter, kept)) {
+  const beside = readAll(step.beside);
+  const { points } = pointsFor({ from, earlier, beside, assuming, to });
+  const answers = answersOf(to, letter);
+  if (answers === null) {
+    return null;
+  }
+  const before = [...from, ...earlier, ...assuming];
+  const isOld = (answer) => before.every((line) => workOut(line, new Map([[letter, answer]]))?.true);
+  const { left, kept, added } = pairUp({ points, answers, beside, to, letter, isOld });
+  if (left.length === 0 || added) {
     return null;
   }
   return { letter, left, kept };
 }
 
+/** The numbers that make an equation true, or null if we can't find them all. */
+function answersOf(line, letter) {
+  const { found, complete } = solutions([line], [letter]);
+  if (!complete) {
+    return null;
+  }
+  const answers = [];
+  for (const { known } of found) {
+    const own = workOut(line, known);
+    if (own === null) {
+      return null;
+    }
+    // Solving may suggest a number that isn't an answer.
+    if (own.true) {
+      answers.push(known.get(letter));
+    }
+  }
+  return answers;
+}
+
 // How far off a rounded answer may be. It is as much as points.mjs allows.
 const mostRounding = 0.15;
 
-/** Whether the new line has an answer that doesn't fit every line before it, or may have one. */
-function addsAnswer(to, before, letter, kept) {
-  const { found, complete } = solutions([to], [letter]);
-  if (!complete) {
-    return true;
-  }
-  // x=1.41 after x^{2}=2 keeps an answer and rounds it. That isn't a new one.
-  const rounded = kept.filter((answer) => !workOut(to, new Map([[letter, answer]]))?.true).map(toNumber);
-  for (const { known } of found) {
-    const own = workOut(to, known);
-    if (own === null) {
-      return true;
+/**
+ * Sorts the old answers into those the step leaves out and those it keeps, and says whether it adds one.
+ *
+ * x=1.41 after x^{2}=2 keeps an answer and rounds it. But one number stands for one old answer only. So after
+ * (2x-3)(x-2)=0, x=2 is not also 3/2 rounded to a whole number. Other lines under the same equation may give
+ * old answers too. What they give can't be given again in another form.
+ */
+function pairUp({ points, answers, beside, to, letter, isOld }) {
+  const left = [];
+  const kept = [];
+  const close = [];
+  for (const { values, proof } of points) {
+    const answer = values.get(letter);
+    // Several ways to solve the old line may end at the same number.
+    if ([...left, ...kept, ...close].some((other) => v.equal(other, answer))) {
+      continue;
     }
-    const size = toNumber(known.get(letter));
-    const isRounded = rounded.some((answer) => Math.abs(answer - size) <= mostRounding * Math.abs(answer));
-    // Solving may suggest a number that isn't an answer.
-    if (own.true && !isRounded && !before.every((line) => workOut(line, known)?.true)) {
+    const worked = [to, ...beside].map((line) => workOut(line, values));
+    if (proof) {
+      left.push(answer);
+    } else if (worked.some((line) => line === null || line.true)) {
+      // A line that has no value here may cover this answer.
+      kept.push(answer);
+    } else {
+      close.push(answer);
+    }
+  }
+
+  const fresh = answers.filter((answer) => !isOld(answer));
+  const others = beside.filter((line) => isEquation(line) && !line.continued).flatMap((line) => answersOf(line, letter) ?? []);
+  const written = [...answers, ...others];
+  const free = [...fresh, ...others.filter((answer) => !isOld(answer))];
+  const pairs = [];
+  for (const old of close) {
+    for (const answer of free) {
+      if (isNear(old, answer)) {
+        pairs.push({ old, answer, gap: Math.abs(toNumber(old) - toNumber(answer)) });
+      }
+    }
+  }
+  // The closest ones belong together.
+  pairs.sort((a, b) => a.gap - b.gap);
+  const used = new Set();
+  for (const { old, answer } of pairs) {
+    if (!used.has(old) && !used.has(answer)) {
+      used.add(old);
+      used.add(answer);
+    }
+  }
+  for (const old of close) {
+    // In x=\sqrt{2}=1.41 no number makes the whole line true, so there is nothing to pair with.
+    if (used.has(old) || written.length === 0) {
+      kept.push(old);
+    } else {
+      left.push(old);
+    }
+  }
+  return { left, kept, added: fresh.some((answer) => !used.has(answer)) };
+}
+
+function isNear(old, answer) {
+  const size = toNumber(old);
+  return Math.abs(size - toNumber(answer)) <= mostRounding * Math.abs(size);
+}
+
+/**
+ * Whether a list of numbers such as x\in\{2,3\} may be the answers of one of these equations. Then it says
+ * nothing about other problems. In x\in\{1,2,3\} the writer may choose from more numbers than the answers.
+ */
+export function areAnswers({ latex, names }, equations) {
+  const list = safely(() => readLine(latex));
+  if (list === null) {
+    return false;
+  }
+  const numbers = safely(() => answersOf(list, names[0]));
+  if (numbers === null || numbers.length === 0) {
+    return false;
+  }
+  for (const equation of equations) {
+    const line = safely(() => readLine(equation));
+    if (line === null || !isEquation(line) || line.continued || line.letters.size !== 1 || !line.letters.has(names[0])) {
+      continue;
+    }
+    if (numbers.every((number) => safely(() => workOut(line, new Map([[names[0], number]])))?.true)) {
       return true;
     }
   }

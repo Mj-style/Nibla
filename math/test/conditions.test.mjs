@@ -413,6 +413,92 @@ test('quiet: a rounded answer, one that earlier lines rule out, and a label befo
   assert.equal(beside(['\\text{positive integer }x<10'], 'x^{2}=4', 'x=2'), 'unsure');
 });
 
+// One answer of the new line stands for one answer of the old one. Each page is [condition, old line, lines that
+// follow it], and the last of those is the step.
+const answersCloseTogether = [
+  // An exact answer isn't also another one, rounded.
+  ['0<x', '(2x-3)(x-2)(x+1)=0', 'x=2'], ['5>x>1', '(2x-3)(x-2)(x+1)=0', 'x=2'], ['0<x', 'x^{3}-2x^{2}-3x+6=0', 'x=2'],
+  ['0<x', 'x^{4}-7x^{2}+12=0', 'x=2'], ['0<x', '(2x-1)(x-1)(x+4)=0', 'x=1'], ['0<x', '(x^{2}-5)(x-2)(x+1)=0', 'x=2'],
+  // A rounded answer only stands for the closest one, so the other number is new.
+  ['0<x', 'x^{2}-x-50=0', 'x=7.59\\lor x=6.59'], ['0<x', 'x^{2}-x-50=0', 'x=6.59\\lor x=7.59'], ['0<x', 'x^{2}-0.5x-12=0', 'x=3.72\\lor x=3.22'],
+  ['0<x', 'x^{2}-x-50=0', 'x=7.6\\lor x=8'], ['0<x', 'x^{2}=5', 'x=2.24\\lor x=2.5'],
+  // Another line under the same equation gives the close answer already.
+  ['0<x', '(x-20)(x+18)=0', 'x=20', 'x=18'], ['x\\in\\mathbb{N}', '(x-20)(x+18)=0', 'x=20', 'x=18'], ['0<x', '(x-20)(x+18)=0', 'x=20', 'x=17'],
+  ['0<x', '(x-20)(x+18)=0', 'x=20', 'x=21'], ['0<x', '(x-20)(x+18)=0', 'x=20', 'x=23'], ['0<x', 'x^{2}-x-110=0', 'x=11', 'x=10'],
+];
+for (const [condition, from, ...under] of answersCloseTogether) {
+  test(`one answer is not two: ${condition}  |  ${from}  |  ${under.join('  |  ')}`, () => {
+    const above = [[condition], [from]];
+    const below = [[from]];
+    for (const latex of under) {
+      above.push([latex, [1]]);
+      below.push([latex, [0]]);
+    }
+    below.push([condition]);
+    assert.equal(onPage(above, above.length - 1), 'slip');
+    assert.equal(onPage(below, below.length - 2), 'slip');
+  });
+}
+test('quiet: a close answer that the condition rules out, and answers that are each rounded', () => {
+  assert.notEqual(beside(['1.6<x'], '(2x-3)(x-2)(x+1)=0', 'x=2'), 'slip');
+  assert.notEqual(beside(['0<x'], 'x^{2}-x-50=0', 'x=7.59'), 'slip');
+  assert.notEqual(beside(['0<x'], '(x^{2}-2)(x^{2}-3)=0', 'x=1.41\\lor x=1.73'), 'slip');
+  assert.notEqual(beside(['0<x'], '(x^{2}-3)(x-2)=0', 'x=1.73\\lor x=2'), 'slip');
+  assert.notEqual(beside(['0<x'], 'x^{2}=2', 'x=\\sqrt{2}=1.41'), 'slip');
+  // The same two answers on two lines.
+  assert.notEqual(onPage([['0<x'], ['(x^{2}-2)(x^{2}-3)=0'], ['x=1.41', [1]], ['x=1.73', [1]]], 3), 'slip');
+  assert.notEqual(onPage([['0<x'], ['(x^{2}-3)(x-2)=0'], ['x=2', [1]], ['x=1.73', [1]]], 3), 'slip');
+});
+
+test('a value with a written space before its sign counts as on main, which reads none there', () => {
+  const slips = [
+    ['2(a+3)', '=2a+3'], ['2a=6', 'a=4'], ['3a>6', 'a<2'], ['a^{2}=4', 'a=3'], ['a^{2}=4', 'a=2'], ['(a-2)^{2}', '=a^{2}-4'],
+  ];
+  const right = [['2(a+3)', '=2a+6'], ['\\frac{a}{a-3}=2', 'a=2(a-3)']];
+  for (const letter of ['a', 'x']) {
+    // The a of \frac stays.
+    const rename = (latex) => latex.replace(/(?<![\\a-z])a|a(?![a-z])/g, letter);
+    for (const [from, to] of slips) {
+      assert.equal(beside([`${letter}\\ =5`], rename(from), rename(to)), 'slip', `${letter}  ${to}`);
+    }
+    for (const [from, to] of right) {
+      assert.equal(beside([`${letter}\\ =5`], rename(from), rename(to)), 'holds', `${letter}  ${to}`);
+    }
+  }
+  assert.equal(beside(['y\\ =2x+1'], 'y=2(x+3)', '=2x+3'), 'slip');
+});
+
+const answerSets = [
+  'x\\in\\{2,3\\}', 'x\\in\\left\\{2,3\\right\\}', 'x\\in\\{2;3\\}', 'x\\in\\{2\\}\\cup\\{3\\}', 'x\\in\\{\\frac{4}{2},\\sqrt{9}\\}', '\\text{so }x\\in\\{2,3\\}',
+];
+for (const answers of answerSets) {
+  test(`${answers} as the answers of another problem is not a condition`, () => {
+    const pages = [
+      [['x^{2}-5x+6=0'], [answers, [0]], ['x^{2}=4'], ['x=2', [2]]],
+      // Under a line in between, and without a link.
+      [['x^{2}-5x+6=0'], ['(x-2)(x-3)=0', [0]], [answers, [1]], ['x^{2}=4'], ['x=2', [3]]],
+      [['x^{2}-5x+6=0'], [answers], ['x^{2}=4'], ['x=2', [2]]],
+      [[`x^{2}-5x+6=0\\Rightarrow ${answers}`], ['x^{2}=4'], ['x=2', [1]]],
+      [[`x^{2}-5x+6=0,\\ ${answers}`], ['x^{2}=4'], ['x=2', [1]]],
+    ];
+    for (const page of pages) {
+      assert.equal(onPage(page, page.length - 1), 'slip', JSON.stringify(page));
+    }
+    assert.equal(onPage([['x^{2}=4'], ['x=2', [0]], ['x^{2}-5x+6=0'], [answers, [2]]], 1), 'slip');
+  });
+}
+test('wrong answers of another problem, or none, are not a condition either', () => {
+  for (const answers of ['x\\in\\{2,4\\}', 'x\\in\\emptyset', 'x\\in\\varnothing', 'x\\in\\{\\}']) {
+    assert.equal(besideChainsOf([['x^{2}-5x+6=0', answers]], ['x^{2}=4', 'x=2']), 'slip', answers);
+  }
+  assert.equal(beside(['\\therefore x\\in\\{2,3\\}'], 'x^{2}=4', 'x=2'), 'slip');
+});
+test('quiet: a list of the numbers to choose from is a condition', () => {
+  for (const list of ['x\\in\\{1,2,3\\}', 'x\\in\\{\\frac{1}{2},2\\}', 'x^{2}=4,\\ x\\in\\{1,2,3\\}']) {
+    assert.equal(besideChainsOf([list, ['x^{2}-5x+6=0', 'x=2\\lor x=3']], ['x^{2}=4', 'x=2']), 'unsure', list);
+  }
+});
+
 // Correct work that still gets a mark, as it did before conditions were read this way. These are known false
 // alarms. The one rule in conditions.mjs leaves them out on purpose, and a later change may turn them around.
 const knownFalseAlarms = [
