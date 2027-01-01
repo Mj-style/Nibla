@@ -1,5 +1,5 @@
 // Finds the step that ends at one line of a page, and checks it.
-import { conditions, definition, definitions, isContinued, isStatement, lettersUsed, mattersTo, tokens } from '../../../formats/latex.mjs';
+import { conditions, definition, isContinued, isStatement, lettersUsed, mattersTo, tokens } from '../../../formats/latex.mjs';
 import { attempt, isOutOfSteps } from '../attempt.mjs';
 import { spend } from '../rational.mjs';
 import { check, idMaker } from './check.mjs';
@@ -139,7 +139,7 @@ function stepTo(page, id) {
   // If a line of its own says a=5 and this step uses a, the writer may have put the 5 in.
   // validate.mjs refuses a hint for which this is so, with the same rule from latex.mjs.
   const letters = lettersUsed([...first, id].map(latexOf));
-  if (page.lines.some((other) => !other.follows.length && !all.includes(other.id) && givesValue(other, letters))) return null;
+  if (page.lines.some((other) => !other.follows.length && !all.includes(other.id) && defines(other, letters))) return null;
 
   const earlier = above.filter((name) => !first.includes(name) && isStatement(latexOf(name)));
   const assuming = [...new Set(above.flatMap((name) => lines.get(name).assuming ?? []))];
@@ -151,9 +151,6 @@ function stepTo(page, id) {
     to: quote(id),
   };
 }
-
-/** Whether a line gives a value to one of these letters, in any of the ways that `definitions` reads. */
-const givesValue = (line, letters) => line.reading && definitions(line.reading.latex).some((defined) => mattersTo(defined, letters));
 
 /** Whether a line says what one of these letters is. For f(x)= or y_{1}=, that is the f or the y. */
 function defines(line, letters) {

@@ -1,4 +1,4 @@
-// How the step checker reads conditions and values that stand elsewhere on a page.
+// How the step checker reads conditions that stand elsewhere on a page.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -148,19 +148,23 @@ for (const page of notExplained) {
   });
 }
 
-// The value of a, written in other ways than a=5.
-const givesA = [
-  '5=a', '2+3=a', 'b=3,a=5', 'a=5,b=3', 'a=5;b=3', 'b=3\\text{ and }a=5', 'b=a=5', '\\begin{cases}a=5\\\\b=3\\end{cases}', '\\begin{cases}b=3\\\\5=a\\end{cases}',
-  'a=\\pm2', 'a=2\\lor a=3', 'a=2\\text{ or }a=3', 'a\\approx5', '5\\approx a', 'a=5\\text{ m}', '\\text{Let }b=3,a=5', '(a=5)', 'b=3,\\ 0<x,\\ a=5',
+// The value of a, written in other ways than a=5, changes nothing. Main reads only values like a=5.
+const otherValues = [
+  '5=a', 'b=3,a=5', 'b=3\\text{ and }a=5', '\\begin{cases}a=5\\\\b=3\\end{cases}', 'a=\\pm5', 'a=5\\lor a=3', 'a\\approx5', 'b=3,\\ 0<x,\\ a=5',
+  'v=u+at,\\ a=5', '2a=10\\Rightarrow a=5',
 ];
-for (const value of givesA) {
-  test(`is quiet when ${value} is on the page and the step uses a`, () => {
-    assert.equal(beside([value], 'a^{2}+2a', '=a^{2}+3a'), 'unsure');
-    assert.equal(onPage([['a^{2}+2a'], ['=a^{2}+3a', [0]], [value]], 1), 'unsure');
-    assert.equal(beside([value], '2(y+3)', '=2y+3'), 'slip');
+for (const value of otherValues) {
+  test(`${value} on the page hides no slip`, () => {
+    for (const [from, to] of [['2(a+3)', '=2a+3'], ['2a=6', 'a=4'], ['3a>6', 'a<2'], ['a^{2}=25', 'a=5']]) {
+      assert.equal(beside([value], from, to), 'slip', to);
+      assert.equal(onPage([[from], [to, [0]], [value]], 1), 'slip', to);
+    }
+    // With the 5 put in everywhere, no number proves a slip.
+    assert.equal(beside([value], '2a+3', '=13'), 'unsure');
   });
 }
-test('a value worked out elsewhere counts', () => {
+test('a value like a=5 counts as before', () => {
+  assert.equal(beside(['a=5'], '2(a+3)', '=2a+3'), 'unsure');
   const start = [['20=4a'], ['a=5', [0]], ['a^{2}+2a']];
   assert.equal(onPage([...start, ['=a^{2}+10', [2]]], 3), 'unsure');
   assert.equal(onPage([...start, ['=a^{2}+3a+1', [2]]], 3), 'slip');
@@ -322,10 +326,6 @@ for (const answer of answersInOneLine) {
     assert.equal(beside([answer], 'x+7=3', 'x=10'), 'slip');
   });
 }
-test('a formula with what is given for it gives a value', () => {
-  assert.equal(beside(['v^{2}=u^{2}+2as,\\ a=5'], 'a^{2}+2a', '=a^{2}+3a'), 'unsure');
-});
-
 // The middle case of |x-1|+|x+2|=5 has no answer, however its two ends are written. So that step leaves out both.
 const middleCase = [
   ['\\text{Case 2: }x\\ge-2\\text{ and }x<1'], ['-2\\le x,\\ x<1'], ['-2\\le x\\land x<1'], ['\\begin{cases}x\\ge-2\\\\x<1\\end{cases}'], ['\\text{Case 2: }\\begin{cases}x\\ge-2\\\\x<1\\end{cases}'],
@@ -426,8 +426,8 @@ const knownFalseAlarms = [
   ['-5>x', '\\sqrt{(x+5)^{2}}', '=-(x+5)'],
   // A condition on x for x_1, and one that needs another letter.
   ['0<x', 'x_{1}^{2}=4', 'x_{1}=2'], ['0<x<y', 'x^{2}=4', 'x=2'], ['y>x,\\ y<0', 'x^{2}=4', 'x=-2'],
-  // A value worked out elsewhere, written in another way than a=5, or in one line.
-  ['2a=10\\Rightarrow a=5', 'a^{2}+2a', '=a^{2}+10'], [['20=4a', '5=a'], 'a^{2}+2a', '=a^{2}+10'],
+  // A value written in another way than a=5, and put in for only one of two letters.
+  ['5=a', 'a^{2}+2a', '=a^{2}+10'], ['b=3,\\ a=5', 'a^{2}+2a', '=a^{2}+10'], [['20=4a', '5=a'], 'a^{2}+2a', '=a^{2}+10'],
   // Not every answer of the new line can be found, or the condition has no sign.
   ['0\\ne x', 'x^{6}-x^{2}-x=0', 'x^{5}-x-1=0'], ['x\\text{ is positive}', 'x^{2}=4', 'x=2'],
   // A set without its letter.

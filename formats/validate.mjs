@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import Ajv2020 from 'ajv/dist/2020.js';
-import { definitions, isCondition, isStatement, lettersUsed, mattersTo, tokens } from './latex.mjs';
+import { definition, isCondition, isStatement, lettersUsed, mattersTo, tokens } from './latex.mjs';
 
 const ajv = new Ajv2020({ allErrors: true });
 for (const name of ['page', 'line', 'hint', 'check']) {
@@ -184,8 +184,8 @@ export function pageProblems(page) {
       if (other.follows.length > 0 || !other.reading || stepLines.has(other.id)) {
         continue;
       }
-      const defined = definitions(other.reading.latex).find((one) => mattersTo(one, letters));
-      if (defined) {
+      const defined = definition(other.reading.latex);
+      if (defined && mattersTo(defined, letters)) {
         found.push(`hint ${hint.id}: line ${other.id} defines ${defined.name}, but the step does not follow it`);
       }
     }

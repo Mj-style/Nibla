@@ -173,7 +173,7 @@ One false alarm costs more trust than one missed slip, so the checker stays quie
 | The numbers can't be written exactly | A solution of `x^{5}-x-1=0` |
 | The slip is inside a line that follows nothing | `2(x-3)=2x-3` on its own |
 
-A definition counts by its letter alone, so an unlinked `y_{1}=5` also matters to a step that uses only `y`, and `n=3` to one that uses `a_{n}`. An equation such as `y(y-3)=10` doesn't say what `y` is. These count as definitions too: `5=a`, `a=\pm2`, `a=2\lor a=3`, `a\approx5`, and each value in a list or a system, such as `b=3,\ a=5`. The `x=3` in `2x=6\Rightarrow x=3` doesn't, because it is an answer to something in its own line. `definitions` in `latex.mjs` has the rule, and the step checker uses it too.
+A definition counts by its letter alone, so an unlinked `y_{1}=5` also matters to a step that uses only `y`, and `n=3` to one that uses `a_{n}`. An equation such as `y(y-3)=10` doesn't say what `y` is.
 
 **Work further up** matters too. From √(x+2) = x, a writer may reach (x-2)(x+1) = 0 and then rightly drop x = -1. So `earlier` lists every full equation or inequality above `from` in the same work, and the numbers must make those true as well. After one slip, later steps often become `unsure` until it's fixed.
 

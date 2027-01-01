@@ -264,7 +264,7 @@ export function mattersTo({ letter, isPlain }, { used, labels }) {
   return used.has(letter) || (isPlain && labels.has(letter));
 }
 
-// ---- Conditions and values, however a page writes them ----
+// ---- Conditions, however a page writes them ----
 
 const comparison = /^(?:<|>|\\(?:le|ge|ne|in|notin))$/;
 const compares = /[<>]|\\(?:[lg]t|[lg]eq?|[lg]eqslant|neq?|gg|ll|not|in|notin)(?![a-zA-Z])/;
@@ -278,8 +278,6 @@ const plainWord =
   /^(?:let|for|if|when|where|with|as|since|assume|assuming|suppose|given|case|say|so|then|hence|thus|therefore|domain|condition|and|or|is|are|be|the|an|solve|graph|sketch|find|check|question|problem|exercise|example|part|answer|solution|[a-z]|\d*)$/;
 // Words in front of a condition are a label or a task, such as "Estimate", unless they have one of these.
 const limitingWord = /^(?:integers?|whole|natural|even|odd|primes?|rational|irrational|positive|negative|non\w*|multiples?|divisible|digits?|only|except|excluding|not|but|without|distinct|different|unless)$/;
-// What comes after one of these was worked out from what came before it.
-const leadsTo = /^(?:\\(?:Rightarrow|implies|iff|Leftrightarrow|therefore)|so|then|hence|thus|therefore)$/;
 // a), (b), 2. or (iii) in front of a line.
 const label = /^(?:\s|~|\\[,;: ])*(?:(?:[a-zA-Z]|\d+|[ivx]+)\)|(?:\d+\.|\((?:[a-zA-Z]|\d+|[ivx]+)\))(?=\s|~|\\[,;: ]))/;
 // Reading a line takes time that grows faster than its length. A longer line counts as it did before we read these.
@@ -363,9 +361,8 @@ function isInsideNumber(before, all, at) {
 }
 
 /**
- * What a line says, piece by piece: { parts, isSystem }. 'y=3,\ x>0' has two parts, each { latex, isResult, limit }.
- * The x=3 in 2x=6\Rightarrow x=3 is a result. `limit` is true for words that may rule numbers out, such as
- * "is an integer". Such a part has no LaTeX.
+ * What a line says, piece by piece. 'y=3,\ x>0' has two parts, each { latex, limit }. `limit` is true for words
+ * that may rule numbers out, such as "is an integer". Such a part has no LaTeX.
  */
 function partsOf(written) {
   const latex = written.trim().replace(label, '').replace(/[.:]$/, '');
@@ -373,10 +370,9 @@ function partsOf(written) {
   // A system with nothing but words before it. Its rows are like a list.
   let isSystem = false;
   if (latex.length > mostToRead) {
-    return { parts, isSystem };
+    return parts;
   }
   const all = tokens(latex);
-  let isResult = false;
   let text = '';
   // What `isBetweenStatements` needs to know of the part so far. `side` is what comes after its last sign.
   let open;
@@ -400,7 +396,7 @@ function partsOf(written) {
   const endPart = () => {
     const part = withoutSpace(text);
     if (part !== '') {
-      parts.push({ latex: part, isResult, limit: false });
+      parts.push({ latex: part, limit: false });
     }
     startPart();
   };
@@ -433,10 +429,7 @@ function partsOf(written) {
         isLimit = words.some((word) => limitingWord.test(word));
       }
       if (isLimit) {
-        parts.push({ latex: null, isResult, limit: true });
-      }
-      if (words.some((word) => leadsTo.test(word))) {
-        isResult = true;
+        parts.push({ latex: null, limit: true });
       }
       at = end;
       continue;
@@ -447,9 +440,7 @@ function partsOf(written) {
       }
       endPart();
       const inside = insideBrackets(all, at);
-      for (const part of partsOf(inside).parts) {
-        parts.push({ ...part, isResult: isResult || part.isResult });
-      }
+      parts.push(...partsOf(inside));
       at += tokens(inside).length + 1;
     } else if (token === ':' && /^\s*\d+\s*$/.test(text)) {
       // The number in \text{Case }2: only counts the cases.
@@ -459,11 +450,6 @@ function partsOf(written) {
       continue;
     } else if (depth === 0 && between.test(token)) {
       endPart();
-      if (leadsTo.test(token)) {
-        isResult = true;
-      } else if (token === '\\because') {
-        isResult = false;
-      }
     } else if (depth === 0 && space.test(token) && isBetweenStatements(open, all, at, stop)) {
       endPart();
     } else if (token === '\\not' && all[at + 1] === '=') {
@@ -481,7 +467,7 @@ function partsOf(written) {
     at += 1;
   }
   endPart();
-  return { parts, isSystem };
+  return parts;
 }
 
 const statesSomething = new RegExp(`=|${compares.source}`);
@@ -518,71 +504,6 @@ function withoutSpace(latex) {
 const compared = (part) => split(part, (token) => comparison.test(token));
 const isNumber = (latex) => latex.trim() !== '' && lettersUsed([latex.replaceAll('\\pi', '')]).used.size === 0;
 
-/**
- * Whether a line has an equation that this value solves, such as x^{2}=4 before x=2. With another letter in it, as
- * in v=u+at,\ a=5, the equation is a formula and the value was given, but in a system it is one to solve too.
- */
-function answers({ letter }, equations, isSystem) {
-  return equations.some(({ used, givesValue }) => used.has(letter) && !givesValue && (isSystem || used.size === 1));
-}
-
-/**
- * The values that a line gives, as a list of { name, letter, isPlain }. Besides a line that is a `definition`, that
- * is every definition in a list such as b=3,\ a=5, and a letter and a number on either side of an equals sign:
- * 5=a, a=\pm2, a=2\lor a=3, a\approx5, or a row of a system.
- *
- * The x=3 in 2x=6\Rightarrow x=3 is an answer to something in the same line. It says what x is in that problem
- * only, so it isn't a value given for the whole page.
- */
-export function definitions(latex) {
-  const found = [];
-  const whole = definition(latex);
-  if (whole !== null) {
-    found.push(whole);
-  }
-  if (!/=|\\approx/.test(latex)) {
-    return found;
-  }
-  const { parts, isSystem } = partsOf(latex);
-  const given = [];
-  const equations = [];
-  for (const { latex: written, isResult } of parts) {
-    if (written === null || !/=|\\approx/.test(written) || compares.test(written)) {
-      continue;
-    }
-    const part = written.replace(/\\approx(?![a-zA-Z])/g, '=');
-    const values = [];
-    for (const { sides, signs } of readLine(part).relations) {
-      if (signs.some((sign) => sign !== '=') || !sides.some(isNumber)) {
-        continue;
-      }
-      for (const side of sides) {
-        const name = nameOf(piecesOf(side));
-        if (name !== null) {
-          values.push({ name: side, ...name });
-        }
-      }
-    }
-    const single = definition(part);
-    // A row such as y=2x+1 belongs to a system to solve. It doesn't say what y is.
-    if (single !== null && !isSystem) {
-      values.push(single);
-    }
-    if (single === null) {
-      equations.push({ used: lettersUsed([part]).used, givesValue: values.length > 0 });
-    }
-    if (!isResult) {
-      given.push(...values);
-    }
-  }
-  for (const value of given) {
-    if (!answers(value, equations, isSystem)) {
-      found.push(value);
-    }
-  }
-  return found;
-}
-
 /** The letters in some LaTeX, each with its label, such as x_{1}. Words don't count, and \pi and e are numbers. */
 function namesIn(latex) {
   const all = piecesOf(latex);
@@ -615,7 +536,7 @@ export function conditions(latex) {
   if (!compares.test(latex)) {
     return null;
   }
-  const { parts } = partsOf(latex);
+  const parts = partsOf(latex);
   const found = [];
   // The x in x,y>0, until its sign comes.
   let waiting = [];
