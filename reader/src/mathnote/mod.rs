@@ -32,11 +32,11 @@ pub mod geometry;
 mod group;
 mod latex;
 mod names;
-mod nn;
+pub(crate) mod nn;
 mod subset;
 mod tree;
 mod votes;
-mod weights;
+pub(crate) mod weights;
 mod whole;
 
 use crate::{MadeBy, Other, ReadSymbol, Reader, Reading, Stroke};

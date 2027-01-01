@@ -41,7 +41,8 @@ pub fn dot(a: &[f32], b: &[f32]) -> f32 {
     sums.iter().sum::<f32>() + rest
 }
 
-fn gelu(x: f32) -> f32 {
+/// The exact GELU, a smooth bend. Not the tanh shortcut.
+pub fn gelu(x: f32) -> f32 {
     0.5 * x * (1.0 + libm::erff(x * std::f32::consts::FRAC_1_SQRT_2))
 }
 

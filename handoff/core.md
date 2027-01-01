@@ -47,7 +47,8 @@
 - Check `has_unsaved_changes` on every page that `page` gives back. If it's true, don't keep a picture of that page, because its `changed` time isn't final. Read the page again once `save` works. Don't warn the writer because of it: it can be true for a moment on a healthy device, when a stroke arrives while the page is being read. Warn from `trouble`.
 - Expect `page` to leave out a change that will be rejected, with everything sent in the same call. All of it comes back through `take_rejected` once the device can save.
 - Show `trouble` to the writer. It means changes are only in memory, for example because the iPad is full.
-- Check `take_rejected`. Anything in it is a bug in the app, and may hold ink.
+- Check `take_rejected`. It may hold ink. With `Error::Damaged` the stored page is damaged: keep that ink in the app's own files and show it. Anything else is a bug in the app.
+- Check `Page::damage` on every page that `page` gives back. If it says something, the page can only be read until the library opens again: every change to it comes back through `take_rejected`, and `new_notebook` and `add_pages` refuse a copy of it. Tell the writer what is missing, from `Page::damaged` (entries) and `Page::damaged_head` (its paper and other fields).
 - After erasing or moving strokes, update the lines and hints that used them. The core doesn't check that.
 - To change a saved stroke, use `Stroke::from_entry`, then `Stroke::update`. For a single field such as its color, use `Entry::with`. Both keep what a newer Nibla added.
 - Add or remove a typed line and the item that draws it in the same `change`.
@@ -59,12 +60,15 @@
 - All speeds were measured on made-up ink on a cloud machine. Measure again on the iPad, where making sure data is on the disk takes longer.
 - Losing power can't be tested here. We rely on SQLite's own promise for that. PDFs and images rely on being fully on the disk before they get their real name.
 - A library can't be opened, even to read, while the device has almost no room at all (under about 32 KB). Nothing is lost, and it opens once there is room.
-- One damaged entry stops its whole page from opening. The rest of that page is still in the database, but nothing reads it out yet.
+- Nothing can repair a damaged page yet. It opens with every entry that can be read, and edits to it are never saved. Its own row can still change when it is moved, deleted or restored, or when pages are added or moved in its notebook.
+- Some damage can still cost ink on other pages. Pages share blocks of the file, so writing to a healthy page can lose entries of another one, or stop it from opening. Only the page that was written is checked before a save counts. Damage that comes after a page was read may also go unseen. The top of `core/src/store.rs` lists all the limits.
+- The first save to a page that wasn't opened reads all of it (about 120 ms for 5,000 strokes on a laptop). Every save also looks up each entry of its page, which adds about 1 ms for each 1,000 strokes. Measure it on the iPad.
+- If the disk damages a page's date, that page opens, but its notebook can't list its pages, and the folder that holds the notebook can't list what is in it (`core/src/shelf.rs`).
 - After a rename with the clock set back, a new stroke may not raise the notebook's `changed`. The page's own time does go up.
 - Opening a page with 10,000 waiting edits took a reviewer 1.3 to 3.4 seconds.
 - Which tabs were open isn't stored. Version 8 needs that too, so all PDFs come back after closing the app. The app's own settings are enough, because tabs belong to one device.
 - A stored file is only checked when it is added. If the disk damages one later, the core won't notice, but adding it again repairs it.
 
-**Next:** review and merge the finished branches `task/C05`, `task/C12`, `task/C13` and `task/C25`. `add_file` still needs a small wrapper for Swift that takes a path or bytes, because Swift can't pass a Rust reader.
+**Next:** `add_file` still needs a small wrapper for Swift that takes a path or bytes, because Swift can't pass a Rust reader.
 
 **Skills to use:** `tdd`, `diagnosing-bugs`
