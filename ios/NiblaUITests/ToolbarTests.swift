@@ -174,7 +174,8 @@ final class ToolbarTests: XCTestCase {
         try writeALine(whileTheToolsGoFrom: "right", to: "hide", color: "#7700ffff")
     }
 
-    /// The page can't stay where it is when its window gets another size. What was written
+    /// The page can't stay where it is when its window gets another size. Turning the iPad does
+    /// the same to the page, but no test can turn it during a stroke. What was written
     /// until then must stay, and the rest must not bend it.
     @MainActor
     func testAStrokeKeepsItsShapeWhenTheWindowGetsNarrow() throws {
@@ -193,18 +194,6 @@ final class ToolbarTests: XCTestCase {
         move(app, to: "Left side")
         move(app, to: "Top")
         try checkTheSavedLine(in: app, 0x00a0a0, "while the window got narrow")
-    }
-
-    @MainActor
-    func testAStrokeKeepsItsShapeWhenTheIPadTurns() throws {
-        let app = openForAStroke("top", "turn", color: "#008800ff")
-        let count = app.staticTexts["strokes"]
-        let before = count.label
-        writeALine(in: app, at: 0.35)
-        XCTAssertTrue(waitUntil { app.frame.width > app.frame.height }, "the iPad never turned")
-        keepScreenshot(of: app, named: "a line while the iPad turned")
-        XCTAssertTrue(waitUntil { count.label != before }, "the stroke is lost")
-        try checkTheSavedLine(in: app, 0x008800, "while the iPad turned")
     }
 
     /// iPadOS may take a short stroke for the tap that closes the menu, so this writes both.
@@ -333,14 +322,15 @@ final class ToolbarTests: XCTestCase {
         move(app, to: "Top")
         let grip = app.buttons["Move tools"]
         let middle = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        for way in [CGVector(dx: -8, dy: 40), CGVector(dx: 14, dy: 0), CGVector(dx: 0, dy: 60)] {
+        // Long enough that iPadOS doesn't take them for a tap, which offers the places.
+        for way in [CGVector(dx: -8, dy: 60), CGVector(dx: 14, dy: 60), CGVector(dx: 0, dy: 60)] {
             middle.press(forDuration: 0.1, thenDragTo: middle.withOffset(way), withVelocity: .slow, thenHoldForDuration: 0.3)
             RunLoop.current.run(until: .now + 0.5)
             XCTAssertEqual(grip.valueText, "Top", "after a drag by \(way)")
         }
-        middle.press(
-            forDuration: 0.1, thenDragTo: middle.withOffset(CGVector(dx: -24, dy: 0)), withVelocity: .slow,
-            thenHoldForDuration: 0.3)
+        drag(grip, to: 0.97, in: app)
+        XCTAssertTrue(waitUntil { grip.valueText == "Right side" }, "a real drag to the right does nothing")
+        drag(grip, to: 0.03, in: app)
         XCTAssertTrue(waitUntil { grip.valueText == "Left side" }, "a real drag to the left does nothing")
         move(app, to: "Top")
     }

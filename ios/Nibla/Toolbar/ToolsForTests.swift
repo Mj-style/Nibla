@@ -60,12 +60,6 @@ struct AsTheTestsAsk: ViewModifier {
             choices.hide()
         } else if change == "narrow" {
             width = 320
-        } else if change == "turn" {
-            for scene in UIApplication.shared.connectedScenes {
-                (scene as? UIWindowScene)?.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { error in
-                    print("the iPad can't turn: \(error)")
-                }
-            }
         } else if let place = ToolPlace(rawValue: change) {
             choices.place = place
         }
