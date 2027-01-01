@@ -116,7 +116,7 @@ final class MathThread: Sendable {
         if hasFailed(context) {
             return .failed
         }
-        guard let given, given.isString, let text = given.toString() else {
+        guard let given, let text = given.toString() else {
             return .failed
         }
         return .answered(text)
@@ -127,7 +127,6 @@ final class MathThread: Sendable {
         guard let error = context.exception else {
             return false
         }
-        context.exception = nil
         // iPadOS hides the text in its log unless a developer is watching, because it can hold
         // what the writer wrote. It never leaves this file any other way.
         log.error("JavaScript error: \(error.toString() ?? "unknown")")

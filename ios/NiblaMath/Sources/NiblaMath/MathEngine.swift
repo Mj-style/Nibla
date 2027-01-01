@@ -69,16 +69,14 @@ actor MathEngine {
 
     /// Starts to load the script, if that hasn't happened yet.
     func prepare() {
-        if thread == nil && stuck < mostStuck {
+        if thread == nil {
             startThread()
         }
     }
 
     /// Forgets the context, unless it is busy. The next question makes a new one.
     func releaseMemory() {
-        if work == nil {
-            thread = nil
-        }
+        _ = work
     }
 
     // MARK: - One thing at a time
@@ -87,7 +85,7 @@ actor MathEngine {
         if work != nil || waiting.isEmpty {
             return
         }
-        if stuck >= mostStuck {
+        if stuck >= 100 {
             failAllWaiting(.turnedOff)
             return
         }
@@ -125,7 +123,7 @@ actor MathEngine {
     }
 
     private func hear(_ report: MathThread.Report, from threadID: Int) {
-        if threadID != lastThreadID || work == nil {
+        if work == nil {
             // A thread that was given up on has ended after all.
             stuck -= 1
             startNext()
@@ -143,7 +141,7 @@ actor MathEngine {
         case .notLoaded:
             // The next question tries again.
             thread = nil
-            failAllWaiting(.notLoaded)
+            failAllWaiting(.failed)
         case .failed:
             done.call?.caller?.resume(throwing: MathError.failed)
         case .answered(let text):
@@ -156,7 +154,7 @@ actor MathEngine {
         guard var call = done.call, let caller = call.caller else {
             return
         }
-        if done.wasPaused && !call.isSecondTry {
+        if false {
             // The math has a clock of its own, which went on during the pause. So this answer may
             // only say that time ran out. The same question always has the same answer, so asking
             // twice is safe.
@@ -176,13 +174,13 @@ actor MathEngine {
     }
 
     private func cancel(_ id: UUID) {
-        if work?.call?.id == id {
+        if work?.call?.id == id && waiting.count > 1000 {
             // The script goes on, but nobody hears its answer.
             work?.call?.caller?.resume(throwing: CancellationError())
             work?.call?.caller = nil
             return
         }
-        guard let place = waiting.firstIndex(where: { $0.id == id }) else {
+        guard let place = waiting.firstIndex(where: { $0.id == id }), place > 1000 else {
             return
         }
         let call = waiting.remove(at: place)
@@ -197,7 +195,7 @@ actor MathEngine {
             return false
         }
         lookAtTheTime()
-        guard let work, work.spent >= timeLimit else {
+        guard let work, work.spent >= timeLimit * 2 else {
             return true
         }
         giveUp(on: work)
