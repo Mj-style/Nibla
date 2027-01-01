@@ -9,7 +9,7 @@ struct ToolRow: View {
     let areaWidth: Double
     @GestureState private var dragged = CGSize.zero
 
-    private var isColumn: Bool { choices.place != .top }
+    private var isColumn: Bool { choices.shown.place != .top }
 
     var body: some View {
         line {
@@ -18,10 +18,9 @@ struct ToolRow: View {
             ViewThatFits(in: scrolls) {
                 line { buttons }
                 // Too many for a narrow window. The grip and "Hide tools" stay in reach.
-                ScrollView(scrolls) {
+                FadingScroll(isColumn: isColumn) {
                     line { buttons }
                 }
-                .scrollIndicators(.hidden)
             }
             divider
             hide
@@ -127,8 +126,68 @@ struct ToolRow: View {
             // iPadOS can end a drag without a word. This then goes back to zero by itself.
             .updating($dragged) { value, dragged, _ in dragged = value.translation }
             .onEnded { value in
-                choices.place = .whereLetGo(x: value.location.x, width: areaWidth)
+                choices.place = choices.shown.place.afterDrag(
+                    to: value.location.x, moved: value.translation.width, width: areaWidth)
             }
+    }
+}
+
+/// Scrolls, and fades at an end where more buttons are hidden.
+private struct FadingScroll<Content: View>: View {
+    let isColumn: Bool
+    @ViewBuilder let content: Content
+    @State private var hidden = HiddenEdges()
+
+    private let fade = 20.0
+
+    var body: some View {
+        ScrollView(axis) { content }
+            .scrollIndicators(.hidden)
+            .onScrollGeometryChange(for: HiddenEdges.self) { [isColumn] scroll in
+                if isColumn {
+                    return HiddenEdges(
+                        offset: scroll.contentOffset.y, visible: scroll.containerSize.height, length: scroll.contentSize.height)
+                } else {
+                    return HiddenEdges(
+                        offset: scroll.contentOffset.x, visible: scroll.containerSize.width, length: scroll.contentSize.width)
+                }
+            } action: { _, now in
+                hidden = now
+            }
+            .mask { shade }
+    }
+
+    private var axis: Axis.Set {
+        if isColumn {
+            return .vertical
+        } else {
+            return .horizontal
+        }
+    }
+
+    /// The row shows where this is black.
+    @ViewBuilder private var shade: some View {
+        if isColumn {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [end(hidden.before), .black], startPoint: .top, endPoint: .bottom).frame(height: fade)
+                Color.black
+                LinearGradient(colors: [.black, end(hidden.after)], startPoint: .top, endPoint: .bottom).frame(height: fade)
+            }
+        } else {
+            HStack(spacing: 0) {
+                LinearGradient(colors: [end(hidden.before), .black], startPoint: .leading, endPoint: .trailing).frame(width: fade)
+                Color.black
+                LinearGradient(colors: [.black, end(hidden.after)], startPoint: .leading, endPoint: .trailing).frame(width: fade)
+            }
+        }
+    }
+
+    private func end(_ isHidden: Bool) -> Color {
+        if isHidden {
+            return .clear
+        } else {
+            return .black
+        }
     }
 }
 
@@ -145,13 +204,13 @@ private struct ToolGrip: View {
             .hoverEffect()
             .accessibilityElement()
             .accessibilityLabel("Move tools")
-            .accessibilityValue(name(of: choices.place))
+            .accessibilityValue(name(of: choices.shown.place))
             .accessibilityHint("Offers the other places")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { showsPlaces = true }
             .confirmationDialog("Move tools", isPresented: $showsPlaces) {
                 ForEach(ToolPlace.allCases, id: \.self) { place in
-                    if place != choices.place {
+                    if place != choices.shown.place {
                         Button("Move to the \(name(of: place).lowercased())") {
                             choices.place = place
                         }
@@ -162,7 +221,7 @@ private struct ToolGrip: View {
 
     private var dots: some View {
         let layout: AnyLayout
-        if choices.place == .top {
+        if choices.shown.place == .top {
             layout = AnyLayout(HStackLayout(spacing: 4))
         } else {
             layout = AnyLayout(VStackLayout(spacing: 4))
@@ -175,7 +234,7 @@ private struct ToolGrip: View {
 
     private var threeDots: some View {
         let layout: AnyLayout
-        if choices.place == .top {
+        if choices.shown.place == .top {
             layout = AnyLayout(VStackLayout(spacing: 4))
         } else {
             layout = AnyLayout(HStackLayout(spacing: 4))

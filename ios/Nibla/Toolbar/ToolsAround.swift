@@ -7,7 +7,9 @@ struct ToolsAround<Page: View>: View {
 
     private let choices: ToolChoices
     private let page: Page
-    @State private var width = 0.0
+    @State private var size = CGSize.zero
+    /// Each number is another page view.
+    @State private var round = 0
 
     init(tools: PlainTools, @ViewBuilder page: () -> Page) {
         choices = tools.choices
@@ -15,49 +17,44 @@ struct ToolsAround<Page: View>: View {
     }
 
     var body: some View {
-        ToolsLayout(place: place) {
+        ToolsLayout(place: choices.shown.side) {
             // The stack makes one view of whatever the page screen shows.
             VStack(spacing: 8) { page }
+                .id(round)
+                // The old page view must not stay to fade out, or the stroke would go on there.
+                .transition(.identity)
             ZStack {
-                if choices.isHidden {
+                if choices.shown.isHidden {
                     ShowToolsButton(choices: choices)
                 } else {
-                    ToolRow(choices: choices, area: Self.area, areaWidth: width)
+                    ToolRow(choices: choices, area: Self.area, areaWidth: size.width)
                 }
             }
             .accessibilityElement(children: .contain)
             // VoiceOver reads the tools before the page, as they look.
             .accessibilitySortPriority(1)
         }
+        .background { PageWatch(choices: choices, isPage: takesInk) }
         .coordinateSpace(.named(Self.area))
-        .onGeometryChange(for: Double.self) { $0.size.width } action: { width = $0 }
-        .asTheTestsAsk()
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { sizeChanged(to: $0) }
+        .asTheTestsAsk(choices)
     }
 
-    /// "Show tools" is always at the top, so hidden tools leave the page its full width.
-    private var place: ToolPlace {
-        if choices.isHidden {
-            return .top
-        } else {
-            return choices.place
+    /// A window that gets another size moves the page, and nothing can hold that back. So a
+    /// stroke that is being written ends there, with all its ink: a page view that goes away
+    /// saves what it has. Without this, the rest of the stroke would be bent.
+    private func sizeChanged(to new: CGSize) {
+        if size != .zero, size != new, choices.isPageBusy {
+            round += 1
         }
+        size = new
     }
 }
 
 extension View {
-    /// Tests of the app can't make its window narrow or reliably turn on the dark, so they ask
-    /// for both here. None of this is in the app for a real iPad.
-    @ViewBuilder fileprivate func asTheTestsAsk() -> some View {
+    @ViewBuilder fileprivate func asTheTestsAsk(_ choices: ToolChoices) -> some View {
         #if targetEnvironment(simulator)
-        let settings = UserDefaults.standard
-        let width = settings.double(forKey: "toolbar.test-width")
-        if width > 0 {
-            frame(maxWidth: width)
-        } else if settings.bool(forKey: "toolbar.test-dark") {
-            preferredColorScheme(.dark)
-        } else {
-            self
-        }
+        modifier(AsTheTestsAsk(choices: choices))
         #else
         self
         #endif

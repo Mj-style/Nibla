@@ -1,10 +1,14 @@
 import NiblaCore
 import SwiftUI
+import UIKit
 
 /// Takes a tool in hand. A second tap opens its menu.
 struct ToolButton: View {
     let choices: ToolChoices
     let tool: Tool
+
+    /// Read here and not in the menu, because a popover always counts as narrow inside.
+    @Environment(\.horizontalSizeClass) private var windowWidth
 
     private var isOn: Bool { choices.inHand == tool }
 
@@ -25,6 +29,10 @@ struct ToolButton: View {
         .accessibilityShowsLargeContentViewer { Label(name, systemImage: symbol) }
         .popover(isPresented: showsMenu, arrowEdge: menuEdge) {
             menu
+                .presentationBackgroundInteraction(behindMenu)
+        }
+        .onChange(of: windowWidth, initial: true) {
+            choices.menuIsSheet = windowWidth == .compact
         }
     }
 
@@ -65,7 +73,7 @@ struct ToolButton: View {
             if let tint {
                 RoundedRectangle(cornerRadius: 1.5)
                     .fill(Color(ink: tint))
-                    .stroke(Color.toolLine, lineWidth: 0.5)
+                    .stroke(Color.toolEdge, lineWidth: 0.5)
                     .frame(width: 14, height: 3)
             }
         }
@@ -97,14 +105,30 @@ struct ToolButton: View {
         }
     }
 
+    /// A stroke beside a menu must leave ink. iPadOS lets one past a popover, but not past a
+    /// sheet, unless it is asked to.
+    private var behindMenu: PresentationBackgroundInteraction {
+        if windowWidth == .compact {
+            return .enabled(upThrough: .medium)
+        } else {
+            return .automatic
+        }
+    }
+
     /// The menu opens over the page, away from the tools.
     private var menuEdge: Edge {
-        switch choices.place {
+        switch choices.shown.place {
         case .top: .top
         case .left: .leading
         case .right: .trailing
         }
     }
+}
+
+/// Knows the page among all views.
+@MainActor
+func takesInk(_ view: UIView) -> Bool {
+    view is PenInput
 }
 
 /// Gives the pen a color.

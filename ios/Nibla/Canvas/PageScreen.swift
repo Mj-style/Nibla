@@ -24,9 +24,12 @@ struct PageScreen: View {
             HStack(spacing: 24) {
                 Text(page.strokes.count == 1 ? "1 stroke" : "\(page.strokes.count) strokes")
                     .accessibilityIdentifier("strokes")
+                    .layoutPriority(1)
                 Text(page.status)
+                    .minimumScaleFactor(0.5)
                     .accessibilityIdentifier("status")
             }
+            .lineLimit(statusLines)
             ToolsAround(tools: tools) {
                 if page.isOpen {
                     InkCanvas(page: page, tools: tools, paper: painter(for: page.paper))
@@ -64,6 +67,16 @@ struct PageScreen: View {
                 // What stopped it, such as a full iPad, may be fixed now.
                 Task { await page.open() }
             }
+        }
+    }
+
+    /// Saving changes the words during a stroke. A second line would push the page down under
+    /// the pen, so they stay on one. Why a page didn't open may take as many as it needs.
+    private var statusLines: Int? {
+        if page.isOpen {
+            return 1
+        } else {
+            return nil
         }
     }
 }
