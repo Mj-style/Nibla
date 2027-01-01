@@ -9,81 +9,101 @@
 //! pen settings. While it is off, the app doesn't call this. It isn't saved in a page, because
 //! it says how one person writes, not what is on the paper.
 //!
-//! Losing ink is far worse than having to scribble again. So every step asks for clear
-//! evidence, and any doubt keeps everything. A scribble
+//! Losing ink is far worse than having to scribble again. So this misses many real scribbles on
+//! purpose, and a miss only leaves one more stroke to undo. A scribble
 //!
 //! 1. is quick, so slow shading stays;
-//! 2. goes back and forth at least six times over nearly the same path, so m, w, a capital
-//!    sigma, circles and crossing out with a line or two stay;
-//! 3. covers more than half of each stroke it takes, so an axis, a box around an answer or a long
-//!    fraction bar stays;
-//! 4. crosses one of them twice or several once, and not just with the ends of its passes, so
-//!    hatching up to a line doesn't take the line;
-//! 5. is largely on or near the ink it takes, and that is most of the ink in its way. So hatching
-//!    a region doesn't take the label in it, and a wavy line through a word takes nothing.
+//! 2. goes back and forth at least six times, with its passes packed tightly together: on average
+//!    no further apart than about a ninth of their length, however many there are. Joined letters
+//!    such as mm and ww, waves and coils are looser than that unless they are very narrow;
+//! 3. is tighter still if one straight stroke runs through nearly all of its passes, because that is
+//!    how a wave crosses its axis;
+//! 4. is at least 6 points wide across its passes, so going over an underline again keeps it;
+//! 5. is mostly on or near the ink it takes, and takes most of the ink between its passes.
 //!
-//! It can still be wrong. Quick shading in one stroke right over writing looks the same as a
-//! scribble, and small ink beside the target goes too if the scribble covers it. So undo must
-//! bring everything back. The limits come from made-up strokes and must be tried with a real pen.
+//! Only strokes that lie almost wholly between the passes go, and a good part of each must be away
+//! from the edge of the scribble. So a scribble can also leave pieces of a word behind.
+//!
+//! Ink can still be lost by mistake:
+//!
+//! - Quick, close shading or hatching in one stroke right over writing looks the same as a scribble.
+//! - Small ink beside the target, such as a full stop, an exponent or a 1, goes if the scribble runs
+//!   over it or around it.
+//! - Joined letters that are much narrower than usual, with arches less than about a third as wide as
+//!   they are tall, sometimes erase older ink under them.
+//! - So do waves, coils and springs whose passes are less than about a ninth of their height apart. Over
+//!   a straight axis that runs through nearly all of them, it's about a sixteenth.
+//! - A thick bar drawn back and forth over writing, or an underline gone over so loosely, erases
+//!   what it covers once it's about 6 points wide.
+//!
+//! So undo must bring everything back. The limits come from made-up strokes and must be tried with a
+//! real pen.
 //!
 //! Every device must decide the same. So, as in `smooth.rs`, this uses only `+ - * /`, `sqrt`
 //! and rounding.
 
-use crate::erase::{Eraser, Kind};
 use crate::{Channel, Entry, Stroke, Uuid};
 
 /// The longest that a scribble takes, in milliseconds.
 const LONGEST: f64 = 5000.0;
 
-/// The longest that a pass takes on average, and how much more for each hundredth of a point of
-/// its length. The same hand needs longer to cross a wide word than a letter.
-const LONGEST_PASS: f64 = 200.0;
-const MORE_FOR_LENGTH: f64 = 0.007;
-
-/// The slowest scribble, in hundredths of a point for each millisecond. It's 60 points a second.
-const SLOWEST: f64 = 6.0;
+/// The longest that a pass takes on average, in milliseconds, and how much more for each hundredth
+/// of a point of its length. The same hand needs longer to cross a wide word than a letter.
+const LONGEST_PASS: f64 = 160.0;
+const MORE_FOR_LENGTH: f64 = 0.006;
 
 /// The longest pass is at least this long, in hundredths of a point (3.5 mm). Filling in a dot takes less.
 const SMALLEST: f64 = 1000.0;
 
-/// How often the pen must turn back. An m turns back 4 times, whatever its size.
-const TURNS: usize = 5;
+/// The fewest and the most passes. An m has 4 or 5. Hardly anyone makes 100 in 5 seconds, and the limit
+/// keeps the time short.
+const FEWEST_PASSES: usize = 6;
+const MOST_PASSES: usize = 100;
 
 /// After a turn the pen must go back by this part of the longest pass, or it isn't a turn.
 const FULL_PASS: f64 = 0.4;
 
-/// The most the pen may move sideways for each step back or forth. A circle has 1, and an m about 0.3.
-/// An m with a curl at each end turns back 6 times. So with few turns the passes must be closer
-/// together, and each further turn allows a little more.
-const SIDEWAYS: f64 = 0.6;
-const SIDEWAYS_WITH_FEW_TURNS: f64 = 0.2;
-const MORE_FOR_EACH_TURN: f64 = 0.05;
+/// How far apart neighboring passes may be on average, as a part of their length. In a joined mm with
+/// arches half as wide as tall it's about a quarter.
+const TIGHT: f64 = 0.11;
 
-/// How much of a stroke must be in the scribbled area.
-const COVERED: f64 = 0.6;
+/// The same if a straight stroke runs through nearly every pass, as an axis runs through a wave. A stroke
+/// counts as straight if it's at most this many times as long as the way from its start to its end.
+const TIGHT_OVER_AN_AXIS: f64 = 0.06;
+const NEARLY_EVERY_PASS: f64 = 0.8;
+const STRAIGHT: f64 = 1.05;
 
-/// The middle of a pass is all but this part at both ends, and at least so much of the ink that it
-/// takes must be there. Hatching often runs just past the line that it ends at, and that line stays.
-const EDGE: f64 = 0.2;
-const IN_THE_MIDDLE: f64 = 0.25;
+/// However long they are, passes are never further apart than this, in hundredths of a point.
+const WIDEST_GAP: f64 = 700.0;
 
-/// One pen stroke through another happens all the time. Through this many at once, it's on purpose.
-const SEVERAL: usize = 3;
+/// The scribble is at least this wide across its passes, in hundredths of a point.
+const NARROWEST: f64 = 600.0;
+
+/// How much of a stroke must lie between the passes.
+const COVERED: f64 = 0.8;
+
+/// How much of it must also lie well inside: with this many passes on both sides, and at least this
+/// far from where the longest passes end, in hundredths of a point.
+const WELL_INSIDE: f64 = 0.4;
+const DEEP: usize = 2;
+const EDGE: f64 = 200.0;
 
 /// How much of the scribble must be on or near the ink that it takes, and what is near.
-const AIMED: f64 = 0.35;
+const AIMED: f64 = 0.5;
 const NEAR: f64 = 600.0;
 
-/// How much of the ink in the scribbled area must belong to the strokes that it takes.
+/// How much of the ink between the passes must belong to the strokes that it takes.
 const MOST_OF_THE_INK: f64 = 0.5;
 
-/// The scribble's ink counts as no wider than this. Otherwise a broad pen crosses what it only passes.
-const WIDEST: i64 = 200;
+/// On a page whose strokes take more bytes than this, nothing is erased, because reading them all would
+/// take too long. It's about 250 strokes of 10,000 points, or 40,000 of 40 points.
+const MOST_TO_READ: usize = 20_000_000;
 
-/// No real scribble or letter has more points. This and the next two keep the time short.
-const MOST_POINTS: usize = 10_000;
+/// How finely paths are measured: the steps along a scribble and along a stroke, and the columns in
+/// which the heights of the passes are noted.
 const PATH_STEPS: f64 = 1000.0;
-const INK_STEPS: f64 = 200.0;
+const INK_STEPS: f64 = 1000.0;
+const COLUMNS: usize = 64;
 
 /// The strokes that `stroke` scribbles out, in the order of `items`. Empty if it's ordinary ink.
 ///
@@ -93,90 +113,58 @@ pub fn erased_by(stroke: &Stroke, items: &[Entry]) -> Vec<Uuid> {
     let Some(path) = Path::new(stroke) else {
         return vec![];
     };
-    let Some(area) = scribbled(&path) else {
+    let Some(passes) = Passes::of(&path) else {
         return vec![];
     };
-
-    let mut covered = vec![];
-    let mut entries = vec![];
-    let mut ink_in_the_way = 0.0;
+    let mut to_read = 0;
     for entry in items {
-        let Some(ink) = Ink::new(entry, &path, &area) else {
+        if entry.kind() == Some("stroke") {
+            to_read += entry.json().len();
+        }
+    }
+    if to_read > MOST_TO_READ {
+        return vec![];
+    }
+
+    let mut taken = vec![];
+    let mut ink_in_the_way = 0.0;
+    let mut ink_taken = 0.0;
+    for entry in items {
+        let Some(ink) = Ink::new(entry, &path, &passes) else {
             continue;
         };
         if ink.id == stroke.id {
             continue;
         }
+        // An axis keeps everything, even its tick marks.
+        let nearly_every_pass = passes.count as f64 * NEARLY_EVERY_PASS;
+        if ink.is_straight && ink.passes_crossed as f64 >= nearly_every_pass && passes.gap > TIGHT_OVER_AN_AXIS {
+            return vec![];
+        }
         ink_in_the_way += ink.inside;
-        if ink.inside >= ink.length * COVERED {
-            covered.push(ink);
-            entries.push(entry.clone());
+        if ink.inside >= ink.length * COVERED && ink.well_inside >= ink.length * WELL_INSIDE {
+            ink_taken += ink.inside;
+            taken.push(ink);
         }
     }
-
-    // Only the ink that the pen really went over shows what the writer meant.
-    let touched = touched(stroke, &path, &covered, &entries);
-    let (mut ink_touched, mut ink_in_the_middle) = (0.0, 0.0);
-    for ink in &touched {
-        ink_touched += ink.inside;
-        ink_in_the_middle += ink.in_the_middle;
-    }
-    if touched.is_empty()
-        || ink_touched < ink_in_the_way * MOST_OF_THE_INK
-        || ink_in_the_middle < ink_touched * IN_THE_MIDDLE
-        || !is_aimed_at(&path, &touched)
-    {
+    if taken.is_empty() || ink_taken < ink_in_the_way * MOST_OF_THE_INK || !is_aimed_at(&path, &taken) {
         return vec![];
     }
-    // Once that is clear, a 1 or a dot that fits between two passes goes as well.
     let mut ids = vec![];
-    for ink in covered {
+    for ink in taken {
         ids.push(ink.id);
     }
     ids
 }
 
-/// The covered strokes that the scribble's own ink touches. Empty unless it
-/// crosses one of them twice, or several once.
-fn touched<'a>(stroke: &Stroke, path: &Path, covered: &'a [Ink], entries: &[Entry]) -> Vec<&'a Ink> {
-    // An eraser as narrow as that ink shows where it crosses each stroke.
-    let mut eraser = Eraser::new(entries);
-    let width = stroke.width.clamp(1, WIDEST);
-    for pair in path.places.windows(2) {
-        eraser.rub(Kind::Precise, width, path.on_page(pair[0]), path.on_page(pair[1]));
-    }
-
-    let mut touched = vec![];
-    let mut is_crossed_twice = false;
-    for ink in covered {
-        let Ok(left) = eraser.left_of(ink.id) else {
-            continue;
-        };
-        let mut left_length = 0.0;
-        for piece in &left {
-            left_length += length(&places_of(piece));
-        }
-        // Three pieces mean two crossings. A tight scribble can also leave just crumbs.
-        if left.len() >= 3 || left_length <= ink.length / 2.0 {
-            is_crossed_twice = true;
-        }
-        if left.len() != 1 || left_length < ink.length * 0.99 {
-            touched.push(ink);
-        }
-    }
-    if !is_crossed_twice && touched.len() < SEVERAL {
-        return vec![];
-    }
-    touched
-}
-
 /// Is most of the scribble on or near these strokes?
-fn is_aimed_at(path: &Path, touched: &[&Ink]) -> bool {
+fn is_aimed_at(path: &Path, taken: &[Ink]) -> bool {
     let places = spread(&path.places, (path.length / PATH_STEPS).max(1.0));
     let mut near = 0;
     for place in &places {
-        for ink in touched {
-            if ink.bounds.is_within(NEAR, *place) {
+        for ink in taken {
+            let [left, top, right, bottom] = ink.bounds;
+            if place.x >= left - NEAR && place.x <= right + NEAR && place.y >= top - NEAR && place.y <= bottom + NEAR {
                 near += 1;
                 break;
             }
@@ -206,35 +194,6 @@ impl Spot {
     }
 }
 
-/// A box: left, top, right, bottom.
-#[derive(Debug, Clone, Copy)]
-struct Bounds([f64; 4]);
-
-impl Bounds {
-    fn around(places: &[Spot]) -> Bounds {
-        let mut bounds = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
-        for place in places {
-            bounds[0] = bounds[0].min(place.x);
-            bounds[1] = bounds[1].min(place.y);
-            bounds[2] = bounds[2].max(place.x);
-            bounds[3] = bounds[3].max(place.y);
-        }
-        Bounds(bounds)
-    }
-
-    fn is_within(&self, distance: f64, place: Spot) -> bool {
-        let [left, top, right, bottom] = self.0;
-        place.x >= left - distance
-            && place.x <= right + distance
-            && place.y >= top - distance
-            && place.y <= bottom + distance
-    }
-
-    fn touches(&self, other: &Bounds) -> bool {
-        self.0[0] <= other.0[2] && other.0[0] <= self.0[2] && self.0[1] <= other.0[3] && other.0[1] <= self.0[3]
-    }
-}
-
 /// The path of a stroke that may be a scribble.
 struct Path {
     places: Vec<Spot>,
@@ -246,7 +205,7 @@ struct Path {
 }
 
 impl Path {
-    /// `None` if the stroke is broken, too slow, or not made with a pen.
+    /// `None` if the stroke is broken, takes too long, or isn't made with a pen.
     fn new(stroke: &Stroke) -> Option<Path> {
         // Going back and forth is how people highlight.
         if stroke.tool != "pen" {
@@ -255,7 +214,7 @@ impl Path {
         let x = stroke.points.get(&Channel::X)?;
         let y = stroke.points.get(&Channel::Y)?;
         let t = stroke.points.get(&Channel::T)?;
-        if x.is_empty() || x.len() > MOST_POINTS || y.len() != x.len() || t.len() != x.len() || !t.is_sorted() {
+        if x.is_empty() || y.len() != x.len() || t.len() != x.len() || !t.is_sorted() {
             return None;
         }
         for value in x.iter().chain(y) {
@@ -274,7 +233,7 @@ impl Path {
         for i in 0..x.len() {
             all.push(Spot { x: (x[i] - origin.0) as f64, y: (y[i] - origin.1) as f64 });
         }
-        // Tiny steps are the pen trembling. They add length and sideways movement that isn't there.
+        // Tiny steps are the pen trembling. They add length and turns that aren't there.
         let step = (length(&all) / PATH_STEPS).max(50.0);
         let mut places = vec![all[0]];
         let mut last = all[0];
@@ -285,97 +244,90 @@ impl Path {
             }
         }
         let length = length(&places);
-        if length < time * SLOWEST {
-            return None;
-        }
         Some(Path { places, length, time, origin })
-    }
-
-    fn on_page(&self, place: Spot) -> (i64, i64) {
-        (self.origin.0 + place.x as i64, self.origin.1 + place.y as i64)
     }
 }
 
-/// What a stroke has in the scribbled area.
+/// What a stroke has between the passes of a scribble.
 struct Ink {
     id: Uuid,
-    bounds: Bounds,
+    /// The box around it: left, top, right, bottom.
+    bounds: [f64; 4],
     length: f64,
-    /// How much of that length is in the area.
+    /// How much of that length is between the passes, and how much of it is well inside.
     inside: f64,
-    /// How much is there and not near the ends of the passes.
-    in_the_middle: f64,
+    well_inside: f64,
+    /// How many of the passes it crosses away from their ends.
+    passes_crossed: usize,
+    is_straight: bool,
 }
 
 impl Ink {
-    /// `None` if the item isn't a whole stroke, or is nowhere near.
-    fn new(entry: &Entry, path: &Path, area: &Area) -> Option<Ink> {
+    /// `None` if the item isn't a stroke, or is a broken one.
+    fn new(entry: &Entry, path: &Path, passes: &Passes) -> Option<Ink> {
         if entry.kind() != Some("stroke") {
             return None;
         }
         let stroke = Stroke::from_entry(entry).ok()?;
-        let mut places = places_of(&stroke);
-        for place in &mut places {
-            place.x -= path.origin.0 as f64;
-            place.y -= path.origin.1 as f64;
-        }
-        let bounds = Bounds::around(&places);
+        let (x, y) = (&stroke.points[&Channel::X], &stroke.points[&Channel::Y]);
+        let mut places = vec![];
         let mut turned = vec![];
-        for place in &places {
-            turned.push(place.seen_along(area.direction));
-        }
-        let turned_bounds = Bounds::around(&turned);
-        let mut near = vec![];
-        for part in &area.parts {
-            if part.touches(&turned_bounds) {
-                near.push(part);
-            }
-        }
-        if near.is_empty() {
-            return None;
+        let mut bounds = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+        for i in 0..x.len() {
+            let place = Spot { x: (x[i] - path.origin.0) as f64, y: (y[i] - path.origin.1) as f64 };
+            bounds[0] = bounds[0].min(place.x);
+            bounds[1] = bounds[1].min(place.y);
+            bounds[2] = bounds[2].max(place.x);
+            bounds[3] = bounds[3].max(place.y);
+            places.push(place);
+            turned.push(place.seen_along(passes.direction));
         }
 
         // A dot has hardly any length, but it's still ink.
         let length = length(&places).max(1.0);
         let samples = spread(&turned, (length / INK_STEPS).max(50.0));
-        let (mut count, mut middle_count) = (0, 0);
+        let (mut inside, mut well_inside) = (0, 0);
+        let mut is_crossed = vec![false; passes.count];
+        let mut before = vec![];
         for place in &samples {
-            let (mut is_inside, mut is_in_the_middle) = (false, false);
-            for part in &near {
-                if part.is_within(0.0, *place) {
-                    is_inside = true;
-                    let [left, _, right, _] = part.0;
-                    let edge = (right - left) * EDGE;
-                    if place.x >= left + edge && place.x <= right - edge {
-                        is_in_the_middle = true;
-                        break;
+            let sides = passes.sides(*place);
+            let (is_inside, is_well_inside) = passes.holds(*place, &sides);
+            if is_inside {
+                inside += 1;
+            }
+            if is_well_inside {
+                well_inside += 1;
+            }
+            // A line near the ends of the passes isn't an axis.
+            if !passes.is_near_ends(*place) {
+                for i in 0..before.len() {
+                    if let (Some(one), Some(other)) = (before[i], sides[i])
+                        && (one < 0.0) != (other < 0.0)
+                    {
+                        is_crossed[i] = true;
                     }
                 }
             }
-            if is_inside {
-                count += 1;
-            }
-            if is_in_the_middle {
-                middle_count += 1;
+            before = sides;
+        }
+        let mut passes_crossed = 0;
+        for one in is_crossed {
+            if one {
+                passes_crossed += 1;
             }
         }
-        let mut inside = length * count as f64 / samples.len() as f64;
-        if places.len() > MOST_POINTS {
-            // Cutting this would take too long. It stays, and still counts as ink in the way.
-            inside = inside.min(length * COVERED * 0.99);
-        }
-        let in_the_middle = length * middle_count as f64 / samples.len() as f64;
-        Some(Ink { id: stroke.id, bounds, length, inside, in_the_middle })
+        let share = length / samples.len() as f64;
+        let straight = places[0].distance(places[places.len() - 1]) * STRAIGHT;
+        Some(Ink {
+            id: stroke.id,
+            bounds,
+            length,
+            inside: inside as f64 * share,
+            well_inside: well_inside as f64 * share,
+            passes_crossed,
+            is_straight: length <= straight,
+        })
     }
-}
-
-fn places_of(stroke: &Stroke) -> Vec<Spot> {
-    let (x, y) = (&stroke.points[&Channel::X], &stroke.points[&Channel::Y]);
-    let mut places = Vec::with_capacity(x.len());
-    for i in 0..x.len() {
-        places.push(Spot { x: x[i] as f64, y: y[i] as f64 });
-    }
-    places
 }
 
 fn length(places: &[Spot]) -> f64 {
@@ -422,102 +374,210 @@ const DIRECTIONS: [(f64, f64); 12] = [
     (-4.0, 1.0),
 ];
 
-/// What a scribble goes over, as boxes on a page that is turned until the passes lie flat.
-struct Area {
-    direction: (f64, f64),
-    parts: Vec<Bounds>,
-}
-
-/// The area of a scribble, or `None` if the pen didn't go back and forth enough.
-fn scribbled(path: &Path) -> Option<Area> {
-    let mut best: Option<Passes> = None;
-    for direction in DIRECTIONS {
-        // The pen's own direction lies between two of these, so measure again along that.
-        let Some(rough) = Passes::along(path, direction) else {
-            continue;
-        };
-        let Some(passes) = Passes::along(path, rough.average) else {
-            continue;
-        };
-        if passes.spare < 0.0 {
-            continue;
-        }
-        // Looking along the passes shows every turn. Looking past them hides some.
-        let (turns, spare) = (passes.ends.len(), passes.spare);
-        let is_better = match &best {
-            Some(best) => turns > best.ends.len() || (turns == best.ends.len() && spare > best.spare),
-            None => true,
-        };
-        if is_better {
-            best = Some(passes);
-        }
-    }
-    let best = best?;
-
-    // Each box reaches over two passes. Together they follow a scribble that bends, and leave
-    // out what lies inside the bend.
-    let mut parts = vec![];
-    for i in 2..best.ends.len() {
-        parts.push(Bounds::around(&best.turned[best.ends[i - 2]..=best.ends[i]]));
-    }
-    Some(Area { direction: best.direction, parts })
-}
-
-/// How the pen goes back and forth in one direction.
+/// The passes of a scribble, on a page that is turned until they lie flat.
 struct Passes {
-    /// The direction that was looked along. It's 1 long.
+    /// The direction of the passes. It's 1 long.
     direction: (f64, f64),
-    /// The path on a page that is turned until that direction points right.
-    turned: Vec<Spot>,
-    /// Which places are the start, each turn and the end.
-    ends: Vec<usize>,
-    /// The average direction of a pass, which is nearly the same one.
-    average: (f64, f64),
-    /// How much more it could move sideways for each step back or forth. Below 0, it's no scribble.
-    spare: f64,
+    count: usize,
+    /// How far apart neighboring passes are on average, as a part of their length.
+    gap: f64,
+    /// Where the first column is, and how far apart the columns are.
+    left: f64,
+    step: f64,
+    /// How high each pass is in each column. `None` where it doesn't reach.
+    heights: Vec<[Option<f64>; COLUMNS]>,
 }
 
 impl Passes {
-    /// `None` if it doesn't turn often and quickly enough in this direction.
-    fn along(path: &Path, direction: (f64, f64)) -> Option<Passes> {
+    /// `None` if the pen didn't go back and forth often, quickly and tightly enough.
+    fn of(path: &Path) -> Option<Passes> {
+        // The direction that shows the longest way back and forth is the one along the passes.
+        let mut best: Option<Turned> = None;
+        for direction in DIRECTIONS {
+            // The pen's own direction lies between two of these, so measure again along that.
+            let Some(rough) = Turned::along(path, direction) else {
+                continue;
+            };
+            let Some(turned) = Turned::along(path, rough.average) else {
+                continue;
+            };
+            let is_better = match &best {
+                Some(best) => turned.forth > best.forth,
+                None => true,
+            };
+            if is_better {
+                best = Some(turned);
+            }
+        }
+        let turned = best?;
+        let count = turned.ends.len() - 1;
+        if !(FEWEST_PASSES..=MOST_PASSES).contains(&count) {
+            return None;
+        }
+        if path.time > LONGEST_PASS * count as f64 + MORE_FOR_LENGTH * path.length {
+            return None;
+        }
+
+        let (mut left, mut right) = (f64::INFINITY, f64::NEG_INFINITY);
+        for place in &turned.places {
+            left = left.min(place.x);
+            right = right.max(place.x);
+        }
+        let step = (right - left) / (COLUMNS - 1) as f64;
+        let mut heights = vec![];
+        for pass in turned.ends.windows(2) {
+            heights.push(heights_of(&turned.places[pass[0]..=pass[1]], left, step));
+        }
+        let mut passes = Passes { direction: turned.direction, count, gap: 0.0, left, step, heights };
+
+        // The area between each pass and the next, and how far they run beside each other.
+        let (mut area, mut beside) = (0.0, 0.0);
+        for pair in passes.heights.windows(2) {
+            for column in 0..COLUMNS {
+                if let (Some(one), Some(other)) = (pair[0][column], pair[1][column]) {
+                    area += (one - other).abs();
+                    beside += 1.0;
+                }
+            }
+        }
+        if beside == 0.0 {
+            return None;
+        }
+        let gap = area / beside;
+        passes.gap = gap / (beside * step / (count - 1) as f64);
+        if passes.gap > TIGHT || gap > WIDEST_GAP || passes.width() < NARROWEST {
+            return None;
+        }
+        Some(passes)
+    }
+
+    /// How wide the scribble is across its passes: the average over the columns.
+    fn width(&self) -> f64 {
+        let (mut total, mut columns) = (0.0, 0.0);
+        for column in 0..COLUMNS {
+            let (mut lowest, mut highest) = (f64::INFINITY, f64::NEG_INFINITY);
+            for pass in &self.heights {
+                if let Some(height) = pass[column] {
+                    lowest = lowest.min(height);
+                    highest = highest.max(height);
+                }
+            }
+            if highest >= lowest {
+                total += highest - lowest;
+                columns += 1.0;
+            }
+        }
+        total / columns
+    }
+
+    /// How far this place is above or below each pass. `None` beyond its ends.
+    fn sides(&self, place: Spot) -> Vec<Option<f64>> {
+        let at = (place.x - self.left) / self.step;
+        let mut sides = vec![None; self.count];
+        if at < 0.0 || at >= (COLUMNS - 1) as f64 {
+            return sides;
+        }
+        let column = at as usize;
+        let part = at - column as f64;
+        for i in 0..self.count {
+            if let (Some(one), Some(other)) = (self.heights[i][column], self.heights[i][column + 1]) {
+                sides[i] = Some(place.y - one - (other - one) * part);
+            }
+        }
+        sides
+    }
+
+    /// Is this place close to where the longest passes end?
+    fn is_near_ends(&self, place: Spot) -> bool {
+        let right = self.left + self.step * (COLUMNS - 1) as f64;
+        place.x < self.left + EDGE || place.x > right - EDGE
+    }
+
+    /// Is this place between two neighboring passes, and is it well inside?
+    fn holds(&self, place: Spot, sides: &[Option<f64>]) -> (bool, bool) {
+        let mut is_inside = false;
+        for pair in sides.windows(2) {
+            if let (Some(one), Some(other)) = (pair[0], pair[1])
+                && (one < 0.0) != (other < 0.0)
+            {
+                is_inside = true;
+                break;
+            }
+        }
+        let (mut above, mut below) = (0, 0);
+        for side in sides.iter().flatten() {
+            if *side < 0.0 {
+                above += 1;
+            } else {
+                below += 1;
+            }
+        }
+        (is_inside, is_inside && above.min(below) >= DEEP && !self.is_near_ends(place))
+    }
+}
+
+/// How high a pass is in each column.
+fn heights_of(places: &[Spot], left: f64, step: f64) -> [Option<f64>; COLUMNS] {
+    let mut heights = [None; COLUMNS];
+    for pair in places.windows(2) {
+        let (mut from, mut to) = (pair[0], pair[1]);
+        if from.x > to.x {
+            (from, to) = (to, from);
+        }
+        let mut column = ((from.x - left) / step).ceil() as usize;
+        while column < COLUMNS && left + column as f64 * step <= to.x {
+            let mut part = 0.0;
+            if to.x > from.x {
+                part = (left + column as f64 * step - from.x) / (to.x - from.x);
+            }
+            heights[column] = Some(from.y + (to.y - from.y) * part);
+            column += 1;
+        }
+    }
+    heights
+}
+
+/// A path on a page that is turned, and where it turns back there.
+struct Turned {
+    direction: (f64, f64),
+    places: Vec<Spot>,
+    /// Which places are the start, each turn and the end.
+    ends: Vec<usize>,
+    /// How far the pen went back and forth in all.
+    forth: f64,
+    /// The average direction of a pass, which is nearly the one looked along.
+    average: (f64, f64),
+}
+
+impl Turned {
+    /// `None` if the pen never goes far enough in this direction.
+    fn along(path: &Path, direction: (f64, f64)) -> Option<Turned> {
         let size = (direction.0 * direction.0 + direction.1 * direction.1).sqrt();
         let direction = (direction.0 / size, direction.1 / size);
-        let mut turned = vec![];
+        let mut places = vec![];
         for place in &path.places {
-            turned.push(place.seen_along(direction));
+            places.push(place.seen_along(direction));
         }
         // First every clear turn, to find out how long the passes are. Then only the full passes.
-        let rough = turns(&turned, SMALLEST * FULL_PASS);
+        let rough = turns(&places, SMALLEST * FULL_PASS);
         let mut longest: f64 = 0.0;
         for pass in rough.windows(2) {
-            longest = longest.max((turned[pass[1]].x - turned[pass[0]].x).abs());
+            longest = longest.max((places[pass[1]].x - places[pass[0]].x).abs());
         }
         if longest < SMALLEST {
             return None;
         }
-        let ends = turns(&turned, longest * FULL_PASS);
-        let count = ends.len() - 1;
-        if count <= TURNS || path.time > LONGEST_PASS * count as f64 + MORE_FOR_LENGTH * path.length {
-            return None;
-        }
+        let ends = turns(&places, longest * FULL_PASS);
 
-        let (mut total_x, mut total_y) = (0.0, 0.0);
+        let (mut total_x, mut total_y, mut forth) = (0.0, 0.0, 0.0);
         for pass in ends.windows(2) {
             let (from, to) = (pass[0], pass[1]);
-            let sign = (turned[to].x - turned[from].x).signum();
-            total_x += (path.places[to].x - path.places[from].x) * sign;
-            total_y += (path.places[to].y - path.places[from].y) * sign;
+            let far = places[to].x - places[from].x;
+            total_x += (path.places[to].x - path.places[from].x) * far.signum();
+            total_y += (path.places[to].y - path.places[from].y) * far.signum();
+            forth += far.abs();
         }
-
-        let (mut forth, mut aside) = (0.0, 0.0);
-        for pair in turned.windows(2) {
-            forth += (pair[1].x - pair[0].x).abs();
-            aside += (pair[1].y - pair[0].y).abs();
-        }
-        let more_turns = (count - 1 - TURNS) as f64;
-        let most = (SIDEWAYS_WITH_FEW_TURNS + MORE_FOR_EACH_TURN * more_turns).min(SIDEWAYS);
-        let spare = most - aside / forth;
-        Some(Passes { direction, turned, ends, average: (total_x, total_y), spare })
+        Some(Turned { direction, places, ends, forth, average: (total_x, total_y) })
     }
 }
 
