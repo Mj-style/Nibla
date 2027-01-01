@@ -79,6 +79,8 @@ export function highestPower(polynomial, letter) {
  *
  * With other letters there may be a shared solution only for some of their values. The resultant
  * is 0 exactly then, so `assume` is told about it: x-a = 0 with x-1 forbidden needs a-1 != 0.
+ * Dividing can leave an extra letter in front, such as a(x-2) = 0. It says nothing about the
+ * equation, so it is taken out again (see withoutContent) before it can become a condition.
  *
  * Gives back:
  *   polynomial   what is left to solve
@@ -87,45 +89,47 @@ export function highestPower(polynomial, letter) {
  *   isForbidden  says whether a rounded decimal is a forbidden value
  */
 export function withoutForbidden(polynomial, forbidden, letter, assume) {
+  const assumeLetters = (value) => {
+    if (v.hasLetters(value)) {
+      assume(factorsOnce(value));
+    }
+  };
   const start = denseParts(polynomial, letter);
   const bottoms = [];
   for (const one of forbidden) {
     bottoms.push(denseParts(one, letter));
   }
-  const assumeLetters = (value) => {
-    if (v.hasLetters(value)) {
-      assume(value);
-    }
-  };
+
   let parts = start;
+  let content = one;
+  if (start.length > 1) {
+    ({ parts, content } = withoutContent(start));
+  }
   for (const bottom of bottoms) {
     let shared = sharedDivisor(parts, bottom);
-    // Dividing is only right while the number in front of the bottom isn't 0.
-    if (shared.length > 1) {
-      assumeLetters(bottom.at(-1));
-    }
     while (shared.length > 1) {
-      parts = longDivision(parts, shared).quotient;
+      parts = quotientOf(parts, shared);
       shared = sharedDivisor(parts, bottom);
     }
   }
-  const degree = parts.length - 1;
-  if (degree === 0 && start.length > 1) {
-    // Every solution was forbidden, unless the number in front is 0.
-    assumeLetters(parts[0]);
+  let apart = null;
+  if (parts.length > 1) {
+    apart = keptApart(parts, bottoms, letter);
   }
-  if (degree > 0) {
+  if (!apart) {
+    // Where k is 0, k(x+1) on the bottom leaves no solution, and there was none already.
     for (const bottom of bottoms) {
-      const hasOtherLetters = parts.some(v.hasLetters) || bottom.some(v.hasLetters);
-      if (hasOtherLetters) {
-        // Without repeated factors, so that the condition is a+b != 0 and not (a+b)^20 != 0.
-        assumeLetters(resultant(eachOnce(parts), eachOnce(bottom)));
-      }
+      content = withoutFactorsOf(content, withoutContent(bottom).content);
     }
+    apart = [];
+  }
+  // k(x-1) = 0 is true for every x when k is 0.
+  for (const condition of [content, ...apart]) {
+    assumeLetters(condition);
   }
   return {
-    polynomial: joinParts(parts, letter),
-    degree,
+    polynomial: joinParts(parts, letter).top,
+    degree: parts.length - 1,
     wasFree: start.length === 1,
     isForbidden: (latex) => {
       const number = readDecimal(latex);
@@ -133,6 +137,207 @@ export function withoutForbidden(polynomial, forbidden, letter, assume) {
     },
   };
 }
+
+/**
+ * The values that must not be 0, so that no solution of parts = 0 makes one of the bottoms 0.
+ * Here they have no solution in common yet, except perhaps for some values of the other letters.
+ * Gives null if parts = 0 has no solutions, because then there is nothing to keep apart.
+ */
+function keptApart(parts, bottoms, letter) {
+  const withLetters = [];
+  for (const bottom of bottoms) {
+    if (parts.some(v.hasLetters) || bottom.some(v.hasLetters)) {
+      withLetters.push(bottom);
+    }
+  }
+  if (!withLetters.length) {
+    return [];
+  }
+  const assumed = [];
+  const solutions = solvePolynomial(joinParts(parts, letter).top, letter, (value) => assumed.push(value), nothing);
+  if (!solutions.length) {
+    checkNoSolution(parts, withLetters, assumed);
+    return null;
+  }
+  const conditions = [];
+  const answer = eachOnce(parts);
+  const realAnswer = onlyReal(answer, letter, true);
+  for (const bottom of withLetters) {
+    // k(x+1) is 0 for every x when k is 0.
+    const split = withoutContent(bottom);
+    conditions.push(split.content);
+    const divisor = eachOnce(split.parts);
+    // The resultant also sees complex solutions. Those don't matter, so one side must have none.
+    if (realAnswer) {
+      conditions.push(resultant(realAnswer, divisor));
+      continue;
+    }
+    const realDivisor = onlyReal(divisor, letter, false);
+    if (!realDivisor) {
+      throw new Problem('unsupported', 'telling whether a solution can make a bottom zero');
+    }
+    conditions.push(resultant(answer, realDivisor));
+  }
+  for (const condition of conditions) {
+    // A resultant is a polynomial, so letters under it are a factor that failed to cancel.
+    if (p.hasLetters(condition.bottom)) {
+      throw new Problem('unsupported', 'letters and roots in what is divided by');
+    }
+  }
+  return conditions;
+}
+
+/**
+ * x^2+a^2 = 0 has no solution while a isn't 0. With a = 0 it is x^2 = 0, but if x may not be 0
+ * there is still none. So this refuses when that condition and a bottom have something in common.
+ */
+function checkNoSolution(parts, bottoms, assumed) {
+  for (const value of assumed) {
+    for (const bottom of bottoms) {
+      if (v.hasLetters(commonFactor(value, resultant(eachOnce(parts), eachOnce(bottom))))) {
+        throw new Problem('unsupported', 'telling whether a condition is needed');
+      }
+    }
+  }
+}
+
+/**
+ * A polynomial with only the real solutions of this one, or null if that can't be found.
+ * `isAnswer` says that its solutions are the answer, which already has the condition that the
+ * root in the quadratic formula is real. Each solution has to be there only once.
+ */
+function onlyReal(parts, letter, isAnswer) {
+  let rest = parts;
+  if (v.isZero(parts[0])) {
+    rest = parts.slice(1);
+  }
+  const degree = rest.length - 1;
+  if (degree <= 1) {
+    return parts;
+  }
+  if (rest.some(v.hasLetters)) {
+    if (isAnswer && degree === 2) {
+      return parts;
+    }
+    return null;
+  }
+  const solutions = maybe(() => solvePolynomial(joinParts(parts, letter).top, letter, nothing, nothing));
+  if (!solutions) {
+    return null;
+  }
+  if (solutions.length === parts.length - 1) {
+    return parts;
+  }
+  let product = v.fromNumber(1);
+  for (const solution of solutions) {
+    if (!solution.value || solution.inside) {
+      return null;
+    }
+    product = v.multiply(product, v.subtract(v.fromAtom(letter), solution.value));
+  }
+  return coefficientsOf(product.top, letter);
+}
+
+// ---- Factors without the letter being solved for ----
+
+/**
+ * Takes out the factor that all the coefficients share: kx+k is k times x+1.
+ * With roots such as sqrt(2) next to letters it may miss some of it, but it never takes out too much.
+ */
+function withoutContent(parts) {
+  const same = { content: one, parts };
+  if (!parts.some(v.hasLetters)) {
+    return same;
+  }
+  let content = zero;
+  for (const part of parts) {
+    content = commonFactor(content, part);
+  }
+  if (!v.hasLetters(content)) {
+    return same;
+  }
+  const left = [];
+  for (const part of parts) {
+    const divided = v.divide(part, content, nothing);
+    if (p.hasLetters(divided.bottom)) {
+      return same;
+    }
+    left.push(divided);
+  }
+  return { content, parts: left };
+}
+
+/** A common factor of two polynomials: the greatest one, unless there are roots in them. */
+function commonFactor(a, b) {
+  if (v.isZero(a)) {
+    return b;
+  }
+  if (v.isZero(b)) {
+    return a;
+  }
+  // b/a in lowest terms has a without the common factor on the bottom.
+  const without = v.fromPolynomial(v.divide(b, a, nothing).bottom);
+  const factor = v.divide(a, without, nothing);
+  if (p.hasLetters(factor.bottom)) {
+    return one;
+  }
+  return factor;
+}
+
+/** Divides out everything that the value shares with another one. */
+function withoutFactorsOf(value, other) {
+  let shared = commonFactor(value, other);
+  while (v.hasLetters(shared)) {
+    value = v.divide(value, shared, nothing);
+    shared = commonFactor(value, other);
+  }
+  return value;
+}
+
+/** a^2(a-1) has the same zeros as a(a-1), which is shorter. A repeated factor is also in every slope. */
+function factorsOnce(value) {
+  let repeated = v.fromPolynomial(value.top);
+  for (const atom of p.atoms(value.top)) {
+    if (p.isLetter(atom)) {
+      repeated = commonFactor(repeated, slopeIn(value.top, atom));
+    }
+  }
+  const once = v.divide(v.fromPolynomial(value.top), repeated, nothing);
+  if (p.hasLetters(once.bottom)) {
+    return value;
+  }
+  return once;
+}
+
+/** How fast a polynomial changes with one of its letters. */
+function slopeIn(polynomial, letter) {
+  let slope = new Map();
+  for (const { c, m } of p.terms(polynomial)) {
+    const power = p.powerOf(m, letter);
+    const powers = m.filter(([atom]) => atom !== letter);
+    powers.push([letter, q.add(power, q.rational(-1n))]);
+    slope = p.add(slope, p.term(q.multiply(c, power), powers));
+  }
+  return v.fromPolynomial(slope);
+}
+
+/**
+ * parts divided by a divisor that goes in evenly, without any factor that the division adds.
+ * The divisor of (ax-1)(x-2) is x-1/a, with 1 in front, and dividing by that gives a(x-2).
+ */
+function quotientOf(parts, divisor) {
+  const { quotient } = longDivision(parts, divisor);
+  const whole = coefficientsOf(joinParts(quotient, standIn).top, standIn);
+  const left = withoutContent(whole).parts;
+  // Next to roots a factor can be missed. There is none if some coefficient is just a number.
+  const isSure = !left.some(hasRoots) || left.some((part) => !v.isZero(part) && !v.hasLetters(part));
+  if (left.some(v.hasLetters) && !isSure) {
+    throw new Problem('unsupported', 'letters and roots in what is divided by');
+  }
+  return left;
+}
+
+const hasRoots = (value) => p.terms(value.top).some(({ m }) => m.some(([, power]) => power.d !== 1n));
 
 /** Like coefficientsOf, but stops a power that is too high before making room for it. */
 function denseParts(polynomial, letter) {
@@ -182,7 +387,11 @@ function eachOnce(parts) {
   for (let n = 1; n < parts.length; n++) {
     slope.push(v.multiply(v.fromNumber(n), parts[n]));
   }
-  return longDivision(parts, sharedDivisor(parts, slope)).quotient;
+  const repeated = sharedDivisor(parts, slope);
+  if (repeated.length === 1) {
+    return parts;
+  }
+  return quotientOf(parts, repeated);
 }
 
 /**
@@ -202,13 +411,13 @@ function resultant(a, b) {
   return v.multiply(highest(b.at(-1), a.length - remainder.length), resultant(b, remainder));
 }
 
-/** The polynomial that has these coefficients, after multiplying away what is under them. */
+/** The polynomial with these coefficients. Its top has the same solutions. */
 function joinParts(parts, letter) {
   let sum = zero;
   for (let n = parts.length - 1; n >= 0; n--) {
     sum = v.add(v.multiply(sum, v.fromAtom(letter)), parts[n]);
   }
-  return sum.top;
+  return sum;
 }
 
 function valueAt(parts, at) {
@@ -932,6 +1141,10 @@ function closeTo({ value, inside, index }) {
   const bottom = v.fromPolynomial(value.bottom);
   const before = v.divide(v.fromPolynomial(parts.before), bottom, nothing);
   const times = v.divide(v.fromPolynomial(parts.times), bottom, nothing);
+  // The root can be just a number while the rest isn't, as in (1+sqrt(1+sqrt(2)))/b.
+  if (v.hasLetters(before) || v.hasLetters(times)) {
+    return null;
+  }
   if (index === 2 && signOf(before) * signOf(times) < 0) {
     // 10 - sqrt(99) loses digits, because the two nearly cancel. It is also
     // (10^2 - 99) / (10 + sqrt(99)), where the top is exact and nothing cancels below.

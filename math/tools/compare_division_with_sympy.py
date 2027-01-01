@@ -1,0 +1,350 @@
+"""Makes random equations with x under a division, and checks Nibla's answers with SymPy.
+
+An equation may have the letters a and b in it. Then numbers are put in for them, many times, and
+SymPy solves what is left. Where Nibla's conditions hold, its answer has to be right. Where one
+doesn't hold, its answer has to be wrong, or else the condition asks for too much.
+
+Nibla may refuse an equation, and this prints how often it does. It isn't part of test.mjs.
+
+    python compare_division_with_sympy.py [how many] [seed]
+"""
+import json
+import random
+import re
+import subprocess
+import sys
+from itertools import product
+from pathlib import Path
+
+import sympy as sp
+from sympy.polys.fields import field
+
+from compare_with_sympy import read_answer
+
+X = sp.Symbol("x")
+A, B = sp.symbols("a b")
+PLAIN = field("x", sp.QQ)
+WITH_ROOT = field("x", sp.QQ.algebraic_field(sp.sqrt(2)))
+# 0, 1 and -1 are where a condition most often matters.
+VALUES = [sp.Rational(n) for n in ("0", "1", "-1", "2", "-2", "1/2", "-1/3", "3", "4", "7/5")]
+
+
+class Undefined(Exception):
+    """A division by something that is 0 for every x."""
+
+
+# ---- Random equations. Each part is (its LaTeX, a function that works it out). ----
+# The function gets the numbers for the letters, and a list to add everything it divides by to.
+
+
+def constant(latex, value):
+    return latex, lambda at, divided: at["field"].from_expr(sp.sympify(value))
+
+
+def variable(name):
+    return name, lambda at, divided: at[name]
+
+
+def add(one, two):
+    return f"{one[0]}+{two[0]}", lambda at, divided: one[1](at, divided) + two[1](at, divided)
+
+
+def times(one, two):
+    return rf"\left({one[0]}\right)\left({two[0]}\right)", lambda at, divided: one[1](at, divided) * two[1](at, divided)
+
+
+def power(base, n):
+    return rf"\left({base[0]}\right)^{{{n}}}", lambda at, divided: base[1](at, divided) ** n
+
+
+def over(divisor, divided):
+    if divisor == 0:
+        raise Undefined
+    divided.append(divisor)
+    return divisor
+
+
+def fraction(top, bottom):
+    def work(at, divided):
+        above = top[1](at, divided)
+        return above / over(bottom[1](at, divided), divided)
+
+    return rf"\frac{{{top[0]}}}{{{bottom[0]}}}", work
+
+
+def inverse_determinant(entries, added):
+    """The determinant of the inverse of a matrix, with a number added to its first entry."""
+
+    def work(at, divided):
+        a, b, c, d = [entry[1](at, divided) for entry in entries]
+        size = over(a * d - b * c, divided)
+        return (d / size + added[1](at, divided)) * (a / size) - b * c / size**2
+
+    a, b, c, d = [entry[0] for entry in entries]
+    matrix = rf"\begin{{pmatrix}}{a}&{b}\\{c}&{d}\end{{pmatrix}}^{{-1}}"
+    other = rf"\begin{{pmatrix}}{added[0]}&0\\0&0\end{{pmatrix}}"
+    return rf"\det({matrix}+{other})", work
+
+
+def small(kind):
+    """Something without x in it."""
+    pick = random.random()
+    if kind != "numbers" and pick < 0.45:
+        return variable(random.choice("ab"))
+    if kind == "roots" and pick < 0.7:
+        return constant(r"\sqrt{2}", sp.sqrt(2))
+    n = random.choice([-3, -2, -1, 1, 2, 3])
+    return constant(f"({n})", n)
+
+
+def linear(kind):
+    front = constant("1", 1)
+    if random.random() < 0.6:
+        front = small(kind)
+        if kind != "numbers" and random.random() < 0.2:
+            front = times(front, small(kind))
+    end = small(kind)
+    return add(times(front, variable("x")), end)
+
+
+def factor(kind):
+    pick = random.random()
+    if pick < 0.12:
+        return variable("x")
+    if pick < 0.27:
+        return add(power(variable("x"), random.choice([2, 2, 3])), small(kind))
+    if pick < 0.35:
+        return add(power(variable("x"), 2), linear(kind))
+    return linear(kind)
+
+
+def equation(kind):
+    """An equation as (LaTeX, a function for left minus right)."""
+    shape = random.choice(["product", "product", "product", "sum", "nested", "matrix"])
+    if shape == "matrix":
+        entries = [linear(kind), small(kind), small(kind), linear(kind)]
+        left = inverse_determinant(entries, constant(str(random.choice([0, 1])), 0))
+        if left[0].endswith(r"\begin{pmatrix}1&0\\0&0\end{pmatrix})"):
+            left = inverse_determinant(entries, constant("1", 1))
+        return with_right(left, small(kind))
+    if shape == "sum":
+        return with_right(add(fraction(small(kind), linear(kind)), fraction(small(kind), factor(kind))), small(kind))
+    if shape == "nested":
+        inside = add(fraction(small(kind), power(linear(kind), random.choice([1, 2]))), small(kind))
+        return with_right(fraction(factor(kind), inside), constant("0", 0))
+    # Factors on the top come back on the bottom, and with other powers.
+    shared = factor(kind)
+    top = factor(kind)
+    bottom = power(factor(kind), random.choice([1, 2, 3]))
+    if random.random() < 0.6:
+        top = times(power(shared, random.choice([1, 2, 3])), top)
+        bottom = power(shared, random.choice([1, 2]))
+        if random.random() < 0.4:
+            bottom = times(bottom, factor(kind))
+    if random.random() < 0.2:
+        top = times(small(kind), top)
+    return with_right(fraction(top, bottom), constant("0", 0))
+
+
+def with_right(left, right):
+    return f"{left[0]}={right[0]}", lambda at, divided: left[1](at, divided) - right[1](at, divided)
+
+
+# ---- Checking ----
+
+
+def real_solutions(work, kind, a, b):
+    """The real solutions as decimals, or None if every allowed x is one."""
+    made, x = PLAIN
+    if kind == "roots":
+        made, x = WITH_ROOT
+    at = {"field": made, "x": x, "a": made.from_expr(a), "b": made.from_expr(b)}
+    divided = []
+    try:
+        value = work(at, divided)
+    except Undefined:
+        return []
+    if value == 0:
+        return None
+    top = value.numer
+    for divisor in divided:
+        shared = top.gcd(divisor.numer)
+        while shared.degree() > 0:
+            top = top.exquo(shared)
+            shared = top.gcd(divisor.numer)
+    if top.degree() < 1:
+        return []
+    once = top.exquo(top.gcd(top.diff(top.ring.gens[0])))
+    solutions = []
+    for root in sp.Poly(once.as_expr(), X).nroots(n=40, maxsteps=500):
+        if abs(sp.im(root)) < sp.Float("1e-25"):
+            solutions.append(sp.re(root))
+    return sorted(solutions)
+
+
+def put_in(expression, a, b):
+    """The value as a real decimal, or None if it has none."""
+    try:
+        value = sp.N(sp.real_root(sp.sympify(expression).subs({A: a, B: b})), 50)
+    except ZeroDivisionError:
+        return None
+    if not value.is_number or not value.is_finite or abs(sp.im(value)) > sp.Float("1e-30"):
+        return None
+    return sp.re(value)
+
+
+def read_reply(reply):
+    answers = []
+    for part in (reply["latex"] or "").split(r"\lor "):
+        if part.startswith("x="):
+            answers.append((read_answer(part[2:]), False))
+        elif part:
+            size = re.sub(r"\\cdot10\^\{(-?\d+)\}", r"e\1", part.removeprefix(r"x\approx"))
+            answers.append((sp.Rational(size), True))
+    conditions = []
+    for condition in reply["assuming"]:
+        latex, sign, _ = re.split(r"(\\ne|\\ge|\\le)", condition)
+        conditions.append((read_answer(latex), sign))
+    return answers, conditions
+
+
+def is_right(answers, a, b, wanted):
+    """Whether the answers, with these numbers in them, are exactly the wanted solutions."""
+    if wanted is None:
+        return False
+    found = []
+    for answer, is_rounded in answers:
+        value = put_in(answer, a, b)
+        if value is None:
+            return False
+        near = []
+        for solution in wanted:
+            allowed = sp.Float("1e-20")
+            if is_rounded:
+                allowed = abs(solution) * sp.Float("5.0001e-10")
+            if abs(solution - value) <= allowed:
+                near.append(solution)
+        if not near:
+            return False
+        found.extend(near)
+    return set(found) == set(wanted)
+
+
+def holds(condition, a, b):
+    expression, sign = condition
+    value = put_in(expression, a, b)
+    if value is None:
+        return False
+    if sign == r"\ge":
+        return value >= 0
+    if sign == r"\le":
+        return value <= 0
+    return abs(value) > sp.Float("1e-30")
+
+
+def where_zero(expression, values):
+    """Numbers for a and b that make a condition's expression 0, with one of them from `values`."""
+    found = []
+    if X in expression.free_symbols:
+        return found
+    for letter, other in ((A, B), (B, A)):
+        for value in values:
+            left = sp.expand(expression.subs(other, value))
+            if left.free_symbols != {letter}:
+                continue
+            polynomial = sp.Poly(left, letter)
+            if not (polynomial.domain.is_ZZ or polynomial.domain.is_QQ):
+                continue
+            for root in sp.roots(polynomial, filter="Q"):
+                place = (root, value)
+                if letter == B:
+                    place = (value, root)
+                found.append(place)
+    return found
+
+
+def places(conditions):
+    """Numbers for a and b: a few at random, and some where a condition doesn't hold."""
+    chosen = random.sample(list(product(VALUES, VALUES)), 8)
+    for expression, _ in conditions:
+        chosen.extend(where_zero(expression, random.sample(VALUES, 3)))
+    return chosen
+
+
+def is_needed(condition, a, b, answers, work, kind):
+    """Whether every factor of this condition that is 0 here makes the answer wrong somewhere.
+
+    With a = b = 0 two things can go wrong at once and leave the answer right by luck. So this tries
+    other numbers that make the same factor 0, odd ones, so that nothing else is special about them.
+    """
+    for piece, _ in sp.factor_list(condition[0])[1]:
+        if holds((piece, r"\ne"), a, b):
+            continue
+        is_wrong = False
+        for other in where_zero(piece, [sp.Rational(11, 13), sp.Rational(-17, 19)]):
+            if not is_right(answers, *other, real_solutions(work, kind, *other)):
+                is_wrong = True
+        if not is_wrong:
+            return False
+    return True
+
+
+def check(work, kind, reply, counts):
+    if "problem" in reply:
+        # Other problems would be mistakes. A 0 on the bottom can really be there, as in 1/(x-x).
+        if reply["problem"] in ("unsupported", "too-big", "not-linear", "depends", "undefined", "no-inverse", "nothing-to-solve", "not-real"):
+            return f"refused as {reply['problem']}"
+        return "unexpected problem"
+    answers, conditions = read_reply(reply)
+    chosen = [(sp.Integer(0), sp.Integer(0))]
+    if kind != "numbers":
+        chosen = places(conditions)
+    for a, b in chosen:
+        wanted = real_solutions(work, kind, a, b)
+        if reply["outcome"] == "infinite":
+            # The conditions are about x here. Only check that every x is a solution.
+            if wanted is not None and wanted != []:
+                return f"not every x, with a={a} and b={b}"
+            continue
+        counts["comparisons"] = counts.get("comparisons", 0) + 1
+        right = is_right(answers, a, b, wanted)
+        if all(holds(condition, a, b) for condition in conditions):
+            if not right:
+                return f"WRONG with a={a} and b={b}: {wanted}"
+        else:
+            counts["conditions that fail"] = counts.get("conditions that fail", 0) + 1
+            failing = [condition for condition in conditions if not holds(condition, a, b)]
+            if right and not all(is_needed(condition, a, b, answers, work, kind) for condition in failing):
+                return f"ASKS TOO MUCH with a={a} and b={b}: {wanted}"
+    return "ok"
+
+
+def main():
+    count = int(sys.argv[1]) if len(sys.argv) > 1 else 500
+    random.seed(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
+    problems = []
+    for i in range(count):
+        kind = ["numbers", "letters", "letters", "roots"][i % 4]
+        problems.append((kind, *equation(kind)))
+    sent = "\n".join(json.dumps({"asked": "solve", "lines": [latex], "variable": "x"}) for _, latex, _ in problems)
+    script = Path(__file__).with_name("answer-lines.mjs")
+    replies = subprocess.run(["node", script], input=sent, capture_output=True, text=True, check=True).stdout.splitlines()
+    assert len(replies) == len(problems)
+
+    counts = {}
+    bad = 0
+    for (kind, latex, work), line in zip(problems, replies):
+        reply = json.loads(line)
+        verdict = check(work, kind, reply, counts)
+        if verdict != "ok" and not verdict.startswith("refused"):
+            bad += 1
+            print(f"{verdict}: {latex}\n    Nibla: {reply}")
+            verdict = "bad"
+        counts[f"{kind}: {verdict}"] = counts.get(f"{kind}: {verdict}", 0) + 1
+    for name in sorted(counts):
+        print(f"{name}: {counts[name]}")
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    main()

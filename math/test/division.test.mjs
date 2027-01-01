@@ -89,3 +89,82 @@ test('a repeated factor gives a short condition', () => {
   assert.deepEqual(solve('\\frac{(x+a)^{20}}{x-b}=0').assuming, ['a+b\\ne0']);
   assert.deepEqual(solve('\\frac{1}{x-a}+\\frac{1}{x-b}=0').assuming, ['a-b\\ne0']);
 });
+
+// A condition on another letter must be needed. Each was checked by putting numbers in for the letters.
+const conditions = [
+  // A letter in front of x in a repeated bottom. With k = 0 these are just x = 0, x = 1 and x = 2.
+  ['\\frac{x}{(kx+1)^{2}}=0', 'x=0', []],
+  ['\\frac{x-1}{(kx+1)^{2}}=0', 'x=1', ['k+1\\ne0']],
+  ['\\frac{x-2}{(ax-1)^{2}}=0', 'x=2', ['2a-1\\ne0']],
+  ['\\frac{x-2}{(ax-1)^{5}}=0', 'x=2', ['2a-1\\ne0']],
+  ['\\frac{x}{(kx+1)^{2}(ax+1)^{3}}=0', 'x=0', []],
+  ['\\frac{x-1}{(akx+1)^{2}}=0', 'x=1', ['ak+1\\ne0']],
+  // In a factor that the top shares.
+  ['\\frac{(ax-1)^{2}(x-2)}{ax-1}=0', 'x=2', ['2a-1\\ne0']],
+  ['\\frac{(ax-1)^{3}(x-2)}{(ax-1)^{2}}=0', 'x=2', ['2a-1\\ne0']],
+  ['\\frac{(ax-1)^{2}}{ax-1}=0', null, []],
+  // In a bottom inside a bottom.
+  ['\\frac{x}{\\frac{1}{(kx+1)^{2}}}=0', 'x=0', []],
+  ['\\frac{1}{\\frac{1}{(kx+1)^{2}}}=0', null, []],
+  // Here the letter does matter: with k = 0 the bottom is 0 for every x.
+  ['\\frac{x}{(kx+k)^{2}}=0', 'x=0', ['k\\ne0']],
+  ['\\frac{kx}{(x-1)^{2}}=0', 'x=0', ['k\\ne0']],
+  // With b = 0 the bottom is 0 for every x, so there is no solution then either.
+  ['\\frac{(bx+b)^{3}}{(bx+b)^{2}+(bx+b)^{4}}=0', null, []],
+  ['\\frac{x^{2}+a^{2}}{x-1}=0', null, ['a\\ne0']],
+  // x^2+1 is never 0, so what a does to it says nothing about the answer.
+  ['\\frac{x^{2}+1}{x^{2}-a}=0', null, []],
+  ['\\frac{(x^{2}+1)(x-2)}{x^{2}-a}=0', 'x=2', ['a-4\\ne0']],
+  ['\\frac{x^{3}-a}{x^{2}+x+1}=0', 'x=\\sqrt[3]{a}', []],
+  // The same condition is not repeated as a power.
+  ['\\frac{x^{2}-a}{x^{2}-4}=0', 'x=\\sqrt{a}\\lor x=-\\sqrt{a}', ['a-4\\ne0', 'a\\ge0']],
+  // Roots next to the letters.
+  ['\\frac{x-1}{(\\sqrt{2}ax-1)^{2}}=0', 'x=1', ['\\sqrt{2}a-1\\ne0']],
+];
+for (const [latex, answer, assuming] of conditions) {
+  test(`asks only what is needed of the letters in ${latex}`, () => {
+    const result = solve(latex);
+    assert.equal(result.problem, undefined, JSON.stringify(result));
+    assert.equal(result.latex, answer);
+    assert.deepEqual([...result.assuming].sort(), [...assuming].sort());
+  });
+}
+test('refuses when it cannot tell whether a condition is needed', () => {
+  // With a = 1 and c = 1 both are 0 for the same complex x, but for no real one.
+  assert.equal(solve('\\frac{x^{3}-c}{x^{2}+ax+1}=0').problem, 'unsupported');
+  // x^2+a^2 = 0 needs a to be 0, but then x is 0 as well, which isn't allowed.
+  assert.equal(solve('\\frac{x^{2}+a^{2}}{x}=0').problem, 'unsupported');
+});
+
+const inverse = (...rows) => `\\begin{pmatrix}${rows.join('\\\\')}\\end{pmatrix}^{-1}`;
+test('refuses an unknown in an inverse matrix that also holds a root', () => {
+  const column = '\\begin{pmatrix}0\\\\1\\end{pmatrix}=\\begin{pmatrix}0\\end{pmatrix}';
+  const refused = [
+    // This once gave x=-1, but the determinant of an inverse is never 0.
+    `\\det(${inverse('x+1&\\sqrt{2}', 'x+4&x+2')})=0`,
+    // This once gave no solution, but x=-sqrt(2) is one.
+    `\\begin{pmatrix}0&1\\end{pmatrix}${inverse('x+\\sqrt{2}&x+1', 'x+4&x+2')}${column}`,
+    `\\det(${inverse('x+1&\\sqrt[3]{2}', 'x+4&x+2')})=0`,
+    `\\det(${inverse('x+1&2^{0.5}', 'x+4&x+2')})=0`,
+    // The root and the unknown in different places, and another letter in the matrix instead.
+    `\\det((${inverse('x&1', '1&2')}+\\begin{pmatrix}\\sqrt{2}&0\\\\0&1\\end{pmatrix})^{-2})=0`,
+    `\\frac{1}{x}+\\det(${inverse('a&\\sqrt{2}', 'a+1&a')})=0`,
+  ];
+  for (const latex of refused) {
+    assert.equal(solve(latex).problem, 'not-linear', latex);
+  }
+  assert.equal(solve([`\\det(${inverse('x+1&k', 'x+4&x+2')})=0`, 'k=\\sqrt{2}'], 'x').problem, 'not-linear');
+});
+test('still solves for an unknown in an inverse matrix without roots', () => {
+  assert.equal(solve(`\\det(${inverse('x+1&2', 'x+4&x+2')})=0`).outcome, 'none');
+  assert.equal(solve(`\\det(${inverse('x&1', '1&1')})=2`).latex, 'x=\\frac{3}{2}');
+  assert.equal(solve(`\\det(${inverse('x&1', '1&1')})=\\sqrt{2}`).latex, 'x=\\frac{2+\\sqrt{2}}{2}');
+});
+test('a solution with a letter next to a root inside a root has no decimal', () => {
+  // This once crashed, also without a division.
+  for (const latex of ['\\frac{1}{bx+\\sqrt{2}}-\\frac{1}{bx+3}=2', '(bx)^{2}-2bx=\\sqrt{2}']) {
+    const result = solve(latex);
+    assert.equal(result.outcome, 'several', latex);
+    assert.equal(result.decimal, null);
+  }
+});

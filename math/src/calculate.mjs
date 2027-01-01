@@ -249,6 +249,9 @@ function solve(parsed, variable, onLine) {
       equation = equations[0];
     }
     onLine(equation.line);
+    if (parsed.some((group) => invertsRoots(group, known))) {
+      throw new Problem('not-linear', 'an unknown is under a division, next to an inverse matrix with roots', equation.at);
+    }
     return solveDivided(equation.value, unknowns[0], wanted, assumptions, givesUnknown);
   }
 
@@ -303,6 +306,28 @@ function solve(parsed, variable, onLine) {
 }
 
 /**
+ * Whether a tree has the inverse of a matrix with both letters and roots in it. An inverse divides
+ * by one pivot after another, and reports only their product, because the separate pivots cancel.
+ * Next to a root they may not, and then nobody can say which values of a letter are forbidden.
+ */
+function invertsRoots(tree, known) {
+  if (tree === null || typeof tree !== 'object') {
+    return false;
+  }
+  if (tree.type === 'power') {
+    const base = evaluate(tree.base, undefined, known);
+    if (m.isMatrix(base) && v.asRational(evaluate(tree.exponent, undefined, known)).n < 0n) {
+      const entries = base.rows.flat();
+      const powers = entries.flatMap(({ top, bottom }) => [...p.terms(top), ...p.terms(bottom)]).flatMap((term) => term.m);
+      if (entries.some(v.hasLetters) && powers.some(([, power]) => power.d !== 1n)) {
+        return true;
+      }
+    }
+  }
+  return Object.values(tree).some((part) => invertsRoots(part, known));
+}
+
+/**
  * Solves value = 0 where the unknown is under a division, such as 2/x-4 = 0. The top of the
  * value must be 0, and nothing that was divided by may be.
  */
@@ -313,7 +338,8 @@ function solveDivided(value, unknown, wanted, assumptions, givesUnknown) {
     return { outcome: 'infinite', latex: null, decimal: null, free: [unknown], ...about, assuming: assumptions.latex() };
   }
   const forbidden = assumptions.parts.filter(givesUnknown);
-  // The bottom is made of those, so it only has to stand in for them if there are none.
+  // The bottom is made of those, because invertsRoots refused the one case where it isn't. So it
+  // only has to stand in for them if there are none.
   if (!forbidden.length) {
     forbidden.push(value.bottom);
   }
