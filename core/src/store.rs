@@ -986,10 +986,11 @@ fn check_look(db: &Connection, page: i64, changes: &[Change]) -> Result<()> {
     }
 }
 
-/// Every rule about one setting, and the only place for them: saving uses it, and so does the
-/// queue, to decide if a newer setting may take the place of an older one. It gives back the
-/// JSON to store, without spaces. Whether the size and the paper go together depends on the
-/// page, so that is left to `check_look`.
+/// Checks one setting, and gives back the JSON to store, without spaces. Saving uses it, and so
+/// does the queue, to decide if a newer setting may take the place of an older one. So a new
+/// rule about a setting belongs here, or in `page::check_size` and `page::check_paper`, which
+/// this calls. Whether the size and the paper go together depends on the page, so that is left
+/// to `check_look`.
 pub(crate) fn check_setting(field: &str, json: Option<&str>) -> Result<Option<String>> {
     if page::is_fixed(field) {
         return Err(Error::Broken(format!("{field} can't be set")));

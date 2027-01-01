@@ -1444,7 +1444,12 @@ mod tests {
                 let checked = check_setting(field, json.as_deref());
                 assert_eq!(stored.is_none(), is_fine, "the store, for {setting:?}");
                 match (checked, stored) {
-                    (Ok(json), None) => assert_eq!(library.page(page).unwrap().field(field), json.as_deref()),
+                    (Ok(json), None) => {
+                        assert_eq!(library.page(page).unwrap().field(field), json.as_deref());
+                        // The queue knows it's fine too, so a newer copy takes the older one's place.
+                        let setting = std::slice::from_ref(&setting);
+                        assert!(merges(setting, setting), "{setting:?}");
+                    }
                     (Err(why), Some((_, stored_why))) => {
                         assert_eq!(why, stored_why, "{setting:?}");
                         let good = match field {
