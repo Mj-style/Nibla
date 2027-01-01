@@ -1220,9 +1220,7 @@ fn rebuild_if_noted(folder: &Path) -> Vec<(Uuid, u32)> {
     if write_note(folder, &counted).is_err() {
         return noted;
     }
-    let r = rebuild(folder);
-    eprintln!("DBG {r:?}");
-    match r {
+    match rebuild(folder) {
         // Trying again can't change this.
         Ok(()) | Err(Error::Damaged(_)) => {
             for (_, tries) in &mut counted {
@@ -1230,8 +1228,10 @@ fn rebuild_if_noted(folder: &Path) -> Vec<(Uuid, u32)> {
             }
             counted
         }
-        // The device was full or busy, which passes, so this try doesn't count.
-        Err(_) => noted,
+        // These pass, so this try doesn't count.
+        Err(Error::Full | Error::Busy | Error::NewerLibrary) => noted,
+        // This may pass too. But damage can also look like a device that can't read.
+        Err(_) => counted,
     }
 }
 
@@ -1299,6 +1299,7 @@ fn rebuild(folder: &Path) -> Result<()> {
     std::fs::OpenOptions::new().write(true).open(&copy.0)?.sync_all()?;
 
     let kept = keep(&file)?;
+    flush_folder(folder)?;
     let mut lock = Some(old);
     if cfg!(windows) {
         // Windows only replaces a file that nobody has open. Nibla only runs its tests there.
@@ -1588,7 +1589,8 @@ fn is_row_right(new: &Connection, table: &str, indexes: &[Index], which: usize, 
             }
             (_, "deleted") => {
                 let is_deleted = |value: &Value| *value != Value::Null;
-                is_deleted(&key[i]) == is_deleted(&line.key[i]) && fits(new, table, index, line, &key)?
+                let may_matter = is_deleted(&key[i]) != is_deleted(&line.key[i]);
+                fits(new, table, index, line, &key)? && !(may_matter && fits(new, table, index, line, &line.key)?)
             }
             _ => false,
         };
