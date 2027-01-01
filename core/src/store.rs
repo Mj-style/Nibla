@@ -738,6 +738,8 @@ fn list_entries(db: &Connection, page: i64) -> Result<(Vec<Listed>, Option<Strin
             let entry = read_entry(id, bytes_of(body));
             Ok((number(0)? == Some(page), number(1)?, id.map(Uuid::from_slice), entry, is_same))
         });
+        // Either the row vanished, or the index has a wrong number.
+        agrees = agrees && !matches!(read, Err(rusqlite::Error::QueryReturnedNoRows));
         let entry = match or_damage(read.map_err(Error::from))? {
             Err(why) => Err(Error::Damaged(why)),
             Ok((is_on_page, stored_list, stored_id, entry, is_same)) => {
@@ -1388,8 +1390,8 @@ fn fill(new: &Connection, file: &Path) -> Result<()> {
         }
     }
     for (table, columns) in TABLES {
-        // `NOT INDEXED` reads the table itself. It also keeps SQLite from copying the indexes as
-        // they are, which it does if a whole table goes into an empty one.
+        // `NOT INDEXED` reads the table itself. The columns are named, because SQLite copies the
+        // indexes as they are if it's asked for `*`.
         let sql = format!("INSERT INTO main.{table} ({columns}) SELECT {columns} FROM old.{table} NOT INDEXED");
         new.execute(&sql, [])?;
     }

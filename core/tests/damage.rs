@@ -1451,6 +1451,7 @@ fn a_rebuild_is_refused_if_a_row_is_wrong_or_gone() {
             let page = library.page(last).unwrap();
             assert!(page.damage().is_some(), "{what}");
             assert!(page.list(List::Items).len() >= 199, "{what}");
+            assert!(folder.path().join(NOTE).exists(), "{what}: a rebuild was tried");
         }
         assert!(!folder.path().join("library.damaged-1.sqlite").exists(), "{what}");
         assert!(bytes_in(folder.path())[100..] == bytes[100..], "{what}");
@@ -1464,8 +1465,10 @@ fn an_index_that_is_right_stops_a_rebuild_from_a_wrong_row() {
     let shelves = Shelves::new(12);
     for (table, change) in [
         ("shelf", "parent = 5 WHERE num = 2"),
+        ("shelf", "parent = 5 WHERE num = 4"),
         ("shelf", "parent = NULL WHERE num = 2"),
         ("page", "deleted = 5 WHERE num = 3"),
+        ("page", "deleted = 5 WHERE num = 2"),
         ("page", "notebook = 7, place = place * 8 WHERE num = 3"),
         ("page", "place = place * 8 WHERE num = 3"),
         ("page", "id = zeroblob(16) WHERE num = 3"),
