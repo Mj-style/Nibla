@@ -61,8 +61,9 @@ function answersOf(line, letter) {
   return answers;
 }
 
-// How far off a rounded answer may be. It is as much as points.mjs allows.
-const mostRounding = 0.15;
+// How far off an answer may be after some rounding on the way, as a part of its size. points.mjs allows more, but
+// only to decide whether a step is wrong at all. Here we know that it leaves an answer out.
+const mostRounding = 0.02;
 
 /**
  * Sorts the old answers into those the step leaves out and those it keeps, and says whether it adds one.
@@ -94,7 +95,6 @@ function pairUp({ points, answers, beside, to, letter, isOld }) {
 
   const fresh = answers.filter((answer) => !isOld(answer));
   const others = beside.filter((line) => isEquation(line) && !line.continued).flatMap((line) => answersOf(line, letter) ?? []);
-  const written = [...answers, ...others];
   const free = [...fresh, ...others.filter((answer) => !isOld(answer))];
   const pairs = [];
   for (const old of close) {
@@ -115,7 +115,7 @@ function pairUp({ points, answers, beside, to, letter, isOld }) {
   }
   for (const old of close) {
     // In x=\sqrt{2}=1.41 no number makes the whole line true, so there is nothing to pair with.
-    if (used.has(old) || written.length === 0) {
+    if (used.has(old) || answers.length + others.length === 0) {
       kept.push(old);
     } else {
       left.push(old);
@@ -124,9 +124,26 @@ function pairUp({ points, answers, beside, to, letter, isOld }) {
   return { left, kept, added: fresh.some((answer) => !used.has(answer)) };
 }
 
+/** Whether a new answer may be this old one, rounded: 7.6, 7.5 or 8 for 7.589, but not 6.59. */
 function isNear(old, answer) {
   const size = toNumber(old);
-  return Math.abs(size - toNumber(answer)) <= mostRounding * Math.abs(size);
+  const gap = Math.abs(size - toNumber(answer));
+  return gap <= mostRounding * Math.abs(size) || gap < lastPlace(answer);
+}
+
+/** What one more in the last digit of a number is worth: 0.01 for 1.41, 1 for 20, and 0 for \sqrt{2} or 1/3. */
+function lastPlace(answer) {
+  const exact = v.asRational(answer);
+  if (exact === null) {
+    return 0;
+  }
+  // With more digits than this, 2% allows more anyway, unless the number is nearly zero.
+  for (let digits = 0; digits <= 6; digits += 1) {
+    if (10n ** BigInt(digits) % exact.d === 0n) {
+      return 10 ** -digits;
+    }
+  }
+  return 0;
 }
 
 /**

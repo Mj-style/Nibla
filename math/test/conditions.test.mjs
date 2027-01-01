@@ -422,6 +422,9 @@ const answersCloseTogether = [
   // A rounded answer only stands for the closest one, so the other number is new.
   ['0<x', 'x^{2}-x-50=0', 'x=7.59\\lor x=6.59'], ['0<x', 'x^{2}-x-50=0', 'x=6.59\\lor x=7.59'], ['0<x', 'x^{2}-0.5x-12=0', 'x=3.72\\lor x=3.22'],
   ['0<x', 'x^{2}-x-50=0', 'x=7.6\\lor x=8'], ['0<x', 'x^{2}=5', 'x=2.24\\lor x=2.5'],
+  // Too far off to be a rounded answer.
+  ['0<x', 'x^{2}=2', 'x=1.6'], ['1<x\\ x<6', '(x-2)(x^{2}+x-83)=0', 'x=2\\lor x=9.62'], ['x\\in\\mathbb{N}', '(x-10)(2x-21)(2x+11)=0', 'x=9\\lor x=10'],
+  ['x\\in\\mathbb{N}', '(x-18)(2x-37)(2x+1)=0', 'x=18\\lor x=20'],
   // Another line under the same equation gives the close answer already.
   ['0<x', '(x-20)(x+18)=0', 'x=20', 'x=18'], ['x\\in\\mathbb{N}', '(x-20)(x+18)=0', 'x=20', 'x=18'], ['0<x', '(x-20)(x+18)=0', 'x=20', 'x=17'],
   ['0<x', '(x-20)(x+18)=0', 'x=20', 'x=21'], ['0<x', '(x-20)(x+18)=0', 'x=20', 'x=23'], ['0<x', 'x^{2}-x-110=0', 'x=11', 'x=10'],
@@ -441,13 +444,22 @@ for (const [condition, from, ...under] of answersCloseTogether) {
 }
 test('quiet: a close answer that the condition rules out, and answers that are each rounded', () => {
   assert.notEqual(beside(['1.6<x'], '(2x-3)(x-2)(x+1)=0', 'x=2'), 'slip');
-  assert.notEqual(beside(['0<x'], 'x^{2}-x-50=0', 'x=7.59'), 'slip');
-  assert.notEqual(beside(['0<x'], '(x^{2}-2)(x^{2}-3)=0', 'x=1.41\\lor x=1.73'), 'slip');
+  for (const rounded of ['7.59', '7.58', '7.6', '7.5', '8', '\\frac{1+14.2}{2}']) {
+    assert.notEqual(beside(['0<x'], 'x^{2}-x-50=0', `x=${rounded}`), 'slip', rounded);
+  }
+  // 201.414 and 198.586: each number is close enough to be either answer.
+  assert.notEqual(beside(['0<x'], '(x+1)(x^{2}-400x+39998)=0', 'x=201.41\\lor x=198.59'), 'slip');
+  assert.notEqual(beside(['0<x'], '(x+1)(x^{2}-400x+39998)=0', 'x=198.59\\lor x=201.41'), 'slip');
   assert.notEqual(beside(['0<x'], '(x^{2}-3)(x-2)=0', 'x=1.73\\lor x=2'), 'slip');
   assert.notEqual(beside(['0<x'], 'x^{2}=2', 'x=\\sqrt{2}=1.41'), 'slip');
   // The same two answers on two lines.
-  assert.notEqual(onPage([['0<x'], ['(x^{2}-2)(x^{2}-3)=0'], ['x=1.41', [1]], ['x=1.73', [1]]], 3), 'slip');
+  assert.notEqual(onPage([['0<x'], ['(x+1)(x^{2}-400x+39998)=0'], ['x=198.59', [1]], ['x=201.41', [1]]], 3), 'slip');
   assert.notEqual(onPage([['0<x'], ['(x^{2}-3)(x-2)=0'], ['x=2', [1]], ['x=1.73', [1]]], 3), 'slip');
+});
+
+test('known false alarm: an exact answer and the same one rounded, side by side under one equation', () => {
+  assert.equal(onPage([['0<x'], ['x^{2}=2'], ['x=\\sqrt{2}', [1]], ['x=1.41', [1]]], 3), 'slip');
+  assert.notEqual(onPage([['0<x'], ['x^{2}=2'], ['x=\\sqrt{2}', [1]], ['x=1.41', [2]]], 3), 'slip');
 });
 
 test('a value with a written space before its sign counts as on main, which reads none there', () => {
