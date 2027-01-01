@@ -43,7 +43,9 @@ extension View {
             Capsule()
                 .fill(Color.toolGlass)
                 .background(.ultraThinMaterial, in: Capsule())
-                .overlay { Capsule().stroke(Color.toolLine, lineWidth: 1) }
+                // Drawn inside the edge. A line on the edge sticks out half a point on each
+                // side, which makes the tools wider than a narrow window.
+                .overlay { Capsule().strokeBorder(Color.toolLine, lineWidth: 1) }
                 .shadow(color: .black.opacity(0.12), radius: radius, y: 2)
         }
     }
