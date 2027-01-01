@@ -54,7 +54,7 @@ Three more files:
 
 ### In `student-habits`
 
-An AI agent wrote these steps one by one, from general knowledge of how students write. They aren't copied from real homework. `tools/student_habits.py` proves each one with SymPy, except the 5 that only give a new letter a meaning, and has a note on where the idea for each `habit` comes from. Words in a line aren't checked: whatever is inside `\text{...}` is dropped unread, even math or a "not", and so is everything after `\text{ since }`.
+An AI agent wrote these steps one by one, from general knowledge of how students write. They aren't copied from real homework. `tools/student_habits.py` proves each one with SymPy, except the 5 that only give a new letter a meaning, and has a note on where the idea for each `habit` comes from. Words in a line mostly aren't checked. Only `or`, `of`, `let` and `(check:` inside `\text{...}` are read. Anything else there is dropped unread, even math or a "not", and so is everything after `\text{ since }`.
 
 - **`holds`** steps are proven as they stand.
 - **`unsure`** steps are right only by convention, such as an equals sign before a rounded decimal. `why` gives the reason, and one of these says how to read the step:
@@ -63,7 +63,16 @@ An AI agent wrote these steps one by one, from general knowledge of how students
   - **`constant`** is what each new constant stands for.
   - The rule `definition` is for a line such as `\text{let }u=x+1`. The proof only checks that the letter is new and stands for a part of the line above.
 - **`about`** is something that both the side work and the line above contain.
-- **`put_in`** is the number put in for a letter, as in f(8) after f(x).
+- **`put_in`** is the number put in for a letter, as in f(8) after f(x). The second line has to start with `f(8)=` and can't hold the letter any more.
+- **Integrals** are only worked out by the rule `antiderivative`, which asks for the + C. So a definite integral can't be proven yet.
+
+The proof of these steps is made for the 500 right ones, not as a step checker. Some wrong lines that no step here comes near still pass:
+
+- Crossing out isn't checked. A term struck out with `\cancel` still counts, so a wrong crossing out passes if the value is the same.
+- `\int \frac{1}{x}\,dx`, then `=\ln x+C`, passes without the bars of `\ln|x|`.
+- In side work `y` is a fixed number, so `\frac{d}{dx}(y^{2})=0` passes.
+- A line running along may have a wrong middle with a right end, such as `8\div2\cdot4`, then `=2\cdot4=8+8=16`.
+- Where the page gives `a=3`, the next line may still hold `a`, since it is read as 3.
 
 ## Problems
 

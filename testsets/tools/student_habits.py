@@ -9,7 +9,10 @@ Every step must be proven, or it raises Unproven. A step that is only right by c
 - `constant`: what each new constant stands for, written with the old one.
 - `rule` "definition": a new letter is given a meaning, so there is nothing to prove.
 
-`put_in` is the number put in for a letter, as in f(2)= after f(x)=.
+`put_in` is the number put in for a letter, as in f(2)= after f(x)=. The new line has to start with
+f(2)= and can't hold the letter any more.
+
+Only the antiderivative rule may work out an integral, because only it asks for the + C.
 """
 import itertools
 import random
@@ -17,20 +20,21 @@ import re
 
 import sympy as sp
 
-from reader import read, split_top, symbol
+from reader import TOKEN, read, split_top, symbol
 
 RELATION = re.compile(r"=|<|>|\\leq?(?![a-zA-Z])|\\geq?(?![a-zA-Z])|\\ne(?![a-zA-Z])|\\approx(?![a-zA-Z])")
 COMPARE = {"<": sp.StrictLessThan, ">": sp.StrictGreaterThan, r"\le": sp.LessThan, r"\ge": sp.GreaterThan}
 X = symbol("x")
 NUMBER = r"\d+(?:\.\d+)?"
 CONSTANTS = {read(c) for c in ("C", "c", "C_{1}", "C_{2}")}
+INTEGRAL = re.compile(r"\\int(?![a-zA-Z])")
 
 # Other ways to write the same math, which the LaTeX reader doesn't know.
 NOTATION = [
     (r"([\d.]+)\\%", r"\\frac{\1}{100}"),
     (r"\\text\{ of \}", r"\\cdot "),
     (r"(\d+)(\\frac\{\d+\}\{\d+\})", r"(\1+\2)"),
-    (r"\\text\{ or \}", r"\\lor "),
+    (r"\\text\{[ ,]*or[ ,]*\}", r"\\lor "),
     (r"\(x,y\)=\((.+),(.+)\)", r"x=\1,\\ y=\2"),
     (r"\\in\((.+),\\infty\)", r">\1"),
     (r"\\text\{ \(check: \}", r",\\ "),
@@ -116,6 +120,17 @@ def one_chain(latex):
     """For a line that must be one expression or one a=b=c, with nothing listed after it or offered instead."""
     options = written(latex)
     need(len(options) == 1 and len(options[0]) == 1, "more than one statement on the line")
+
+
+def one_statement_above(latex):
+    """For a line that is carried on from. If it says two things, carrying on from one of them loses the other."""
+    one_chain(latex)
+    # x=4 and x=2 with only a space or a word between reads as x=4x=2, so the later sides must agree.
+    [[chain]] = written(latex)
+    links = relations(chain)
+    for sign, a, b in links[1:]:
+        if sign == "=":
+            equal(a, b)
 
 
 def check_decimals(latex):
@@ -214,6 +229,7 @@ def same_value(before, after, line, swap):
     for value_line in before[1:]:
         [[(sign, name, v)]] = value_line
         need(sign == "=" and name.is_Symbol, "a given value must look like a=5")
+        need(name not in given, "a letter given two values")
         given[name] = v
     a = a.subs(given)
     one_chain(line)
@@ -322,9 +338,11 @@ def antiderivative(before, after, swap):
         for part in rest.atoms(sp.Integral):
             letter = part.limits[0][0]
             need(letter == X or letter in u, "an integral in another letter")
-            need(len(part.limits[0]) == 1 and not rest.coeff(part).free_symbols, "not a plain integral")
-            total += rest.coeff(part) * part.function.subs(u) * (sp.diff(u[letter], X) if letter in u else 1)
-            rest = sp.expand(rest - rest.coeff(part) * part)
+            # An integral inside a power or a function has no coefficient, and diff below would work it out.
+            times = rest.coeff(part)
+            need(len(part.limits[0]) == 1 and times != 0 and not times.free_symbols, "not a plain integral")
+            total += times * part.function.subs(u) * (sp.diff(u[letter], X) if letter in u else 1)
+            rest = sp.expand(rest - times * part)
         return total + sp.diff(rest.subs(u), X)
 
     need(a.has(sp.Integral), "there is no integral to work out")
@@ -381,6 +399,29 @@ def coefficients(line):
     return dict(zip(map(symbol, "abc" if len(found) == 3 else "mb"), found, strict=True))
 
 
+def put_into(above, line, letter, number):
+    """f(3)=... after f(x)=..., written back as f(x)=... so that it can be read. The 3 has to be on the page."""
+    name = re.match(rf"([fg])\({re.escape(letter)}\)=", above)
+    need(name, f"the line above isn't a function of {letter}")
+    start = f"{name[1]}({number})="
+    need(line.startswith(start), f"the line doesn't start with {start}")
+    rest = line[len(start):]
+    need(letter not in TOKEN.findall(plain(rest)), f"{letter} is still there after putting {number} in")
+    return f"{name[1]}({letter})={rest}"
+
+
+def no_integrals(step, rule):
+    """Refuses a step that could work out an integral without anyone asking for the + C."""
+    texts = [step["to"]["latex"]]
+    # Side work stands on its own, so it may sit under an integral as long as it holds none itself.
+    if rule != "side-work":
+        for key in ("from", "earlier", "beside"):
+            for q in step.get(key, []):
+                texts.append(q["latex"])
+    for text in texts:
+        need(not INTEGRAL.search(text), "only the antiderivative rule may work out an integral")
+
+
 def prove(s):
     """Raises Unproven unless the step is right."""
     step, rule, meant, put_in = s["step"], s["rule"], s.get("meant"), s.get("put_in", {})
@@ -388,6 +429,11 @@ def prove(s):
     special = rule == "definition" or any(k in s for k in ("meant", "when", "constant"))
     need(special == ("why" in s) and s["verdict"] == ("unsure" if special else "holds"), "the label doesn't fit the proof")
     *above, line = [q["latex"] for q in step["from"]] + [step["to"]["latex"]]
+    # A new letter's meaning is only named, never worked out.
+    if rule not in ("antiderivative", "definition"):
+        no_integrals(step, rule)
+    if rule in ("same-value", "antiderivative"):
+        one_statement_above(above[0])
     if meant == "running":
         line = running_on(above[0], line)
     elif meant in MEANT:
@@ -395,8 +441,10 @@ def prove(s):
         need(count, "nothing to read another way")
     else:
         need(meant in (None, "coefficients"), "no such meaning")
-    for k, v in put_in.items():
-        line = line.replace(f"f({v})", f"f({k})")
+    if put_in:
+        need(len(put_in) == 1, "one letter at a time")
+        [(letter, number)] = put_in.items()
+        line = put_into(above[0], line, letter, number)
     before, after = [lines(t) for t in above], lines(line)
     if meant == "coefficients":
         after = change(after, coefficients(before[0]))
@@ -424,6 +472,7 @@ def prove(s):
             rounded(root, number, text)
     elif rule == "side-work":
         always_true(after)
+        need(s["about"].strip(), "side work about nothing")
         need(all(s["about"] in t for t in (" ".join(above), step["to"]["latex"])), "it isn't about the line above")
     elif rule == "definition":
         [[(sign, name, meaning)]] = after

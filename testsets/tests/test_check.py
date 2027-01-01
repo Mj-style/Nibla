@@ -54,6 +54,17 @@ def wrong(number, above, to, **fields):
     return match, both
 
 
+def twice_given(number, above, values, to):
+    """A same-value step whose page gives one letter two values. The step needs as many lines as are given."""
+    match, change = wrong(number, above, to)
+
+    def lines_above(r):
+        change(r)
+        for line, latex in zip(r["step"]["from"][1:], values, strict=True):
+            line["latex"] = latex
+    return match, lines_above
+
+
 # The fields of a step that is proven as it stands, with no reading of its own.
 PROVEN = {"meant": None, "why": None, "verdict": "holds"}
 
@@ -166,6 +177,34 @@ CASES = {
     "habit, extra answer after two lines": habit(166, r"\text{so }y=3\lor y=999"),
     "habit, extra answer after squaring": habit(161, r"x+6=x^{2}\lor x=999"),
     "habit, only a rounded number": habit(166, r"\text{so }2\approx2.00"),
+    # The line above says two things, so carrying on from one of them loses the other.
+    "habit, lost plus-minus answer": wrong(5, r"x=\frac{6\pm2}{2}", "=4"),
+    "habit, lost plus-minus answer, named": wrong(5, r"x=\frac{6\pm2}{2}", "x=4"),
+    "habit, lost answer after or": wrong(5, r"x=4\lor x=2", "=4"),
+    "habit, lost answer after the word or": wrong(5, r"x=4\text{ or }x=2", "x=4"),
+    "habit, lost answer after an unspaced or": wrong(5, r"x=4\text{or}x=2", "x=2"),
+    "habit, lost answer after a comma": wrong(5, r"x=4,\ x=2", "=2"),
+    "habit, lost case": wrong(5, r"\begin{cases}x=4\\x=2\end{cases}", "x=2"),
+    "habit, lost plus-minus integral": wrong(181, r"\int(2x\pm1)\,dx", "=x^{2}+x+C"),
+    # Only the antiderivative rule may work out an integral, or the + C is never asked for.
+    "habit, no + C under same value": wrong(5, r"\int 6x\,dx", "=3x^{2}"),
+    "habit, no + C under follows": wrong(27, r"y=\int 2x\,dx", "y=x^{2}", adds_solutions=None),
+    "habit, no + C as side work": habit(332, r"\int 2x\,dx=x^{2}"),
+    # A number put in for a letter has to be on the page, and has to go everywhere.
+    "habit, value put in only on the right": habit(54, "f(x)=2(3)^{2}-3=15"),
+    "habit, letter left where a value went": habit(54, "f(3)=2x^{2}-3=15"),
+    "habit, letter left in one place": habit(54, "f(3)=18-x=15"),
+    "habit, letter left at the end": habit(54, "f(3)=15=2x^{2}-x"),
+    "habit, value that isn't the one written": habit(54, "f(x)=15"),
+    "habit, value the page never gave": wrong(54, "y=2x+1", "y=7"),
+    "habit, value for another function": wrong(54, "g(x)=2x^{2}-x", "f(3)=18-3=15"),
+    "habit, value for another letter": habit(54, "f(3)=15", put_in={"t": "3"}),
+    "habit, letter given two values": twice_given(53, "x^{2}", ["x=2", "x=3"], "=9"),
+    "habit, side work about an empty text": habit(307, "3=3", about=""),
+    "habit, lost answer after and": wrong(5, r"x=4\text{ and }x=2", "x=2"),
+    "habit, lost answer after a space": wrong(5, r"x=4\quad x=2", "x=2"),
+    "habit, no + C in a definite integral": wrong(27, r"y=\int x\,dx", r"y=\frac{x^{2}}{2}", adds_solutions=None),
+    "habit, no + C with the integral inside a power": wrong(250, r"e^{\int 2x\,dx}", "=e^{x^{2}}+C"),
     "misread": (("steps/stay-quiet", {"topic": "misread"}), lambda r: r["symbol"].__setitem__("written", "?")),
 }
 
