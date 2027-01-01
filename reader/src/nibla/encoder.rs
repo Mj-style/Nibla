@@ -27,22 +27,49 @@ const PLACE_WAVES: usize = 64;
 const PADDING: usize = 32;
 const MAX_POINTS: usize = 2048;
 
+/// Tokens 0, 1 and 2 are always padding, the start and the end.
+const SPECIAL: [&str; 3] = ["<pad>", "<s>", "</s>"];
+
 /// What the weights file says about the network.
 #[derive(Deserialize)]
-struct About {
+pub struct About {
     kind: String,
-    sizes: Sizes,
+    pub sizes: Sizes,
     /// All the tokens the network can write. Their places are the numbers it uses for them.
-    names: Vec<String>,
+    pub names: Vec<String>,
 }
 
 #[derive(Deserialize)]
-struct Sizes {
-    /// How many numbers describe one frame.
-    width: usize,
-    heads: usize,
-    encoder_layers: usize,
-    inner: usize,
+pub struct Sizes {
+    /// How many numbers describe one frame, or one token.
+    pub width: usize,
+    pub heads: usize,
+    pub encoder_layers: usize,
+    pub decoder_layers: usize,
+    pub inner: usize,
+}
+
+impl About {
+    /// Reads the description and checks that it makes sense.
+    pub fn read(w: &Weights) -> Result<Self, String> {
+        let about = w.metadata.get("nibla").ok_or("the weights don't say which network they are for")?;
+        let about: Self = serde_json::from_str(about).map_err(|e| format!("bad description of the network: {e}"))?;
+        if about.kind != "lines" {
+            return Err(format!("these weights read {}, not lines", about.kind));
+        }
+        let Sizes { width, heads, encoder_layers, decoder_layers, inner } = about.sizes;
+        // Without this, sizes of 0 would divide by zero further on.
+        if width == 0 || heads == 0 || encoder_layers == 0 || decoder_layers == 0 || inner == 0 {
+            return Err("the network has a size of 0".into());
+        }
+        if width % 2 != 0 || width % heads != 0 {
+            return Err(format!("a width of {width} can't be split over {heads} heads and two kinds of waves"));
+        }
+        if about.names.len() < SPECIAL.len() || about.names[..SPECIAL.len()] != SPECIAL {
+            return Err(format!("the first tokens must be {}", SPECIAL.join(" ")));
+        }
+        Ok(about)
+    }
 }
 
 /// What the encoder makes of a line. Both lists have one row per frame.
@@ -65,27 +92,9 @@ pub struct Encoder {
 }
 
 impl Encoder {
-    /// Loads the file that the exporter writes. Tables of the other half are left alone.
-    pub fn load(file: &[u8]) -> Result<Self, String> {
-        Self::from_weights(&mut Weights::parse(file)?)
-    }
-
-    fn from_weights(w: &mut Weights) -> Result<Self, String> {
-        let about = w.metadata.get("nibla").ok_or("the weights don't say which network they are for")?;
-        let about: About = serde_json::from_str(about).map_err(|e| format!("bad description of the network: {e}"))?;
-        if about.kind != "lines" {
-            return Err(format!("these weights read {}, not lines", about.kind));
-        }
-        let Sizes { width, heads, encoder_layers, inner } = about.sizes;
-        let tokens = about.names.len();
-        // Without this, sizes of 0 would divide by zero further on.
-        if width == 0 || heads == 0 || encoder_layers == 0 || inner == 0 || tokens == 0 {
-            return Err("the network has a size of 0".into());
-        }
-        if width % 2 != 0 || width % heads != 0 {
-            return Err(format!("a width of {width} can't be split over {heads} heads and two kinds of waves"));
-        }
-
+    /// Takes its tables out. Those of the other half are left alone.
+    pub fn from_weights(w: &mut Weights, about: &About) -> Result<Self, String> {
+        let Sizes { width, heads, encoder_layers, inner, .. } = about.sizes;
         let half = width / 2;
         let conv1 = Linear::shaped(w, "encoder.conv1", &[half, FEATURES, WINDOW])?;
         let conv2 = Linear::shaped(w, "encoder.conv2", &[width, half, WINDOW])?;
@@ -95,7 +104,7 @@ impl Encoder {
             layers.push(load_layer(w, &format!("encoder.layers.{number}"), width, heads, inner)?);
         }
         let norm = LayerNorm::load(w, "encoder.norm", width)?;
-        let ctc = Linear::load(w, "ctc", width, tokens)?;
+        let ctc = Linear::load(w, "ctc", width, about.names.len())?;
         Ok(Self { conv1, conv2, place, layers, norm, ctc, width })
     }
 
@@ -157,19 +166,28 @@ impl Encoder {
 
 /// MathNote's layer does the same sums as ours. Only the names of the tables differ.
 fn load_layer(w: &mut Weights, name: &str, width: usize, heads: usize, inner: usize) -> Result<AttentionLayer, String> {
-    let parts = [
-        ("attention.query", "W_q", width, width),
-        ("attention.key", "W_k", width, width),
-        ("attention.value", "W_v", width, width),
-        ("attention.out", "W_o", width, width),
-        ("wide", "ff.0", width, inner),
-        ("narrow", "ff.3", inner, width),
-    ];
-    for (ours, theirs, inputs, outputs) in parts {
-        w.rename(&format!("{name}.{ours}.weight"), &format!("{name}.{theirs}.weight"), &[outputs, inputs])?;
-        w.rename(&format!("{name}.{ours}.bias"), &format!("{name}.{theirs}.bias"), &[outputs])?;
-    }
+    rename_attention(w, &format!("{name}.attention"), name, width)?;
+    rename_bend(w, name, width, inner)?;
     AttentionLayer::load(w, name, width, heads, inner)
+}
+
+/// Gives the tables of an attention part the names that MathNote uses.
+pub fn rename_attention(w: &mut Weights, from: &str, to: &str, width: usize) -> Result<(), String> {
+    for (ours, theirs) in [("query", "W_q"), ("key", "W_k"), ("value", "W_v"), ("out", "W_o")] {
+        rename(w, &format!("{from}.{ours}"), &format!("{to}.{theirs}"), width, width)?;
+    }
+    Ok(())
+}
+
+/// The same for the two linear layers with a bend between them.
+pub fn rename_bend(w: &mut Weights, name: &str, width: usize, inner: usize) -> Result<(), String> {
+    rename(w, &format!("{name}.wide"), &format!("{name}.ff.0"), width, inner)?;
+    rename(w, &format!("{name}.narrow"), &format!("{name}.ff.3"), inner, width)
+}
+
+fn rename(w: &mut Weights, from: &str, to: &str, inputs: usize, outputs: usize) -> Result<(), String> {
+    w.rename(&format!("{from}.weight"), &format!("{to}.weight"), &[outputs, inputs])?;
+    w.rename(&format!("{from}.bias"), &format!("{to}.bias"), &[outputs])
 }
 
 /// `prepare` always gives lines like this. Anything else would be read wrongly.
@@ -214,7 +232,7 @@ fn strided<Row: AsRef<[f32]>>(layer: &Linear, rows: &[Row], count: usize) -> Vec
 
 /// Turns a place into sines and then cosines, from fast waves to slow ones. All in 32 bits
 /// and in this order, because the original rounds that way too.
-fn waves(place: f32, width: usize, longest: f64) -> Vec<f32> {
+pub fn waves(place: f32, width: usize, longest: f64) -> Vec<f32> {
     let half = width / 2;
     let slower = -libm::log(longest) as f32;
     let mut sines = Vec::with_capacity(width);
@@ -232,6 +250,7 @@ fn waves(place: f32, width: usize, longest: f64) -> Vec<f32> {
 mod tests {
     use super::*;
     use crate::nibla::prepare::prepare;
+    use crate::nibla::samples::{describe, file_or, table_names, with_header};
 
     /// A network with random numbers. Its answers come from PyTorch.
     const TINY: &[u8] = include_bytes!("../../tests/encoder_tiny.safetensors");
@@ -240,11 +259,10 @@ mod tests {
     const LAYERS: [&str; 11] =
         ["conv1", "conv2", "start", "layer0", "layer1", "layer2", "layer3", "layer4", "layer5", "norm", "ctc"];
 
-    fn file_or(variable: &str, usual: &[u8]) -> Vec<u8> {
-        match std::env::var(variable) {
-            Ok(path) => std::fs::read(path).expect("the variable names a file"),
-            Err(_) => usual.to_vec(),
-        }
+    fn load(file: &[u8]) -> Result<Encoder, String> {
+        let mut weights = Weights::parse(file)?;
+        let about = About::read(&weights)?;
+        Encoder::from_weights(&mut weights, &about)
     }
 
     fn pad(mut features: Vec<[f32; FEATURES]>, mut positions: Vec<[f32; 2]>) -> Prepared {
@@ -278,7 +296,7 @@ mod tests {
     #[test]
     fn every_layer_gives_the_same_numbers_as_pytorch() {
         let weights = file_or("ENCODER_WEIGHTS", TINY);
-        let encoder = Encoder::load(&weights).unwrap();
+        let encoder = load(&weights).unwrap();
         let answers_file = file_or("ENCODER_ANSWERS", ANSWERS);
         let header_end = 8 + u64::from_le_bytes(answers_file[..8].try_into().unwrap()) as usize;
         let shapes: serde_json::Value = serde_json::from_slice(&answers_file[8..header_end]).unwrap();
@@ -340,7 +358,7 @@ mod tests {
 
     #[test]
     fn reads_the_shortest_and_the_longest_line_that_prepare_makes() {
-        let encoder = Encoder::load(TINY).unwrap();
+        let encoder = load(TINY).unwrap();
         for (points, frames) in [(1, 1), (4, 1), (5, 2), (32, 8), (33, 9), (2048, 512)] {
             let encoded = encoder.encode(&dots(points)).unwrap();
             assert_eq!(encoded.frames.len(), frames);
@@ -352,7 +370,7 @@ mod tests {
 
     #[test]
     fn refuses_a_line_that_is_not_padded_as_in_training() {
-        let encoder = Encoder::load(TINY).unwrap();
+        let encoder = load(TINY).unwrap();
         for points in [1, 31, 32, 33] {
             let good = dots(points);
             assert!(encoder.encode(&good).is_ok());
@@ -375,94 +393,59 @@ mod tests {
 
     #[test]
     fn refuses_ink_too_far_away_to_calculate_with() {
-        let encoder = Encoder::load(TINY).unwrap();
+        let encoder = load(TINY).unwrap();
         let mut line = dots(4);
         line.positions[0][0] = f32::MAX;
         assert!(encoder.encode(&line).is_err());
     }
 
-    /// The tiny file with its header changed. Its numbers stay the same.
-    fn with_header(change: impl FnOnce(&mut serde_json::Value)) -> Vec<u8> {
-        let end = 8 + u64::from_le_bytes(TINY[..8].try_into().unwrap()) as usize;
-        let mut header = serde_json::from_slice(&TINY[8..end]).unwrap();
-        change(&mut header);
-        let header = header.to_string();
-        let mut file = (header.len() as u64).to_le_bytes().to_vec();
-        file.extend_from_slice(header.as_bytes());
-        file.extend_from_slice(&TINY[end..]);
-        file
-    }
-
-    fn table_names() -> Vec<String> {
-        let mut names = Vec::new();
-        with_header(|header| {
-            for name in header.as_object().unwrap().keys() {
-                if name != "__metadata__" {
-                    names.push(name.clone());
-                }
-            }
-        });
-        names
-    }
-
     #[test]
     fn refuses_a_file_that_is_cut_off_anywhere() {
-        assert!(Encoder::load(TINY).is_ok());
+        assert!(load(TINY).is_ok());
         for length in 0..TINY.len() {
-            assert!(Encoder::load(&TINY[..length]).is_err(), "cut off at {length}");
+            assert!(load(&TINY[..length]).is_err(), "cut off at {length}");
         }
     }
 
     #[test]
     fn refuses_a_missing_table_or_one_of_the_wrong_shape() {
-        let names = table_names();
+        let names = table_names(TINY);
         // 2 convolutions, the place, 6 layers of 8 parts, the last norm and the CTC head,
         // each with weights and biases.
         assert_eq!(names.len(), 2 * (2 + 1 + 6 * 8 + 1 + 1));
         for name in names {
-            let file = with_header(|header| {
+            let file = with_header(TINY, |header| {
                 header.as_object_mut().unwrap().remove(&name);
             });
-            let problem = Encoder::load(&file).err().unwrap();
+            let problem = load(&file).err().unwrap();
             assert!(problem.contains(&name), "{name}: {problem}");
 
             // As many numbers, but in another shape.
-            let file = with_header(|header| {
+            let file = with_header(TINY, |header| {
                 let shape = header[&name]["shape"].as_array_mut().unwrap();
                 shape.push(1.into());
             });
-            let problem = Encoder::load(&file).err().unwrap();
+            let problem = load(&file).err().unwrap();
             assert!(problem.contains(&name) && problem.contains("expected"), "{name}: {problem}");
         }
     }
 
     #[test]
     fn refuses_a_description_that_does_not_fit() {
-        let describe = |key: &str, value: serde_json::Value| {
-            with_header(|header| {
-                let text = header["__metadata__"]["nibla"].as_str().unwrap();
-                let mut about: serde_json::Value = serde_json::from_str(text).unwrap();
-                if key == "kind" || key == "names" {
-                    about[key] = value;
-                } else {
-                    about["sizes"][key] = value;
-                }
-                header["__metadata__"]["nibla"] = about.to_string().into();
-            })
-        };
+        let describe = |key: &str, value: serde_json::Value| describe(TINY, key, value);
         for key in ["width", "heads", "encoder_layers", "inner"] {
             for value in [0.into(), (-1).into(), u64::MAX.into(), 7.into(), "16".into(), serde_json::Value::Null] {
-                assert!(Encoder::load(&describe(key, value)).is_err(), "{key}");
+                assert!(load(&describe(key, value)).is_err(), "{key}");
             }
         }
-        assert!(Encoder::load(&describe("heads", 4.into())).is_ok());
-        assert!(Encoder::load(&describe("heads", 32.into())).is_err());
-        assert!(Encoder::load(&describe("kind", "symbols".into())).is_err());
-        assert!(Encoder::load(&describe("names", serde_json::json!([]))).is_err());
-        assert!(Encoder::load(&describe("names", serde_json::json!(["a"]))).is_err());
-        let silent = with_header(|header| {
+        assert!(load(&describe("heads", 4.into())).is_ok());
+        assert!(load(&describe("heads", 32.into())).is_err());
+        assert!(load(&describe("kind", "symbols".into())).is_err());
+        assert!(load(&describe("names", serde_json::json!([]))).is_err());
+        assert!(load(&describe("names", serde_json::json!(["a"]))).is_err());
+        let silent = with_header(TINY, |header| {
             header.as_object_mut().unwrap().remove("__metadata__");
         });
-        assert!(Encoder::load(&silent).is_err());
+        assert!(load(&silent).is_err());
     }
 }
