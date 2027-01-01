@@ -29,9 +29,10 @@ struct ToolsAround<Page: View>: View {
             // VoiceOver reads the tools before the page, as they look.
             .accessibilitySortPriority(1)
         }
+        .background { PageWatch(choices: choices) { view in view is PenInput } }
         .coordinateSpace(.named(Self.area))
         .onGeometryChange(for: Double.self) { $0.size.width } action: { width = $0 }
-        .asTheTestsAsk()
+        .asTheTestsAsk(choices)
     }
 
     /// "Show tools" is always at the top, so hidden tools leave the page its full width.
@@ -45,19 +46,9 @@ struct ToolsAround<Page: View>: View {
 }
 
 extension View {
-    /// Tests of the app can't make its window narrow or reliably turn on the dark, so they ask
-    /// for both here. None of this is in the app for a real iPad.
-    @ViewBuilder fileprivate func asTheTestsAsk() -> some View {
+    @ViewBuilder fileprivate func asTheTestsAsk(_ choices: ToolChoices) -> some View {
         #if targetEnvironment(simulator)
-        let settings = UserDefaults.standard
-        let width = settings.double(forKey: "toolbar.test-width")
-        if width > 0 {
-            frame(maxWidth: width)
-        } else if settings.bool(forKey: "toolbar.test-dark") {
-            preferredColorScheme(.dark)
-        } else {
-            self
-        }
+        modifier(AsTheTestsAsk(choices: choices))
         #else
         self
         #endif

@@ -28,6 +28,8 @@ public final class ToolChoices {
     public private(set) var inHand = Tool.pen
     /// The tool whose menu is open.
     public var openMenu: Tool?
+    /// True while something touches the page.
+    public private(set) var isPageBusy = false
 
     @ObservationIgnored private let saved: UserDefaults
 
@@ -75,5 +77,21 @@ public final class ToolChoices {
     public func hide() {
         openMenu = nil
         isHidden = true
+    }
+
+    // MARK: The page
+
+    /// The pen, a finger or a palm landed on the page.
+    public func pageWasTouched() {
+        if !isPageBusy {
+            isPageBusy = true
+        }
+    }
+
+    /// The last touch on the page is over.
+    public func pageIsFree() {
+        if isPageBusy {
+            isPageBusy = false
+        }
     }
 }
