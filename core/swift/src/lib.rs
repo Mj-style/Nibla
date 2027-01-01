@@ -1,13 +1,23 @@
-//! Lets Swift call the core. This only translates: every rule about notes lives in
-//! `nibla-core`, and names match it unless Swift already uses the name.
+//! Lets Swift call the core and the handwriting reader. This only translates: every rule
+//! about notes lives in `nibla-core`, and names match it unless Swift already uses the name.
+//!
+//! Both are in this one library on purpose. Each Rust library for the app brings its own copy
+//! of Rust's standard library, and two copies in one app can clash.
 //!
 //! UniFFI reads this file and writes the matching Swift, so the two sides can't
 //! drift apart. See `docs/adr/0010-swift-calls-the-core-through-uniffi.md`.
 
 use std::collections::BTreeMap;
+use std::io::ErrorKind;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use nibla_core::{self as core, Channel, Fingerprint, Kind, Listing, PageListing, Place, Uuid};
+use nibla_reader::ffi::Model;
+
+// With this setting a bug in the reader would end the app at once, with ink still unsaved.
+#[cfg(panic = "abort")]
+compile_error!("build the app's library with panic = \"unwind\", so that a bug in the reader can be caught");
 
 uniffi::setup_scaffolding!();
 
@@ -470,5 +480,207 @@ impl Library {
 
     pub fn restore_pages(&self, pages: Vec<Uuid>) -> Result<()> {
         self.0.restore_pages(&pages)
+    }
+}
+
+/// Why a line couldn't be read. The ink is never touched.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
+pub enum ReaderError {
+    /// There is no weights file at this place.
+    MissingWeights,
+    /// The weights file is there, but the device couldn't read it. Says why.
+    UnreadableWeights(String),
+    /// The weights file isn't whole, or isn't one this reader can use. Says why.
+    DamagedWeights(String),
+    /// One of the entries isn't a stroke, or is a broken one. Says why.
+    NotAStroke(String),
+    /// The reader has a bug that this ink or this file set off. It can still be used.
+    Crashed,
+}
+
+impl std::fmt::Display for ReaderError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            ReaderError::MissingWeights => write!(f, "the handwriting reader's file is missing"),
+            ReaderError::UnreadableWeights(why) => write!(f, "the handwriting reader's file can't be opened: {why}"),
+            ReaderError::DamagedWeights(why) => write!(f, "the handwriting reader's file is damaged: {why}"),
+            ReaderError::NotAStroke(why) => write!(f, "only strokes can be read: {why}"),
+            ReaderError::Crashed => write!(f, "the handwriting reader stopped because of a bug"),
+        }
+    }
+}
+
+// UniFFI's errors have to be Rust errors too.
+impl std::error::Error for ReaderError {}
+
+/// The reader's error in plain words.
+#[uniffi::export]
+pub fn describe_reader(error: ReaderError) -> String {
+    error.to_string()
+}
+
+/// Turns a panic into an error. A panic is how Rust stops when it finds a bug.
+fn caught<T>(work: impl FnOnce() -> T) -> std::result::Result<T, ReaderError> {
+    // Safe to go on afterwards: a reader never changes once it is loaded.
+    catch_unwind(AssertUnwindSafe(work)).map_err(|_| ReaderError::Crashed)
+}
+
+/// What the reader believes a line says.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct Reading {
+    pub latex: String,
+    /// The whole `reading` of a line, as in the shared format. It links symbols to strokes.
+    pub json: String,
+    /// Strokes the reader left out. If there are any, don't check math with this reading.
+    pub unread: Vec<Uuid>,
+}
+
+/// Reads handwriting. Several threads may use one at the same time.
+///
+/// Opening it and reading can each take a second or more, so call both off the app's main thread.
+#[derive(uniffi::Object)]
+pub struct LineReader(Box<dyn nibla_reader::Reader>);
+
+#[uniffi::export]
+impl LineReader {
+    /// Loads the reader's weights from this file.
+    #[uniffi::constructor]
+    pub fn open(file: &str) -> std::result::Result<Self, ReaderError> {
+        let weights = std::fs::read(file).map_err(|error| match error.kind() {
+            ErrorKind::NotFound => ReaderError::MissingWeights,
+            _ => ReaderError::UnreadableWeights(error.to_string()),
+        })?;
+        let model = caught(|| Model::load(&weights))?.map_err(ReaderError::DamagedWeights)?;
+        Ok(LineReader(Box::new(model)))
+    }
+
+    /// Reads the strokes of one line. Nothing means it couldn't be read, so it stays as ink.
+    pub fn read(&self, strokes: Vec<Arc<Entry>>) -> std::result::Result<Option<Reading>, ReaderError> {
+        let mut line = Vec::with_capacity(strokes.len());
+        for entry in &strokes {
+            let stroke =
+                core::Stroke::from_entry(&entry.0).map_err(|error| ReaderError::NotAStroke(error.to_string()))?;
+            line.push(ink(&stroke));
+        }
+        caught(|| {
+            let reading = self.0.read(&line)?;
+            let left_out = reading.unread(&line);
+            let mut unread = vec![];
+            for (entry, stroke) in strokes.iter().zip(&line) {
+                if left_out.contains(&stroke.id.as_str()) {
+                    unread.extend(entry.id());
+                }
+            }
+            let json = serde_json::to_string(&reading).expect("a reading is plain text and numbers");
+            Some(Reading { latex: reading.latex, json, unread })
+        })
+    }
+}
+
+/// The part of a stroke that the reader looks at.
+fn ink(stroke: &core::Stroke) -> nibla_reader::Stroke {
+    // The core never gives a stroke without x and y, or with more of one than the other.
+    let (x, y) = (&stroke.points[&Channel::X], &stroke.points[&Channel::Y]);
+    let mut points = Vec::with_capacity(x.len());
+    for (x, y) in x.iter().zip(y) {
+        points.push((*x as f64, *y as f64));
+    }
+    nibla_reader::Stroke { id: stroke.id.to_string(), points }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nibla_reader::{MadeBy, Stroke as Ink};
+
+    /// A reader with a bug that shows only when a line has two strokes.
+    struct Buggy;
+
+    impl nibla_reader::Reader for Buggy {
+        fn made_by(&self) -> MadeBy {
+            MadeBy { name: "buggy".into(), version: "1".into() }
+        }
+
+        fn read(&self, strokes: &[Ink]) -> Option<nibla_reader::Reading> {
+            if strokes.len() == 2 {
+                panic!("a made-up bug");
+            }
+            None
+        }
+    }
+
+    fn entry(points: &[i64]) -> Arc<Entry> {
+        let values = || Values(points.to_vec());
+        let points = Points {
+            x: values(),
+            y: values(),
+            t: Values((0..points.len() as i64).collect()),
+            force: None,
+            altitude: None,
+            azimuth: None,
+            roll: None,
+            width: None,
+        };
+        let stroke = Stroke {
+            id: Uuid::new_v4(),
+            tool: "pen".into(),
+            color: "#000000ff".into(),
+            width: 100,
+            dash: "solid".into(),
+            start: 0,
+            points,
+        };
+        Arc::new(Entry::from_stroke(stroke).unwrap())
+    }
+
+    #[test]
+    fn a_bug_in_the_reader_is_an_error_and_the_ink_is_still_saved() {
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path().to_str().unwrap();
+        let library = Library::open(folder).unwrap();
+        let size = r#"{"width":61200,"height":79200}"#;
+        let paper = r##"{"kind":"plain","color":"#ffffffff","pattern":"blank"}"##;
+        let page = Arc::new(Page::blank(size, paper).unwrap());
+        library.new_notebook("Test", None, None, vec![page.clone()]).unwrap();
+        let ink = entry(&[1, 2, 3]);
+        library.change(page.id(), vec![Change::Add { list: PageList::Items, entry: ink.clone(), place: Place::End }]);
+
+        let reader = LineReader(Box::new(Buggy));
+        assert_eq!(reader.read(vec![ink.clone(), entry(&[4])]), Err(ReaderError::Crashed));
+        assert_eq!(reader.read(vec![ink.clone()]), Ok(None)); // It can still be used.
+
+        library.save().unwrap();
+        drop(library);
+        let saved = Library::open(folder).unwrap().page(page.id()).unwrap().list(PageList::Items);
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].id(), ink.id());
+    }
+
+    #[test]
+    fn says_what_is_wrong_with_the_weights() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("weights");
+        let open = || LineReader::open(file.to_str().unwrap()).err().unwrap();
+        assert_eq!(open(), ReaderError::MissingWeights);
+        let header = r#"{"a":{"dtype":"F32","shape":[1],"data_offsets":[0,4]}}"#;
+        let whole = [&(header.len() as u64).to_le_bytes(), header.as_bytes(), &[0; 4]].concat();
+        // Empty, cut short, not a weights file, and one without the reader's tables.
+        for bytes in [&[][..], &whole[..20], &[0xff; 100], &whole] {
+            std::fs::write(&file, bytes).unwrap();
+            let error = open();
+            assert!(matches!(error, ReaderError::DamagedWeights(_)), "{error:?}");
+            assert!(describe_reader(error).starts_with("the handwriting reader's file is damaged: "));
+        }
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap(); // It's there, but it can't be read as a file.
+        assert!(matches!(open(), ReaderError::UnreadableWeights(_)));
+    }
+
+    #[test]
+    fn only_strokes_can_be_read() {
+        let text = r#"{"id":"00000000-0000-4000-8000-000000000001","kind":"text"}"#;
+        let reader = LineReader(Box::new(Buggy));
+        let error = reader.read(vec![Arc::new(Entry::parse(text).unwrap())]).unwrap_err();
+        assert!(matches!(error, ReaderError::NotAStroke(_)), "{error:?}");
     }
 }

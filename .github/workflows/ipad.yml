@@ -2,7 +2,7 @@ name: iPad app
 
 on:
   pull_request:
-    paths: [core/**, formats/examples/**, ios/**, scripts/*.sh, .github/workflows/ipad.yml]
+    paths: [core/**, reader/src/**, reader/Cargo.*, formats/examples/**, ios/**, scripts/*.sh, .github/workflows/ipad.yml]
   push:
     branches: [main]
     tags: ["v*"]
@@ -39,6 +39,9 @@ jobs:
         run: |
           (cd core && rustup toolchain install) # The version in rust-toolchain.toml.
           scripts/build-core.sh ios
+
+      - name: Get the handwriting reader's weights for the tests
+        run: python3 reader/tools/get_mathnote.py
 
       # These Macs are slow. A simulator that is still starting up, or a second copy of it,
       # makes the tests of the app time out.

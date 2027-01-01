@@ -47,7 +47,7 @@ On MathNote's own 285 expressions, 2026-12-27:
 
 ## Use another model
 
-Everything outside `src/mathnote/` knows only the `Reader` trait in `src/lib.rs`. Write a new type that implements it, with a `load(&[u8])` like MathNote's, and give it another name in `made_by`, which is saved with every reading. Then change `Model` in `src/ffi.rs`, the door that Swift and JavaScript call, and the line that loads MathNote in `src/bin/score.rs`.
+Everything outside `src/mathnote/` knows only the `Reader` trait in `src/lib.rs`. Write a new type that implements it, with a `load(&[u8])` like MathNote's, and give it another name in `made_by`, which is saved with every reading. Then change `Model` in `src/ffi.rs`, which the iPad app and the Chrome site both use, and the line that loads MathNote in `src/bin/score.rs`.
 
 Strokes arrive with only their positions, because MathNote needs nothing else. Pages also save the time and force of each point, so add those to `Stroke` if a new model wants them.
 
@@ -57,5 +57,5 @@ Strokes arrive with only their positions, because MathNote needs nothing else. P
 - `src/mathnote/`: MathNote in Rust. `mod.rs` lists where it differs from the original
 - `src/score.rs`, `src/bin/score.rs`: the score
 - `src/page.rs`: finds strokes and lines in a saved Nibla page
-- `src/ffi.rs`: the door for Swift and JavaScript. `include/nibla_reader.h` describes it for Swift, and `web/reader.mjs` wraps it for the browser
+- `src/ffi.rs`: the door for JavaScript, which `web/reader.mjs` wraps. The iPad app comes in through `LineReader` in `../core/swift/src/lib.rs`
 - `tools/get_mathnote.py`: gets the weights. `tools/original_answers.py`: runs the original, to compare with

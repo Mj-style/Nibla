@@ -13,7 +13,7 @@
 | `order.rs` | Keeps strokes and pages in order |
 | `page.rs` | A page in memory, kept as the JSON it came with |
 | `ink.rs` | Turns pen points into the shared stroke format and back |
-| [swift/](../core/swift/src/lib.rs) | Lets Swift call all of this. See [decision 10](../docs/adr/0010-swift-calls-the-core-through-uniffi.md) |
+| [swift/](../core/swift/src/lib.rs) | Lets Swift call all of this, and the handwriting reader. See [decision 10](../docs/adr/0010-swift-calls-the-core-through-uniffi.md) |
 
 When you add something to the core that the app needs, add it to `core/swift/src/lib.rs` too, with a test in `ios/NiblaCore/Tests`.
 
