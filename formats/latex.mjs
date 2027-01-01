@@ -3,6 +3,9 @@ const relation = /^(?:=|<|>|\\leq?|\\geq?|\\neq?|\\approx)$/;
 
 export const tokens = (latex) => [...latex.matchAll(/\\(?:begin|end)\{[^}]*\}|\\[a-zA-Z]+|\\.|./g)].map(([token]) => token);
 
+/** Leaves out spaces at both ends, and keeps the last space of "x\ ", which belongs to its backslash. */
+const trimmed = (latex) => latex.trimStart().replace(/(?<!\\)\s+$/, '');
+
 /** Splits wherever `isSplit` matches outside braces and brackets. */
 function split(latex, isSplit) {
   const pieces = [''];
@@ -16,7 +19,7 @@ function split(latex, isSplit) {
       pieces.push('');
     } else pieces[pieces.length - 1] += token;
   }
-  return { pieces: pieces.map((piece) => piece.trim()), splitters };
+  return { pieces: pieces.map(trimmed), splitters };
 }
 
 /**
@@ -271,25 +274,111 @@ const usualSign = new Map([
 ]);
 const between = /^(?:[,;]|\\\\|\\q?quad|\\land|\\wedge|\\Rightarrow|\\implies|\\iff|\\Leftrightarrow|\\therefore|\\because)$/;
 // Words that add nothing to what is said.
-const plainWord = /^(?:let|for|if|when|where|with|as|since|assume|assuming|suppose|given|case|say|so|then|hence|thus|domain|condition|and|or|\d*)$/;
+const plainWord = /^(?:let|for|if|when|where|with|as|since|assume|assuming|suppose|given|case|say|so|then|hence|thus|therefore|domain|condition|and|or|\d*)$/;
+// What comes after one of these was worked out from what came before it.
+const leadsTo = /^(?:\\(?:Rightarrow|implies|iff|Leftrightarrow|therefore)|so|then|hence|thus|therefore)$/;
+
+/** The same with each sign written the usual way, and without the & that only lines things up. */
+function withUsualSigns(latex) {
+  let text = '';
+  for (const token of tokens(latex.replace(/\\not\s*=/g, '\\ne '))) {
+    if (usualSign.has(token)) {
+      text += `${usualSign.get(token)} `;
+    } else if (token !== '&') {
+      text += token;
+    }
+  }
+  return text;
+}
+
+const space = /^(?:\s|~|\\[,;:!> ])$/;
+const wideSpace = /^(?:~|\\[;:> ])$/;
+const operator = /^(?:[-+*/^_]|\\(?:cdot|times|div|pm|mp|lor|vee))$/;
+const isSign = (token) => token === '=' || token === '\\approx' || token === '\\not' || comparison.test(token) || usualSign.has(token);
 
 /**
- * What a line says, piece by piece: { parts, isUnclear }. 'y=3,\ x>0' has two parts. `isUnclear` is true when
- * the line also has words that may matter, such as "is an integer".
+ * Whether the space at this place ends one statement and starts another, as in 0<x\ x<5. Then nothing else stands
+ * between them, and without this it would read as 0<x*x<5. A narrow space may stand inside a product, so there
+ * it must be clear that this isn't one.
+ */
+function isBetweenStatements(before, all, at) {
+  const { pieces, splitters } = split(before, isSign);
+  if (splitters.length === 0 || pieces.at(-1) === '' || lettersUsed(pieces).used.size === 0 || operator.test(tokens(before.trim()).at(-1))) {
+    return false;
+  }
+  let start = at;
+  while (start < all.length && blank.test(all[start])) {
+    start += 1;
+  }
+  let end = start;
+  let depth = 0;
+  while (end < all.length && !(depth === 0 && (isSign(all[end]) || between.test(all[end]) || all[end] === '\\text'))) {
+    if (/^[{([]$/.test(all[end])) {
+      depth += 1;
+    } else if (/^[})\]]$/.test(all[end])) {
+      depth -= 1;
+    }
+    end += 1;
+  }
+  if (end === start || end === all.length || !isSign(all[end]) || (all[start] !== '-' && operator.test(all[start]))) {
+    return false;
+  }
+  const next = all.slice(start, end).join('').trim();
+  const last = pieces.at(-1);
+  // 10\ 000 is one number.
+  if (/\d$/.test(last) && /^\d{3}(?!\d)/.test(next)) {
+    return false;
+  }
+  if (all.slice(at, start).some((token) => wideSpace.test(token))) {
+    return true;
+  }
+  // Nobody writes x*x or 0*x, and nobody writes a<b>c or a\ne b\ne c.
+  const goesOn = [/^(?:<|\\le)$/, /^(?:>|\\ge)$/, /^(?:=|\\approx)$/].some((way) => way.test(splitters.at(-1)) && way.test(usualSign.get(all[end]) ?? all[end]));
+  return !goesOn || last === '0' || (nameOf(piecesOf(last)) !== null && last === next);
+}
+
+/** Whether the comma at this place only makes a big number easier to read, as in 1,000. x\ne1,200 is a list. */
+function isInsideNumber(before, all, at) {
+  return (
+    all[at] === ',' &&
+    /(?:^|[^\d.])\d{1,3}(?:\d{3})*$/.test(before) &&
+    /^\d{3}(?!\d)/.test(all.slice(at + 1, at + 5).join('')) &&
+    !/\\(?:ne|notin)(?![a-zA-Z])/.test(before)
+  );
+}
+
+/**
+ * What a line says, piece by piece: { parts, isUnclear, isSystem }. 'y=3,\ x>0' has two parts, each { latex, isWorkedOut }.
+ * The x=3 in 2x=6\Rightarrow x=3 is worked out. `isUnclear` is true when the line also has words that may
+ * matter, such as "is an integer".
  */
 function partsOf(latex) {
-  let written = latex.trim().replace(/[.:]$/, '');
-  const system = written.match(/^\\begin\{cases\}(.*)\\end\{cases\}$/);
-  if (system) {
-    written = system[1];
-  }
-  const all = tokens(written);
+  const all = tokens(latex.trim().replace(/[.:]$/, ''));
   const parts = [''];
+  // For each part, whether it comes after an arrow or a word such as "so".
+  const results = [false];
+  let isResult = false;
+  const startPart = () => {
+    parts.push('');
+    results.push(isResult);
+  };
   let isUnclear = false;
+  // A system with nothing but words before it. Its rows are like a list.
+  let isSystem = false;
   let depth = 0;
   let at = 0;
   while (at < all.length) {
     const token = all[at];
+    if (token === '\\begin{cases}' && piecesOf(parts.at(-1)).length === 0) {
+      isSystem = true;
+      at += 1;
+      continue;
+    }
+    if (token === '\\end{cases}' && isSystem) {
+      startPart();
+      at += 1;
+      continue;
+    }
     const isLabel = all[at - 1] === '_' || all[at - 1] === '^';
     if (token === '\\text' && depth === 0 && !isLabel) {
       const end = groupEnd(all, at);
@@ -297,44 +386,80 @@ function partsOf(latex) {
       if (!words.every((word) => plainWord.test(word))) {
         isUnclear = true;
       }
+      if (words.some((word) => leadsTo.test(word))) {
+        isResult = true;
+      }
       if (words.includes('or') && parts.at(-1).trim() !== '') {
         parts[parts.length - 1] += '\\lor ';
       } else {
-        parts.push('');
+        startPart();
       }
       at = end;
       continue;
+    }
+    if (depth === 0 && token === '(' && (piecesOf(parts.at(-1)).length === 0 || space.test(all[at - 1]))) {
+      // The brackets in (x>0) say nothing, and what they hold stands on its own. In P(x>0) they belong to the P.
+      const end = all.indexOf(')', at);
+      const inside = all.slice(at + 1, end).join('');
+      if (end > 0 && !inside.includes('(') && compares.test(inside)) {
+        startPart();
+        parts[parts.length - 1] = withUsualSigns(inside);
+        startPart();
+        at = end + 1;
+        continue;
+      }
     }
     if (/^(?:[{([]|\\\{)$/.test(token)) {
       depth += 1;
     } else if (/^(?:[})\]]|\\\})$/.test(token)) {
       depth -= 1;
     }
+    if (depth === 0 && isInsideNumber(parts.at(-1), all, at)) {
+      at += 1;
+      continue;
+    }
+    if (token === ':' && parts.length > 1 && /^\s*\d+\s*$/.test(parts.at(-1))) {
+      // The number in \text{Case }2: only counts the cases.
+      parts[parts.length - 1] = '';
+      at += 1;
+      continue;
+    }
     if (depth === 0 && between.test(token)) {
-      parts.push('');
+      if (leadsTo.test(token)) {
+        isResult = true;
+      } else if (token === '\\because') {
+        isResult = false;
+      }
+      startPart();
+    } else if (depth === 0 && space.test(token) && isBetweenStatements(parts.at(-1), all, at)) {
+      startPart();
     } else if (token === '\\not' && all[at + 1] === '=') {
       parts[parts.length - 1] += '\\ne ';
       at += 1;
-    } else if (usualSign.has(token)) {
-      parts[parts.length - 1] += `${usualSign.get(token)} `;
-    } else if (token !== '&') {
-      parts[parts.length - 1] += token;
+    } else {
+      parts[parts.length - 1] += withUsualSigns(token);
     }
     at += 1;
   }
   const found = [];
-  for (const part of parts) {
-    // The brackets in (x>0) say nothing.
-    const inside = part.trim().match(/^(?:\\left)?\(([^()]*)\)$/);
-    if (inside && compares.test(inside[1].replace(/\\right$/, ''))) {
-      found.push(inside[1].replace(/\\right$/, '').trim());
-    } else if (inside && inside[1].includes('=')) {
-      found.push(inside[1].replace(/\\right$/, '').trim());
-    } else if (part.trim() !== '') {
-      found.push(part.trim());
+  for (const [i, written] of parts.entries()) {
+    const part = tokens(written);
+    while (part.length > 0 && space.test(part[0])) {
+      part.shift();
+    }
+    while (part.length > 0 && space.test(part.at(-1))) {
+      part.pop();
+    }
+    let text = part.join('');
+    const inside = text.match(/^(?:\\left)?\(([^()]*)\)$/)?.[1].replace(/\\right$/, '').trim();
+    if (inside !== undefined && (compares.test(inside) || inside.includes('='))) {
+      text = inside;
+    }
+    if (text !== '') {
+      found.push({ latex: text, isWorkedOut: results[i] });
     }
   }
-  return { parts: found, isUnclear };
+  return { parts: found, isUnclear, isSystem };
 }
 
 /** The two sides of x\in A or 0<x, or more, and the signs between them. */
@@ -342,29 +467,46 @@ const compared = (part) => split(part, (token) => comparison.test(token));
 const isNumber = (latex) => latex.trim() !== '' && lettersUsed([latex.replaceAll('\\pi', '')]).used.size === 0;
 
 /**
- * The values that a line gives, as a list of { name, letter, isPlain, latex }. Besides a line that is a
+ * Whether a line has an equation that this value solves, such as x^{2}=4 before x=2. With another letter in it, as
+ * in v=u+at,\ a=5, the equation is a formula and the value was given, but in a system it is one to solve too.
+ */
+function answers({ letter }, parts, isSystem) {
+  return parts.some(({ latex }) => {
+    if (!latex.includes('=') || compares.test(latex) || definition(latex) !== null) {
+      return false;
+    }
+    const { used } = lettersUsed([latex]);
+    const isValue = readLine(latex).relations.some(({ sides }) => sides.some((side) => nameOf(piecesOf(side)) !== null) && sides.some(isNumber));
+    return used.has(letter) && !isValue && (isSystem || used.size === 1);
+  });
+}
+
+/**
+ * The values that a line gives, as a list of { name, letter, isPlain, latex, isWorkedOut }. Besides a line that is a
  * `definition`, that is every definition in a list such as b=3,\ a=5, and a letter and a number on either side
  * of an equals sign: 5=a, a=\pm2, a=2\lor a=3, a\approx5, or a row of a system.
+ *
+ * With `isWorkedOut`, the value is an answer to something in the same line, such as the x=3 in 2x=6\Rightarrow x=3.
+ * It says what x is in that problem only, so it isn't a value given for the whole page.
  */
 export function definitions(latex) {
   const found = [];
   const whole = definition(latex);
   if (whole !== null) {
-    found.push({ ...whole, latex });
+    found.push({ ...whole, latex, isWorkedOut: false });
   }
   const addOnce = (value) => {
     if (!found.some(({ name }) => name === value.name)) {
       found.push(value);
     }
   };
-  const isSystem = /^\s*\\begin\{cases\}/.test(latex);
-  const { parts } = partsOf(latex);
-  for (const written of parts) {
+  const { parts, isSystem } = partsOf(latex);
+  for (const { latex: written, isWorkedOut: isResult } of parts) {
     const part = written.replace(/\\approx(?![a-zA-Z])/g, '=');
     const single = definition(part);
     // A row such as y=2x+1 belongs to a system to solve. It doesn't say what y is.
     if (single !== null && (!isSystem || isNumber(part.slice(part.indexOf('=') + 1)))) {
-      addOnce({ ...single, latex: part });
+      addOnce({ ...single, latex: part, isWorkedOut: isResult || answers(single, parts, isSystem) });
     }
     for (const { sides, signs } of readLine(part).relations) {
       if (signs.length === 0 || signs.some((sign) => sign !== '=') || !sides.some(isNumber)) {
@@ -373,7 +515,7 @@ export function definitions(latex) {
       for (const side of sides) {
         const name = nameOf(piecesOf(side));
         if (name !== null) {
-          addOnce({ name: side, ...name, latex: part });
+          addOnce({ name: side, ...name, latex: part, isWorkedOut: isResult || answers(name, parts, isSystem) });
         }
       }
     }
@@ -398,7 +540,7 @@ export function conditions(latex) {
   let waiting = [];
   let last = null;
   const add = (part, about = part) => found.push({ latex: part, letters: lettersUsed([about]), isWhole: false });
-  for (const part of line.parts) {
+  for (const { latex: part } of line.parts) {
     const { pieces, splitters } = compared(part);
     if (splitters.length === 0) {
       if (last?.splitters.at(-1) === '\\ne' && isNumber(part)) {

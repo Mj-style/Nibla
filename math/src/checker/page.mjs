@@ -6,8 +6,9 @@ import { excusedByConditions } from './conditions.mjs';
 import { readLine } from './line.mjs';
 
 const unsure = { verdict: 'unsure' };
-// All the other readings of a page share this much work, which is about a second. A page can have many lines
-// that need one, and with a limit for each they would add up.
+// All the readings that count another line in share this much work, which is about a second. A page can have many
+// lines that need one, and with a limit for each they would add up. All the conditions on a page share as much
+// again, so nothing on a page can take more than twice this.
 const mostSteps = 250000;
 // One reading may not spend all of it on explaining. No step in our test sets needs more than 60000.
 const mostToExplain = 100000;
@@ -69,12 +70,12 @@ function mayBeExplained(page, step) {
   const quotes = [...step.from, ...(step.earlier ?? []), ...(step.beside ?? []), step.to];
   const found = [];
   for (const line of page.lines) {
-    // What follows from a step can't explain it.
-    if (!line.reading || quotes.some((quote) => quote.line === line.id) || isBelow(page, line, step.to.line)) {
+    if (!line.reading || quotes.some((quote) => quote.line === line.id)) {
       continue;
     }
     const inLine = conditions(line.reading.latex);
-    if (inLine !== null) {
+    // What follows from a step can't explain it.
+    if (inLine !== null && !isBelow(page, line, step.to.line)) {
       found.push(inLine);
     }
   }
@@ -123,7 +124,7 @@ function stepTo(page, id) {
   // If a line of its own says a=5 and this step uses a, the writer may have put the 5 in.
   // validate.mjs refuses a hint for which this is so, with the same rule from latex.mjs.
   const letters = lettersUsed([...first, id].map(latexOf));
-  if (page.lines.some((other) => !other.follows.length && !all.includes(other.id) && valuesIn(other, letters).length > 0)) return null;
+  if (page.lines.some((other) => !other.follows.length && !all.includes(other.id) && valuesIn(other, letters).some(({ isWorkedOut }) => !isWorkedOut))) return null;
 
   const earlier = above.filter((name) => !first.includes(name) && isStatement(latexOf(name)));
   const assuming = [...new Set(above.flatMap((name) => lines.get(name).assuming ?? []))];
@@ -163,8 +164,13 @@ function otherReadings(page, step) {
       readings.push({ step: { ...step, earlier: [...(step.earlier ?? []), quote(line)] }, excuses: ['holds', 'unsure'] });
     } else if (!isBelow(page, line, step.to.line)) {
       // a=5, worked out somewhere else, may have been put in.
-      for (const value of valuesIn(line, letters)) {
-        readings.push({ step: { ...step, from: [...step.from, { line: line.id, latex: value.latex }] }, excuses: ['holds'] });
+      const values = valuesIn(line, letters).map(({ latex: value }) => ({ line: line.id, latex: value }));
+      for (const value of values) {
+        readings.push({ step: { ...step, from: [...step.from, value] }, excuses: ['holds'] });
+      }
+      // From x=3,\ y=2 both may have been put in.
+      if (values.length > 1) {
+        readings.push({ step: { ...step, from: [...step.from, ...values] }, excuses: ['holds'] });
       }
     }
   }

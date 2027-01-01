@@ -53,9 +53,10 @@ export function solutions(lines, order, numbers) {
 
 /**
  * { points, groups, free }. `groups` has the points found by solving for each letter in turn,
- * and `free` the letters that could be anything.
+ * and `free` the letters that could be anything. `numbers` lists what to try for every letter, each a Map,
+ * instead of the usual numbers.
  */
-export function pointsFor(work) {
+export function pointsFor(work, numbers = null) {
   const { from, earlier, to } = work;
   const given = [...from, ...earlier];
   const letters = orderOf(given);
@@ -66,7 +67,7 @@ export function pointsFor(work) {
   const numbersFor = (order, row) => new Map(order.map((name, i) => [name, identity && name === 'I' ? v.fromNumber(1) : row[i % row.length]]));
 
   if (given.some(isInequality) && !given.some((line) => !line.isExpression && isEquation(line) && !line.continued)) {
-    const tries = letters.length === 1 ? nearEdges(context) : rows.map((row) => numbersFor(letters, row));
+    const tries = numbers ?? (letters.length === 1 ? nearEdges(context) : rows.map((row) => numbersFor(letters, row)));
     const points = tries.map((values) => tryOut(context, values)).filter(Boolean);
     return { points, groups: [points], free: new Set(letters) };
   }
@@ -75,8 +76,8 @@ export function pointsFor(work) {
   const groups = (targets.length ? targets : [undefined]).map((target) => {
     const order = orderOf(given, target);
     const points = [];
-    for (const row of rows) {
-      const { found } = solutions(given, order, numbersFor(order, row));
+    for (const start of numbers ?? rows.map((row) => numbersFor(order, row))) {
+      const { found } = solutions(given, order, start);
       for (const { known, free: open } of found) {
         const point = tryOut(context, known, open.length > 0);
         if (point) points.push(point);
@@ -90,9 +91,10 @@ export function pointsFor(work) {
   return { points: groups.flat(), groups, free };
 }
 
+export const wholeNumbers = [...Array(31).keys()].flatMap((n) => (n ? [n, -n] : [0]));
+const bigNumbers = [100, -100, 1000, -1000];
 /** Numbers on both sides of every place where an inequality with one letter may change. */
 function nearEdges({ from, earlier, to, letters: [letter] }) {
-  const whole = [...Array(31).keys()].flatMap((n) => (n ? [n, -n] : [0]));
   const edges = [...from, ...earlier, to].flatMap(({ relations }) =>
     relations.flatMap(({ sides }) =>
       sides.slice(1).flatMap((side, i) => {
@@ -103,7 +105,7 @@ function nearEdges({ from, earlier, to, letters: [letter] }) {
   );
   const steps = [v.fromNumber(1), v.fromNumber(-1), fraction(1, 10), fraction(-1, 10)];
   const near = edges.flatMap((edge) => steps.map((gap) => v.add(edge, gap)));
-  return [...[...whole, 100, -100, 1000, -1000].map(v.fromNumber), ...near, ...edges].map((value) => new Map([[letter, value]]));
+  return [...[...wholeNumbers, ...bigNumbers].map(v.fromNumber), ...near, ...edges].map((value) => new Map([[letter, value]]));
 }
 
 /** What a line that starts with = carries on from is taken as true, so it begins with its own second side. */

@@ -236,3 +236,173 @@ for (const [condition, from, to] of besideSpaces) {
     assert.notEqual(beside([condition], from, to), 'slip');
   });
 }
+
+/** The verdict on the last line of a chain, with other lines on the page. An array among the others is a chain of its own. */
+function besideChainsOf(others, chain) {
+  const lines = [];
+  for (const other of [...others, chain]) {
+    for (const [i, latex] of [other].flat().entries()) {
+      const follows = [];
+      if (i > 0) {
+        follows.push(lines.length - 1);
+      }
+      lines.push([latex, follows]);
+    }
+  }
+  return onPage(lines, lines.length - 1);
+}
+
+// A condition that also names a letter the step doesn't use. There is a y for both answers, so it rules out neither.
+const withOtherLetter = ['y>2x+1', 'x+y>0', 'x+y<10', '2x+3y<12', 'x^{2}+y^{2}<25', '2x+y\\ne3', 'x+y>1000', '0<y-x', 'xy>0', 'z>y>x', '\\frac{x}{y}>1', 'y>x,\\ z>1000'];
+for (const condition of withOtherLetter) {
+  test(`${condition} hides no missing answer for x`, () => {
+    assert.equal(beside([condition], 'x^{2}=4', 'x=2'), 'slip');
+    assert.equal(beside([condition], 'x^{2}-x-6=0', 'x=3'), 'slip');
+    assert.equal(beside([condition], '2x+3>7', 'x>5'), 'slip');
+  });
+}
+test('a condition with another letter still explains what it rules out', () => {
+  for (const [condition, kept] of [['0<x<y', 2], ['y^{2}<x', 2], ['y>x,\\ y<0', -2], ['x+y>5,\\ y<4', 2]]) {
+    assert.equal(beside([condition], 'x^{2}=4', `x=${kept}`), 'unsure', condition);
+  }
+});
+
+// Wrong for every number that meets the condition, also where the usual numbers don't meet it.
+const besideFarConditions = ['y>5x', 'y>2x+1', 'x+y>500', '0<x<\\frac{1}{100}', '500<x<501', '7000<x', '2<x<\\frac{201}{100}'];
+const wrongExpressions = [
+  ['2\\sqrt{x}+3\\sqrt{x}', '=6\\sqrt{x}'], ['\\sqrt{9x}', '=9x'], ['\\sqrt{3}(x+2)', '=\\sqrt{3}x+2'], ['\\left|x+3\\right|+2', '=x+6'],
+  ['(x-2)^{2}', '=x^{2}-4'], ['(x-2)^{2}+y', '=x^{2}-4+y'], ['y=(x-2)^{2}', '=x^{2}-4'],
+];
+for (const condition of besideFarConditions) {
+  test(`${condition} hides no wrong expression`, () => {
+    for (const [from, to] of wrongExpressions) {
+      assert.equal(beside([condition], from, to), 'slip', `${from}  |  ${to}`);
+    }
+  });
+}
+test('1<x<3 hides no step that is right only for x=2', () => {
+  for (const condition of ['1<x<3', '5000<x', '\\text{Let }x>1\\ x<3']) {
+    assert.equal(beside([condition], '(x-2)^{2}', '=x^{2}-4'), 'slip', condition);
+    assert.equal(beside([condition], '(x-2)^{2}+y', '=x^{2}-4+y'), 'slip', condition);
+  }
+});
+test('beside a condition that cannot be read, a step that is right for one number stays unsure', () => {
+  // The owner of the project chose this: that number may be the one that matters.
+  for (const condition of ['x\\in A', '\\ln x>0', 'x\\in\\{1,3\\}', '0<x,\\ x\\text{ is an integer}']) {
+    assert.equal(beside([condition], '(x-2)^{2}', '=x^{2}-4'), 'unsure', condition);
+  }
+});
+
+// Whole pages of inequality problems. Their lines are conditions too, and trying them all must not use up the limit.
+function quadraticProblems(amount) {
+  const problems = [];
+  for (let n = 1; n <= amount; n += 1) {
+    problems.push([`x^{2}-${2 * n + 1}x+${n * (n + 1)}<0`, `(x-${n})(x-${n + 1})<0`, `${n}<x<${n + 1}`]);
+  }
+  return problems;
+}
+function linearProblems(amount) {
+  const problems = [];
+  for (let n = 1; n <= amount; n += 1) {
+    problems.push([`${n + 1}x+${n}>${(n + 1) * (n % 5) + n}`, `${n + 1}x>${(n + 1) * (n % 5)}`]);
+  }
+  return problems;
+}
+test('a long page of inequality problems hides no wrong inequality', () => {
+  for (const others of [quadraticProblems(6), quadraticProblems(20), linearProblems(9), linearProblems(40)]) {
+    assert.equal(besideChainsOf(others, ['-2x+1<7', 'x<-3']), 'slip', `${others.length} problems`);
+    assert.equal(besideChainsOf(others, ['4x-8<-12', '4x<-20']), 'slip', `${others.length} problems`);
+  }
+  for (const others of [quadraticProblems(6), linearProblems(9), linearProblems(40)]) {
+    assert.equal(besideChainsOf(others, ['2x+6>10', '2x>16']), 'slip', `${others.length} problems`);
+  }
+});
+
+// An answer worked out in one line belongs to that problem. It isn't given for the whole page.
+const answersInOneLine = [
+  '2x=6\\Rightarrow x=3', 'x^{2}=4\\Rightarrow x=2', '2x=6\\implies x=3', '2x+1=7\\iff 2x=6\\iff x=3', '2x=6\\Rightarrow 3=x', '2x=6\\therefore x=3', '\\therefore x=3',
+  '2x=6\\text{ so }x=3', '2x=6,\\ x=3', '2x=6;x=3', '2x=6\\quad x=3', '2x=6\\ x=3', 'x^{2}=4\\Rightarrow x=2\\lor x=-2', 'x^{2}=4,\\ x=\\pm2', '\\begin{cases}x+y=5\\\\x=3\\end{cases}',
+];
+for (const answer of answersInOneLine) {
+  test(`${answer} does not hide slips elsewhere`, () => {
+    assert.equal(beside([answer], '2(x+3)', '=2x+3'), 'slip');
+    assert.equal(beside([answer], 'x+7=3', 'x=10'), 'slip');
+  });
+}
+test('an answer worked out in one line may still be put in', () => {
+  assert.equal(beside(['2a=10\\Rightarrow a=5'], 'a^{2}+2a', '=a^{2}+10'), 'unsure');
+  assert.equal(beside(['a^{2}=25,\\ a=5'], 'a^{2}+2a', '=a^{2}+10'), 'unsure');
+  assert.equal(beside(['x+y=5,\\ x-y=1\\Rightarrow x=3,\\ y=2'], 'xy+1', '=7'), 'unsure');
+  // A formula with what is given for it.
+  assert.equal(beside(['v^{2}=u^{2}+2as,\\ a=5'], 'a^{2}+2a', '=a^{2}+3a'), 'unsure');
+});
+
+// Correct work in a case without an answer: the inequality was multiplied by something below zero.
+const belowThree = ['x<3', '3>x', 'x-3<0', 'x\\,<3', '(x<3)', 'x\\in(-\\infty,3)', '2x<6', '-1<x<2', 'x\\ge-2\\text{ and }x<3'];
+for (const condition of belowThree) {
+  for (const word of ['', '\\text{Case 2: }', '\\text{Case }2:\\ ']) {
+    test(`quiet: ${word}${condition} turns the sign`, () => {
+      assert.notEqual(beside([word + condition], '\\frac{x+1}{x-3}>2', 'x+1<2(x-3)'), 'slip');
+    });
+  }
+}
+test('a case without an answer, with other inequalities', () => {
+  assert.notEqual(beside(['0>x'], 'x^{2}<3x', 'x>3'), 'slip');
+  assert.notEqual(beside(['0>x'], '\\frac{6}{x}>2', '6<2x'), 'slip');
+  assert.equal(beside(['5<x'], 'x^{2}-4<0', 'x>2'), 'slip');
+  assert.equal(beside(['8<x'], 'x^{2}<3x', 'x>3'), 'slip');
+  assert.equal(beside(['5<x<6'], 'x^{2}-3x+2<0', '(x-1)(x+2)<0'), 'slip');
+  assert.equal(beside(['3<x'], '\\frac{x+1}{x-3}>2', 'x+1<2(x-3)'), 'slip');
+});
+
+// The middle case of |x-1|+|x+2|=5 has no answer, however its two ends are written.
+const middleCase = [
+  ['\\text{Case 2: }x\\ge-2\\text{ and }x<1'], ['-2\\le x,\\ x<1'], ['-2\\le x\\land x<1'], ['\\begin{cases}x\\ge-2\\\\x<1\\end{cases}'], ['\\text{Case 2: }\\begin{cases}x\\ge-2\\\\x<1\\end{cases}'],
+  ['x\\ge-2', 'x<1'], ['-2\\le x', '1>x'], ['-2\\le x\\ x<1'], ['(x\\ge-2)\\ (x<1)'], ['x+2\\ge0,\\ x-1<0'],
+];
+for (const others of middleCase) {
+  test(`quiet: ${others.join('  |  ')} is the middle case`, () => {
+    assert.notEqual(beside(others, '\\left|x-1\\right|+\\left|x+2\\right|=5', '-(x-1)+(x+2)=5'), 'slip');
+  });
+}
+
+// Two conditions with only a space between them, whatever comes before and however the space is written.
+const spaced = [
+  '\\text{Let }x>0\\ x<5', 'x\\,>0\\ x<5', '0<x\\ x<5', '0<x~x<5', '0<x\\;x<5', '0<x x<5', '0<x\\,x<5', '\\text{Let }x>0 x<5', '\\text{Let }x>0\\,x<5', '5>x\\ x>0', '5>x\\ -1<x',
+  '\\text{Let }0<x\\ \\ x<5', '(x>0)\\ (x<5)', '\\text{Let }x\\ne-1\\ x\\ne6', '\\text{Let }x>0\\ y>1\\ x<5',
+];
+for (const condition of spaced) {
+  test(`quiet: ${condition} are two conditions`, () => {
+    assert.notEqual(beside([condition], '(x+1)(x-3)(x-6)=0', 'x=3'), 'slip');
+    const withLabel = condition.replace(/(?<!\\[a-z]*)x/g, 'x_{1}');
+    assert.notEqual(beside([withLabel], '(x_{1}+1)(x_{1}-3)(x_{1}-6)=0', 'x_{1}=3'), 'slip', withLabel);
+  });
+}
+test('a space inside one condition does not split it', () => {
+  // Each of these allows both answers.
+  for (const condition of ['-9 < x < 9', '-9<\\,x\\,<9', '9>\\ x', '0<5\\,x+60', 'y<2\\ x']) {
+    assert.equal(beside([condition], 'x^{2}=4', 'x=2'), 'slip', condition);
+  }
+});
+test('a comma in a big number is not the end of a condition', () => {
+  assert.notEqual(beside(['\\text{Let }x>1,000\\ x<9,000'], '(x-500)(x-2000)(x-9500)=0', 'x=2000'), 'slip');
+  assert.equal(beside(['0<x<9,000'], '(x-500)(x-2000)=0', 'x=2000'), 'slip');
+  assert.notEqual(beside(['x\\,\\ne1,200'], '(x-1)(x-200)(x-3)=0', 'x=3'), 'slip');
+});
+
+test('beside |x|<3, a step that is right only for 2 is still a slip', () => {
+  for (const condition of ['\\left|x\\right|<3', '\\left|x-1\\right|<2', '\\left|2x\\right|<5', 'x^{2}+y^{2}<25', '\\sqrt{x^{2}+y^{2}}<5']) {
+    assert.equal(beside([condition], '(x-2)^{2}', '=x^{2}-4'), 'slip', condition);
+    assert.equal(beside([condition], '(x-2)^{2}+a', '=x^{2}-4+a'), 'slip', condition);
+  }
+});
+test('one number that comes up twice counts once', () => {
+  assert.equal(beside(['2\\ne x'], 'x^{2}-4<0', 'x>2'), 'slip');
+});
+test('a case that is written in pieces', () => {
+  const pieces = ['\\text{Case }2:\\ -1<x', '\\text{Case }2:\\ (x\\ge-1)', '\\text{Let }\\begin{cases}x\\ge-1\\\\x<9\\end{cases}', '(x<9)\\;x\\ge-1', '\\therefore x+1>0\\ \\text{and}\\ z>5'];
+  for (const condition of pieces) {
+    assert.notEqual(beside([condition], '\\left|x+1\\right|=2x+4', 'x+1=2x+4'), 'slip', condition);
+    assert.notEqual(beside([condition], '(x+7)(x-3)=0', 'x=3'), 'slip', condition);
+  }
+});

@@ -32,13 +32,16 @@ The whole explanation has one limit on its work, as big as the one for the verdi
 - `reason` is `other` if there were signs left to try.
 - With several letters in an equation, step 7 also helps to tell a slip from a new equation. If it runs out before it can tell, the answer is `unsure`.
 
-`page.mjs` finds the step on a page. It also looks at the rest of the page before it marks anything: a condition such as x > 0, a value worked out elsewhere, or the other answer written further down. All these other readings share one limit, again as big as the one for the verdict, so a long page can't add up to a long wait. If it runs out before every reading is checked, the answer is `unsure`, because the reading that explains the step may be among the rest.
+`page.mjs` finds the step on a page. It also looks at the rest of the page before it marks anything: a condition such as x > 0, a value worked out elsewhere, or the other answer written further down. There are two limits on that work, each as big as the one for the verdict, so a long page can't add up to a long wait. One is shared by all the readings that count another line in, and one by all the conditions. If either runs out before everything is checked, the answer is `unsure`, because what explains the step may be among the rest.
 
-A condition on the page excuses a step that is right for every number we try that meets it (`conditions.mjs`). If part of the condition can't be read, such as words or a set, one number for which the step is right is enough. So a step that is wrong for every number stays a slip. There are three exceptions:
+A condition on the page excuses a step that is right for every number we try that meets it (`conditions.mjs`). When the usual numbers don't meet it, or don't show enough, we try numbers close to where the condition changes and between those places. A condition such as `y>2x+1` rules out no x, because there is always a y for it. So beside it, `x^{2}=4`, then `x=2` is still a slip. The rest of the rule:
 
-- An equation that has a root or an absolute value, or that only leaves out an answer, is excused if no number we try meets the condition. In work by cases, a case may have no answer.
-- Several conditions count together only if some number we try meets them all.
-- `x>0` and `x\ne0`, with a plain letter in front, also follow an older and wider rule in `page.mjs`: any answer that meets the condition is excused.
+- **Part of the condition can't be read**, such as words or a set. Then one number for which the step is right is enough, because that may be the number that matters. `(x-2)^{2}`, then `=x^{2}-4` is right only for 2, so it is `unsure` beside `x\in A`. Inequalities don't get this, because nearly every wrong one is right for some number.
+- **A case without an answer.** An equation is excused if it has no answer that meets the condition, when the step only leaves out an answer or the line has a root or an absolute value. The same goes for an inequality with a root or an absolute value, or one that was multiplied by something whose sign the condition fixes, such as `x-3` beside `x<3`. An expression always has a value, so it is never a case without an answer.
+- **Several conditions** count one by one, line by line, and all together. If no number meets them all, they belong to different problems and together they say nothing.
+- **`x>0` and `x\ne0`**, with a plain letter in front, also follow an older and wider rule in `page.mjs`: any answer that meets the condition is excused.
+
+An unlinked line that gives a letter a value, such as `a=5`, makes every step with that letter `unsure`, because the writer may have put the 5 in. An answer worked out in its own line, such as `2x=6\Rightarrow x=3`, belongs to that problem. It only excuses a step that comes right with that value put in.
 
 `conditions` and `definitions` in `formats/latex.mjs` read the ways to write a condition or a value. `validate.mjs` uses the same `definitions`.
 
