@@ -10,9 +10,9 @@
 
 use serde::Deserialize;
 
-use super::nn::{AttentionLayer, LayerNorm, Linear};
 use super::prepare::{Prepared, FEATURES};
-use super::weights::Weights;
+use crate::mathnote::nn::{gelu, AttentionLayer, LayerNorm, Linear};
+use crate::mathnote::weights::Weights;
 
 /// How many points each output of a convolution sees.
 const WINDOW: usize = 5;
@@ -210,11 +210,6 @@ fn strided<Row: AsRef<[f32]>>(layer: &Linear, rows: &[Row], count: usize) -> Vec
         answers.push(answer);
     }
     answers
-}
-
-/// The exact GELU, as in `nn.rs`, which keeps its own private.
-fn gelu(x: f32) -> f32 {
-    0.5 * x * (1.0 + libm::erff(x * std::f32::consts::FRAC_1_SQRT_2))
 }
 
 /// Turns a place into sines and then cosines, from fast waves to slow ones. All in 32 bits

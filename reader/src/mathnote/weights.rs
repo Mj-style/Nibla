@@ -87,8 +87,6 @@ impl Weights {
     }
 
     /// Gives a table another name, for a layer that looks for it under that name.
-    /// Only Nibla's own reader needs this.
-    #[allow(dead_code)]
     pub fn rename(&mut self, from: &str, to: &str, shape: &[usize]) -> Result<(), String> {
         let t = self.take(from, shape)?;
         self.tensors.insert(to.to_string(), t);
