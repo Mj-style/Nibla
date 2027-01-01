@@ -128,9 +128,10 @@ def one_statement_above(latex):
     # x=4 and x=2 with only a space or a word between reads as x=4x=2, so the later sides must agree.
     [[chain]] = written(latex)
     links = relations(chain)
-    for sign, a, b in links[1:]:
-        if sign == "=":
-            equal(a, b)
+    for sign, _, _ in links:
+        need(sign in (None, "="), "the line above says less, more or not equal, so it can't be carried on")
+    for _, a, b in links[1:]:
+        equal(a, b)
 
 
 def check_decimals(latex):
@@ -364,6 +365,18 @@ def derivative_of(before, after, swap):
         need(zero(sp.diff(f, X) - g), "a wrong derivative")
 
 
+def no_odd_roots(options):
+    """SymPy gives a negative number no real odd root, so solving x^(2/3)=4 finds 8 and loses -8."""
+    for option in options:
+        for _, *ends in option:
+            for end in ends:
+                for part in sp.preorder_traversal(sp.sympify(end)):
+                    if part.is_Pow and part.exp.is_Rational and part.exp.q > 1 and part.exp.q % 2 == 1:
+                        # A base that is never below zero, such as x^2, has the same root either way.
+                        safe = not part.base.free_symbols or part.base.is_nonnegative
+                        need(safe, f"can't solve with {part}, as an answer could get lost")
+
+
 def always_true(after):
     """Side work must be true on its own."""
     for sign, a, b in [r for option in after for r in option]:
@@ -459,6 +472,11 @@ def prove(s):
         swap = {symbol(k): read(v) for k, v in put_in.items()}
         before, after = [change(b, swap) for b in before], change(after, swap)
     swap = conditions(s.get("when", []))
+    earlier, beside = ([lines(q["latex"]) for q in step.get(k, [])] for k in ("earlier", "beside"))
+    # Only these two rules solve an equation.
+    if rule in ("follows", "rounded"):
+        for options in before + earlier + beside + [after]:
+            no_odd_roots(options)
     if rule == "same-value":
         same_value(before, after, line, swap)
     elif rule == "rounded":
@@ -492,7 +510,6 @@ def prove(s):
         check_decimals(line)
         after = [[r for r in o if r[0] != r"\approx"] for o in after]
         need(all(after), "only a decimal, with nothing exact")
-        earlier, beside = ([lines(q["latex"]) for q in step.get(k, [])] for k in ("earlier", "beside"))
         need("adds_solutions" not in s or after[0][0][0] == "=", "an inequality must keep the same solutions")
         others = [o for b in beside for o in b]
         need(implied(before + earlier, after + others, swap), "the new line loses a solution")
@@ -502,6 +519,16 @@ def prove(s):
             need(not rest or not implied(before + earlier, rest + others, swap), "an alternative that isn't needed")
         for b in [after] * bool(beside) + beside:
             need(implied([b], before[0], swap), "a case that isn't a solution")
+        inequality = False
+        for option in after:
+            for sign, _, _ in option:
+                if sign != "=":
+                    inequality = True
+        # With a condition or a second line, the check below is skipped, and n<4 would pass after 2n<6.
+        if inequality and not beside and (earlier or len(before) > 1):
+            for k, above_line in enumerate(before):
+                others = before[:k] + before[k + 1:]
+                need(implied([after] + others + earlier, above_line, swap), "the new line gains a solution")
         if "constant" not in s and not beside and not earlier and len(before) == 1:
             back = letters_of(before[0]) == letters_of(after) and implied([after], before[0], swap)
             need(back != s.get("adds_solutions", False), "adds_solutions is wrong")

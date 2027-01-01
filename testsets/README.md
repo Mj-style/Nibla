@@ -70,9 +70,18 @@ The proof of these steps is made for the 500 right ones, not as a step checker. 
 
 - Crossing out isn't checked. A term struck out with `\cancel` still counts, so a wrong crossing out passes if the value is the same.
 - `\int \frac{1}{x}\,dx`, then `=\ln x+C`, passes without the bars of `\ln|x|`.
-- In side work `y` is a fixed number, so `\frac{d}{dx}(y^{2})=0` passes.
+- `y` is a fixed number everywhere, not only in side work. So `\frac{d}{dx}(y^{2})=0` passes, and so does `\frac{d}{dx}(xy)`, then `=y`.
+- A derivative in another letter reads as 0, so `\frac{d}{dt}(x^{2})`, then `=0`, passes.
 - A line running along may have a wrong middle with a right end, such as `8\div2\cdot4`, then `=2\cdot4=8+8=16`.
 - Where the page gives `a=3`, the next line may still hold `a`, since it is read as 3.
+
+Some right lines are refused, so write them another way or extend the proof:
+
+- With `put_in`: `f\left(3\right)=`, `\text{so }f(3)=` and functions other than f and g.
+- With `antiderivative`: `y=\int 2x\,dx`, then `y=x^{2}+C` (only `=x^{2}+C` passes), and integrals in t.
+- Under `same-value`: `x=2\pm\sqrt{9}`, then `=2\pm3` (the rule `follows` takes it, written with `x=`).
+- Solving with an odd root of a letter, such as `x^{\frac{1}{3}}=2`, then `x=8`. `\sqrt[3]{x}=2` passes.
+- A condition written as a second line above has to stay in the new line. One in `earlier` needn't.
 
 ## Problems
 

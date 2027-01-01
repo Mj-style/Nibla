@@ -65,6 +65,26 @@ def twice_given(number, above, values, to):
     return match, lines_above
 
 
+def two_above(number, first_line, second_line, to):
+    """A step with two lines above, both replaced."""
+    match, change = wrong(number, first_line, to)
+
+    def both(r):
+        r["step"]["from"][1]["latex"] = second_line
+        change(r)
+    return match, both
+
+
+def other_line(number, key, latex):
+    """A step with another line higher up or beside."""
+    match, change = habit(number)
+
+    def also(r):
+        r["step"][key][0]["latex"] = latex
+        change(r)
+    return match, also
+
+
 # The fields of a step that is proven as it stands, with no reading of its own.
 PROVEN = {"meant": None, "why": None, "verdict": "holds"}
 
@@ -205,6 +225,32 @@ CASES = {
     "habit, lost answer after a space": wrong(5, r"x=4\quad x=2", "x=2"),
     "habit, no + C in a definite integral": wrong(27, r"y=\int x\,dx", r"y=\frac{x^{2}}{2}", adds_solutions=None),
     "habit, no + C with the integral inside a power": wrong(250, r"e^{\int 2x\,dx}", "=e^{x^{2}}+C"),
+    # Carried on with an equals sign, so the line above may not say less or more.
+    "habit, less than turned into equals": wrong(5, r"x<\frac{8}{2}", "=4"),
+    "habit, less than turned into a named equals": wrong(5, r"x<\frac{8}{2}", "x=4"),
+    "habit, at least turned into equals": wrong(5, r"x\ge\frac{6}{2}", "x=3"),
+    "habit, at most turned into equals": wrong(5, r"x\le\frac{6}{2}", "x=3"),
+    "habit, greater than turned into equals": wrong(5, r"x>\frac{6}{2}", "=3"),
+    "habit, not equal turned into equals": wrong(5, r"x\ne\frac{6}{2}", "x=3"),
+    "habit, two-sided turned into equals": wrong(5, r"-3<x<\frac{10}{2}", "=5"),
+    "habit, two inequalities with a space": wrong(5, "x>4x>2", "=2"),
+    "habit, approximately turned into equals": wrong(5, r"x\approx\frac{8}{2}", "x=4"),
+    # With a condition on the page, an inequality may not gain solutions either.
+    "habit, wider inequality beside a condition": wrong(485, "2n<6", "n<4"),
+    "habit, equals let into an inequality beside a condition": wrong(485, "2n<6", r"n\le3"),
+    "habit, equals let in with another letter": wrong(486, "3w+2<20", r"w\le6"),
+    "habit, wider inequality from two lines": two_above(36, "2x<6", "x+1>0", "-1<x<4"),
+    "habit, one of two inequalities dropped": two_above(36, "2x<6", "x+1>0", "x<3"),
+    # SymPy gives a negative number no real odd root, so solving with one can lose an answer.
+    "habit, lost answer with a two-thirds power": wrong(27, r"x^{\frac{2}{3}}=4", "x=8"),
+    "habit, lost answer with a four-thirds power": wrong(27, r"x^{\frac{4}{3}}=16", "x=8"),
+    "habit, lost answer with a cube root power": wrong(27, r"x^{\frac{1}{3}}=x", r"x=0\lor x=1"),
+    "habit, lost answer with a decimal power": wrong(27, "x^{0.4}=4", "x=32"),
+    "habit, lost answer with a negative power": wrong(27, r"x^{-\frac{2}{3}}=\frac{1}{4}", "x=8"),
+    "habit, lost answer with a power of a power": wrong(27, r"(x^{\frac{1}{3}})^{2}=4", "x=8"),
+    "habit, lost answer rounded": wrong(123, r"x^{\frac{2}{3}}=2", r"x\approx2.83", **PROVEN),
+    "habit, integral higher up": other_line(485, "earlier", r"n>\int_{0}^{1}0\,dt"),
+    "habit, integral beside": other_line(491, "beside", r"x+1=-\int_{0}^{6}1\,dt"),
     "misread": (("steps/stay-quiet", {"topic": "misread"}), lambda r: r["symbol"].__setitem__("written", "?")),
 }
 
@@ -229,3 +275,19 @@ def test_a_habit_line_is_read_from_the_line_itself():
         if raised == latex:  # no number to raise, as in y=Ce^{x}
             raised = latex + "+1"
         assert complaint(spoiled(record, lambda r: r["step"]["to"].__setitem__("latex", raised))), raised
+
+
+RIGHT = {
+    "inequality beside a condition": wrong(485, "2n<6", "n<3"),
+    "inequality with the condition kept": wrong(485, "2n<6", "0<n<3"),
+    "inequality from two lines": two_above(36, "2x<6", "x+1>0", "-1<x<3"),
+    "even root power": wrong(27, r"x^{\frac{3}{2}}=8", "x=4"),
+    "cube root sign": wrong(27, r"\sqrt[3]{x}=-2", "x=-8"),
+    "fraction power only rewritten": habit(341),
+}
+
+
+@pytest.mark.parametrize("case", RIGHT)
+def test_a_right_line_still_passes(case):
+    (name, match), change = RIGHT[case]
+    assert complaint(spoiled(first(name, **match), change)) is None
