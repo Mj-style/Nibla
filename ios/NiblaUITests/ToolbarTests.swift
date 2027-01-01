@@ -328,8 +328,11 @@ final class ToolbarTests: XCTestCase {
                 from = CGVector(dx: 0.5, dy: 0.6)
                 to = CGVector(dx: 0.5, dy: 0.4)
             }
+            // Slow, and still before it lets go. A flick rolls on to the end of the row, past
+            // buttons that a person could stop at.
             row.coordinate(withNormalizedOffset: from).press(
-                forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: to))
+                forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: to),
+                withVelocity: .slow, thenHoldForDuration: 0.3)
         }
         XCTFail("out of reach, or too small: \(left), \(name)")
     }
