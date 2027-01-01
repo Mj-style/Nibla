@@ -7,6 +7,11 @@
 //! unless it was opened already. Before a save counts, each page it wrote is checked again:
 //! every entry must still be found, and those stored near the changed ones are read whole.
 //!
+//! When damage may be in one of SQLite's indexes, a note beside the database remembers the page.
+//! The next time the library opens, it's copied into a new file from its rows alone, which makes
+//! new indexes. The new file only takes the old one's place once all of it was checked, and the old
+//! one is kept. See `rebuild.rs`.
+//!
 //! This is what that can't do:
 //!
 //! - Nothing checks the whole file, because that would make the first save wait. So damage is
@@ -21,6 +26,15 @@
 //! - The shelf doesn't follow this rule. Moving, deleting or restoring a page changes that
 //!   page's own row, even if the page is damaged. Adding or moving other pages can change its
 //!   place in the notebook. None of these edits the page's entries.
+//! - Damage that only a list of notebooks or pages meets leaves no note, so nothing is rebuilt
+//!   until a page is damaged too.
+//! - A rebuild is refused for good if no index can tell that the rows are all there and right,
+//!   because the new file would make them look right. That includes damage to both indexes of the
+//!   entries, even if every stroke still shows. The top of `rebuild.rs` says what it can still miss.
+//! - If the app is killed during three rebuilds, no more are started for the pages that were noted.
+//!   They can only be read from then on, unless another page is noted later.
+//! - A rebuild needs free room for a second library, and the old file keeps taking that room.
+//!   Nothing deletes it yet. Without enough room, a rebuild waits for an opening that has it.
 //! - If the first block of the file is damaged, the library may not open at all. A page whose
 //!   own row can't be found doesn't open, and may look as if it doesn't exist.
 
@@ -39,10 +53,11 @@ use uuid::Uuid;
 
 use crate::order::{GAP, Order};
 use crate::page::{self, Change, DamagedEntry, Entry, List, Page, Place};
+use crate::rebuild::{read_note, rebuild_if_noted, settle_note, write_note};
 use crate::{Error, Result, Stroke};
 
 /// "Nibl" in ASCII. It marks the file as ours.
-const APPLICATION_ID: i64 = 0x4e69_626c;
+pub(crate) const APPLICATION_ID: i64 = 0x4e69_626c;
 
 /// How many bytes of rows on each side of a changed one are read again. SQLite moves rows
 /// between a block of 4096 bytes and the two beside it, so this is three blocks.
@@ -55,8 +70,11 @@ const PLACES: &str =
 /// The entries of a page, as the index on ids has them.
 const IDS: &str = "SELECT rowid, list, id FROM entry INDEXED BY sqlite_autoindex_entry_2 WHERE page = ?1";
 
+/// The library itself, in its folder.
+pub(crate) const LIBRARY: &str = "library.sqlite";
+
 /// Each entry upgrades a library by one version. Never edit an entry that has shipped.
-const UPGRADES: [&str; 1] = ["
+pub(crate) const UPGRADES: [&str; 1] = ["
     CREATE TABLE shelf (
         num INTEGER PRIMARY KEY,
         id BLOB NOT NULL UNIQUE,
@@ -146,12 +164,14 @@ pub(crate) struct Store {
 impl Store {
     pub fn open(folder: &Path) -> Result<Store> {
         std::fs::create_dir_all(folder)?;
-        let file = folder.join("library.sqlite");
+        let file = folder.join(LIBRARY);
         let size = |path: &Path| std::fs::metadata(path).map_or(0, |file| file.len());
         // SQLite would throw the side file away here, and it may hold ink.
         if size(&file) == 0 && size(&folder.join("library.sqlite-wal")) > 0 {
             return Err(Error::Damaged("library.sqlite is missing, but library.sqlite-wal is still there".into()));
         }
+        // A healthy library has no note, so this only looks for one.
+        let noted = rebuild_if_noted(folder);
         let mut db = Connection::open(&file)?;
         // Short, because autosave tries again by itself.
         db.busy_timeout(std::time::Duration::from_secs(1))?;
@@ -170,11 +190,7 @@ impl Store {
         db.pragma_update(None, "auto_vacuum", "incremental")?;
         // Write new data to a side file first, so a crash can't damage old data.
         db.pragma_update(None, "journal_mode", "wal")?;
-        // Wait until the data is really on the disk, so losing power is safe too.
-        // Apple devices only promise that with fullfsync.
-        db.pragma_update(None, "synchronous", "full")?;
-        db.pragma_update(None, "fullfsync", true)?;
-        db.pragma_update(None, "checkpoint_fullfsync", true)?;
+        wait_for_the_disk(&db)?;
         db.pragma_update(None, "foreign_keys", true)?;
         // Every save looks up all entries of its page. The usual 2 MB is too little for a full one.
         db.pragma_update(None, "cache_size", -8000)?;
@@ -191,6 +207,9 @@ impl Store {
             tx.pragma_update(None, "user_version", UPGRADES.len() as i64)?;
         }
         tx.commit()?;
+        if !noted.is_empty() {
+            settle_note(&db, folder, noted);
+        }
         Ok(Store {
             db,
             checked: HashMap::new(),
@@ -206,8 +225,12 @@ impl Store {
     pub fn page(&mut self, id: Uuid) -> Result<Page> {
         // One transaction, so the page can't change between two reads.
         let tx = self.db.unchecked_transaction()?;
-        let mut read = read_page(&tx, id);
+        let read = read_page(&tx, id);
         drop(tx);
+        if may_be_an_index(&read) {
+            self.leave_note(id);
+        }
+        let mut read = read.map(|(page, _)| page);
         match &mut read {
             Ok(page) => match &page.damage {
                 Some(why) => self.mark_damaged(id, why.clone()),
@@ -218,6 +241,21 @@ impl Store {
             Err(_) => {}
         }
         read
+    }
+
+    /// Remembers a page with damage that a rebuild may mend, for the next time the library opens.
+    /// If this fails, the page is still known to be damaged, and the note is left another time.
+    fn leave_note(&self, page: Uuid) {
+        // The small databases in memory have no folder.
+        let Some(folder) = self.db.path().filter(|path| !path.is_empty()).and_then(|path| Path::new(path).parent())
+        else {
+            return;
+        };
+        let mut noted = read_note(folder);
+        if noted.iter().all(|(id, _)| *id != page) {
+            noted.push((page, 0));
+            let _ = write_note(folder, &noted);
+        }
     }
 
     /// Why a page can't be written to, if it is known to be damaged.
@@ -263,7 +301,10 @@ impl Store {
         loop {
             match self.try_to_apply(edits.clone()) {
                 Ok(rejected) => return Ok(rejected),
-                Err((Some(page), Error::Damaged(why))) => self.mark_damaged(page, why),
+                Err((Some(page), Error::Damaged(why))) => {
+                    self.leave_note(page);
+                    self.mark_damaged(page, why);
+                }
                 Err((_, error)) => return Err(error),
             }
         }
@@ -365,7 +406,7 @@ impl Store {
 /// may be committed.
 pub(crate) fn insert_page(db: &Connection, notebook: i64, place: i64, page: &Page) -> Result<()> {
     write_page(db, notebook, place, page)?;
-    let stored = read_page(db, page.id())?;
+    let (stored, _) = read_page(db, page.id())?;
     // The stored date may be spelled another way, such as 140 for 1.4e2.
     let has_field = |(name, json): (&String, &String)| name == "changed" || stored.head.get(name) == Some(json);
     if stored.damage.is_none() && stored.lists == page.lists && page.head.iter().all(has_field) {
@@ -401,16 +442,20 @@ fn write_page(db: &Connection, notebook: i64, place: i64, page: &Page) -> Result
 
 /// Reads a page and checks all of it: every entry, whether both indexes agree with the
 /// entries, and the page's own row. What can't be read or doesn't agree goes in `damage`.
-fn read_page(db: &Connection, id: Uuid) -> Result<Page> {
+///
+/// It also gives back true if the damage may be in an index, and not only in an entry.
+pub(crate) fn read_page(db: &Connection, id: Uuid) -> Result<(Page, bool)> {
     let row = read_page_row(db, id)?;
     let text =
         std::str::from_utf8(&row.head).map_err(|error| Error::Damaged(format!("the page's own fields: {error}")));
     if row.version > page::VERSION {
         // Newer pages are stored whole, so if one is damaged there is nothing left to show.
         let mut page = page::stored_newer_page(text?, id, row.version)?;
+        let may_be_an_index = row.damage.is_some();
         page.damage = row.damage;
-        return Ok(page);
+        return Ok((page, may_be_an_index));
     }
+    let mut may_be_an_index = row.damage.is_some();
     let mut damage = row.damage;
     let mut damaged_head = None;
     let mut head = match text.and_then(|text| page::stored_head(text, id, row.version)) {
@@ -428,6 +473,7 @@ fn read_page(db: &Connection, id: Uuid) -> Result<Page> {
     head.insert("changed".into(), changed.to_string());
 
     let (listed, disagreement) = list_entries(db, row.num)?;
+    may_be_an_index = may_be_an_index || disagreement.is_some();
     let mut lists = [vec![], vec![], vec![]];
     let mut damaged = vec![];
     for Listed { list, id, entry } in listed {
@@ -447,7 +493,15 @@ fn read_page(db: &Connection, id: Uuid) -> Result<Page> {
     page.damage = damage;
     page.damaged = damaged;
     page.damaged_head = damaged_head;
-    Ok(page)
+    Ok((page, may_be_an_index))
+}
+
+/// True if a rebuild may mend what was wrong with a page.
+pub(crate) fn may_be_an_index(read: &Result<(Page, bool)>) -> bool {
+    match read {
+        Ok((_, may_be_an_index)) => *may_be_an_index,
+        Err(error) => matches!(error, Error::Damaged(_)),
+    }
 }
 
 /// The text of an error, without "something saved is damaged" in front.
@@ -459,7 +513,7 @@ fn reason(error: Error) -> String {
 }
 
 /// Splits damage from a device that can't read right now, which may work again later.
-fn or_damage<T>(read: Result<T>) -> Result<std::result::Result<T, String>> {
+pub(crate) fn or_damage<T>(read: Result<T>) -> Result<std::result::Result<T, String>> {
     match read {
         Ok(value) => Ok(Ok(value)),
         Err(Error::Damaged(why)) => Ok(Err(why)),
@@ -559,7 +613,7 @@ fn read_page_row(db: &Connection, id: Uuid) -> Result<PageRow> {
 
 /// The bytes of a value. Damage can turn bytes into text, and the checksum in an entry tells
 /// whether they are all right. Numbers have none.
-fn bytes_of(value: ValueRef<'_>) -> &[u8] {
+pub(crate) fn bytes_of(value: ValueRef<'_>) -> &[u8] {
     match value {
         ValueRef::Blob(bytes) | ValueRef::Text(bytes) => bytes,
         _ => &[],
@@ -642,6 +696,8 @@ fn list_entries(db: &Connection, page: i64) -> Result<(Vec<Listed>, Option<Strin
             let entry = read_entry(id, bytes_of(body));
             Ok((number(0)? == Some(page), number(1)?, id.map(Uuid::from_slice), entry, is_same))
         });
+        // Either the row vanished, or the index has a wrong number.
+        agrees = agrees && !matches!(read, Err(rusqlite::Error::QueryReturnedNoRows));
         let entry = match or_damage(read.map_err(Error::from))? {
             Err(why) => Err(Error::Damaged(why)),
             Ok((is_on_page, stored_list, stored_id, entry, is_same)) => {
@@ -840,7 +896,7 @@ fn check_entry(id: Option<Uuid>, body: &[u8]) -> Result<()> {
     read_entry(id.as_ref().map(|id| id.as_bytes().as_slice()), body).map(|_| ())
 }
 
-fn read_entry(id: Option<&[u8]>, body: &[u8]) -> Result<Entry> {
+pub(crate) fn read_entry(id: Option<&[u8]>, body: &[u8]) -> Result<Entry> {
     let json = unpack(body)?;
     let entry = Entry::parse(&json).map_err(|error| Error::Damaged(format!("an entry can't be read: {error}")))?;
     // The checksum doesn't cover the id the row is stored under, so compare the two.
@@ -1065,6 +1121,15 @@ fn unpack(packed: &[u8]) -> Result<String> {
     let damaged = |error| Error::Damaged(format!("an entry can't be read: {error}"));
     ZlibDecoder::new(packed).read_to_string(&mut json).map_err(damaged)?;
     Ok(json)
+}
+
+/// Waits until saved data is really on the disk, so losing power is safe too. Apple devices only
+/// promise that with fullfsync.
+pub(crate) fn wait_for_the_disk(db: &Connection) -> Result<()> {
+    db.pragma_update(None, "synchronous", "full")?;
+    db.pragma_update(None, "fullfsync", true)?;
+    db.pragma_update(None, "checkpoint_fullfsync", true)?;
+    Ok(())
 }
 
 #[cfg(test)]
