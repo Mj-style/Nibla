@@ -10,8 +10,20 @@ final class ToolbarTests: XCTestCase {
     /// The tools end at the top, where the other tests expect them.
     private let places = ["Left side", "Right side", "Top"]
 
+    /// The app as the last test left it, and the settings it was started with. Starting it takes
+    /// a slow Mac about 17 seconds, so a test that needs the same settings carries on with it.
+    @MainActor private static var opened: (app: XCUIApplication, arguments: [String])?
+
     override func setUp() {
         continueAfterFailure = false
+    }
+
+    /// A failed test may leave a menu open, so the next one starts the app again.
+    override func tearDown() {
+        if testRun?.hasSucceeded != true {
+            // XCTest calls this on the main thread, but doesn't say so to the compiler.
+            MainActor.assumeIsolated { Self.opened = nil }
+        }
     }
 
     // MARK: Reaching every button
@@ -98,7 +110,7 @@ final class ToolbarTests: XCTestCase {
             // The pen is in hand already, so this is the second tap.
             app.buttons["Pen"].tap()
             let thickness = app.sliders["Thickness"]
-            XCTAssertTrue(thickness.waitForExistence(timeout: 10), "no menu at the \(place)")
+            XCTAssertTrue(appears(thickness), "no menu at the \(place)")
             for missing in ["Fountain", "Brush", "Dashed", "Smoothing"] {
                 XCTAssertFalse(app.descendants(matching: .any)[missing].exists, "\(missing) doesn't work yet")
             }
@@ -117,7 +129,7 @@ final class ToolbarTests: XCTestCase {
     func testThePenMenuWorksWithTheLargestText() {
         let app = open(largestText)
         app.buttons["Pen"].tap()
-        XCTAssertTrue(app.sliders["Thickness"].waitForExistence(timeout: 10))
+        XCTAssertTrue(appears(app.sliders["Thickness"]))
         keepScreenshot(of: app, named: "pen menu, largest text")
         let last = app.buttons["Brown"]
         if !last.isHittable {
@@ -166,7 +178,7 @@ final class ToolbarTests: XCTestCase {
         move(app, to: "Top")
         app.buttons["Move tools"].tap()
         let left = app.buttons["Move to the left side"]
-        XCTAssertTrue(left.waitForExistence(timeout: 10))
+        XCTAssertTrue(appears(left))
         keepScreenshot(of: app, named: "places for the tools")
         left.tap()
         XCTAssertTrue(waitUntil { app.buttons["Move tools"].valueText == "Left side" })
@@ -180,7 +192,7 @@ final class ToolbarTests: XCTestCase {
         app.buttons["Thick"].tap()
         app.buttons["Move tools"].tap()
         let right = app.buttons["Move to the right side"]
-        if right.waitForExistence(timeout: 10) {
+        if appears(right) {
             right.tap()
         }
         XCTAssertTrue(waitUntil { app.buttons["Move tools"].valueText == "Right side" })
@@ -191,7 +203,7 @@ final class ToolbarTests: XCTestCase {
         XCTAssertTrue(app.buttons["Red"].isSelected)
         XCTAssertTrue(app.buttons["Thick"].isSelected)
         app.buttons["Hide tools"].tap()
-        XCTAssertTrue(app.buttons["Show tools"].waitForExistence(timeout: 10))
+        XCTAssertTrue(appears(app.buttons["Show tools"]))
         app.terminate()
 
         app = open()
@@ -202,7 +214,7 @@ final class ToolbarTests: XCTestCase {
         checkNothingIsCovered(in: app, "hidden tools", row: show)
         keepScreenshot(of: app, named: "hidden tools")
         show.tap()
-        XCTAssertTrue(app.buttons["Pen"].waitForExistence(timeout: 10))
+        XCTAssertTrue(appears(app.buttons["Pen"]))
         XCTAssertEqual(app.buttons["Move tools"].valueText, "Right side")
 
         move(app, to: "Top")
@@ -214,7 +226,7 @@ final class ToolbarTests: XCTestCase {
     func testTheToolsInTheDark() throws {
         let app = open(["-toolbar.place", "top", "-toolbar.test-dark", "YES"])
         app.buttons["Pen"].tap()
-        XCTAssertTrue(app.sliders["Thickness"].waitForExistence(timeout: 10))
+        XCTAssertTrue(appears(app.sliders["Thickness"]))
         XCTAssertLessThan(try brightness(atTheEdgeOf: app), 0.3, "the screen isn't dark")
         keepScreenshot(of: app, named: "pen menu, dark")
     }
@@ -224,13 +236,29 @@ final class ToolbarTests: XCTestCase {
     private let largestText = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
 
     /// Opens the app and waits for its page. A setting named in `arguments` wins over the saved one.
+    /// After `terminate()` the app always starts again.
     @MainActor
     private func open(_ arguments: [String] = []) -> XCUIApplication {
+        if let opened = Self.opened, opened.arguments == arguments, opened.app.state == .runningForeground {
+            return opened.app
+        }
         let app = XCUIApplication()
         app.launchArguments = arguments
         app.launch()
-        XCTAssertTrue(app.descendants(matching: .any)["page"].waitForExistence(timeout: 30), "the page never opened")
+        XCTAssertTrue(appears(app.descendants(matching: .any)["page"], within: 30), "the page never opened")
+        Self.opened = (app, arguments)
         return app
+    }
+
+    /// `waitForExistence` takes a second even when the element is there already, and these tests
+    /// wait about 60 times.
+    @MainActor
+    private func appears(_ element: XCUIElement, within seconds: TimeInterval = 10) -> Bool {
+        if element.exists {
+            return true
+        } else {
+            return element.waitForExistence(timeout: seconds)
+        }
     }
 
     /// GitHub's Macs are slow, so a change can take a while to show.
@@ -250,11 +278,11 @@ final class ToolbarTests: XCTestCase {
     @MainActor
     private func move(_ app: XCUIApplication, to place: String) {
         let grip = app.buttons["Move tools"]
-        XCTAssertTrue(grip.waitForExistence(timeout: 10))
+        XCTAssertTrue(appears(grip))
         if grip.valueText != place {
             grip.tap()
             let choice = app.buttons["Move to the \(place.lowercased())"]
-            XCTAssertTrue(choice.waitForExistence(timeout: 10))
+            XCTAssertTrue(appears(choice))
             choice.tap()
         }
         XCTAssertTrue(waitUntil { grip.valueText == place })
@@ -311,7 +339,7 @@ final class ToolbarTests: XCTestCase {
     private func checkTheAreaIsNarrow(in app: XCUIApplication) {
         let tools = app.otherElements["tools"].frame
         let page = app.descendants(matching: .any)["page"].frame
-        XCTAssertLessThan(tools.union(page).width, 321)
+        XCTAssertLessThan(tools.union(page).width, 321, "tools \(tools), page \(page)")
     }
 
     /// From 0, black, to 1, white, halfway down the left edge.
