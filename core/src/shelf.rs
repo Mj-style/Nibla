@@ -59,13 +59,15 @@ pub struct Listing {
     /// repaired.
     ///
     /// A deleted folder or notebook whose deletion date can't be read or trusted is listed where it
-    /// was, not with the deleted ones, and this names the deletion date. Nothing else knows that it
-    /// was deleted, and showing it is safer than hiding a healthy one. Changes to it may be refused
+    /// was, not with the deleted ones, and this says what is wrong with it. Nothing else knows that
+    /// it was deleted, and showing it is safer than hiding a healthy one. Changes to it may be refused
     /// with [`Error::Deleted`] until it is restored. In the same way, something whose folder is
     /// unclear is also on the home page if it would only be in a deleted folder.
     ///
     /// `None` doesn't promise that all is well. A changed letter in a name can't be noticed. For a
-    /// notebook, damage to one of its pages is often only said in [`PageListing::damage`].
+    /// notebook, damage to one of its pages is often only said in [`PageListing::damage`], and
+    /// `pages` can then be wrong too. If both indexes that know a notebook's pages are damaged at
+    /// that notebook, some of its pages can be missing, and nothing says so.
     pub damage: Option<String>,
 }
 
