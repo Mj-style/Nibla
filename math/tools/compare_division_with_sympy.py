@@ -1,8 +1,9 @@
 """Makes random equations with x under a division, and checks Nibla's answers with SymPy.
 
 An equation may have the letters a and b in it. Then numbers are put in for them, many times, and
-SymPy solves what is left. Where Nibla's conditions hold, its answer has to be right. Where one
-doesn't hold, its answer has to be wrong, or else the condition asks for too much.
+SymPy solves what is left. Where Nibla's conditions hold, its answer has to be right. And every
+factor of every condition has to be needed by itself: somewhere only that factor is 0, and there
+the answer has to be wrong. A factor for which no such place is tried is counted, not judged.
 
 Nibla may refuse an equation, and this prints how often it does. It isn't part of test.mjs.
 
@@ -133,10 +134,60 @@ def squares():
     return with_right(fraction(top, factor("letters")), constant("0", 0))
 
 
+def both_zero():
+    """Something that is 0 at one place only, such as (a-1)^2+(b-2)^2."""
+    squares_of = []
+    for letter in "ab":
+        shift = random.choice([0, 0, -1, -2])
+        squares_of.append(power(add(variable(letter), constant(f"({shift})", shift)), 2))
+    return add(*squares_of)
+
+
+def products():
+    """Conditions multiplied together, and divisions by a letter alone."""
+    def piece():
+        pick = random.random()
+        if pick < 0.35:
+            return both_zero()
+        if pick < 0.7:
+            return add(add(variable("a"), variable("b")), constant("(-1)", -1))
+        return add(variable(random.choice("ab")), small("numbers"))
+
+    front = times(piece(), piece())
+    pick = random.random()
+    if pick < 0.35:
+        top = times(front, add(power(variable("x"), 2), constant("1", 1)))
+    elif pick < 0.6:
+        top = add(power(variable("x"), 2), power(front, 2))
+    else:
+        top = factor("letters")
+    left = fraction(top, factor("letters"))
+    if random.random() < 0.3:
+        left = fraction(factor("letters"), times(front, factor("letters")))
+    right = constant("0", 0)
+    if random.random() < 0.5:
+        alone = fraction(constant("1", 1), random.choice([variable("a"), piece(), front]))
+        left = times(alone, left)
+        if random.random() < 0.2:
+            # x cancels, so every x is a solution that is allowed.
+            left = times(alone, fraction(variable("x"), variable("x")))
+            right = alone
+    return with_right(left, right)
+
+
 def equation(kind):
     """An equation as (LaTeX, a function for left minus right)."""
     if kind == "squares":
         return squares()
+    if kind == "products":
+        return products()
+    if kind == "letters" and random.random() < 0.15:
+        # Dividing by a letter alone, in two ways.
+        inside = fraction(factor(kind), factor(kind))
+        if random.random() < 0.5:
+            return with_right(fraction(inside, small(kind)), constant("0", 0))
+        alone = fraction(small(kind), variable(random.choice("ab")))
+        return with_right(add(alone, inside), alone)
     shape = random.choice(["product", "product", "product", "sum", "nested", "matrix"])
     if shape == "matrix":
         entries = [linear(kind), small(kind), small(kind), linear(kind)]
@@ -288,22 +339,40 @@ def places(conditions):
     return chosen
 
 
-def is_needed(condition, a, b, answers, work, kind):
-    """Whether every factor of this condition that is 0 here makes the answer wrong somewhere.
+def factors_of(conditions):
+    """Every factor of the conditions that something isn't 0, leaving out those about x."""
+    factors = set()
+    for expression, sign in conditions:
+        if sign == r"\ne" and X not in expression.free_symbols:
+            for piece, _ in sp.factor_list(expression)[1]:
+                factors.add(piece)
+    return sorted(factors, key=str)
 
-    With a = b = 0 two things can go wrong at once and leave the answer right by luck. So this tries
-    other numbers that make the same factor 0, odd ones, so that nothing else is special about them.
+
+def needless(conditions, is_right_at, counts):
+    """A factor that isn't needed by itself, or None.
+
+    It tries places where the factor is 0 and everything else that Nibla asks still holds. Odd
+    numbers go in too, so that nothing else is special about them. At one of them the answer has
+    to be wrong.
     """
-    for piece, _ in sp.factor_list(condition[0])[1]:
-        if holds((piece, r"\ne"), a, b):
+    factors = factors_of(conditions)
+    others = [condition for condition in conditions if condition[1] != r"\ne"]
+    for factor in factors:
+        places = where_zero(factor, [sp.Rational(11, 13), sp.Rational(-17, 19), *VALUES])
+        if not places:
+            counts["factors without a place to try"] = counts.get("factors without a place to try", 0) + 1
             continue
+        counts["factors tried"] = counts.get("factors tried", 0) + 1
+        rest = [(other, r"\ne") for other in factors if other != factor] + others
         is_wrong = False
-        for other in where_zero(piece, [sp.Rational(11, 13), sp.Rational(-17, 19)]):
-            if not is_right(answers, *other, real_solutions(work, kind, *other)):
+        for a, b in places:
+            if all(holds(condition, a, b) for condition in rest) and not is_right_at(a, b):
                 is_wrong = True
+                break
         if not is_wrong:
-            return False
-    return True
+            return factor
+    return None
 
 
 def check(work, kind, reply, counts):
@@ -316,23 +385,27 @@ def check(work, kind, reply, counts):
     chosen = [(sp.Integer(0), sp.Integer(0))]
     if kind != "numbers":
         chosen = places(conditions)
-    for a, b in chosen:
+    def is_right_at(a, b):
         wanted = real_solutions(work, kind, a, b)
         if reply["outcome"] == "infinite":
-            # The conditions are about x here. Only check that every x is a solution.
-            if wanted is not None and wanted != []:
-                return f"not every x, with a={a} and b={b}"
-            continue
+            return wanted is None
+        return is_right(answers, a, b, wanted)
+
+    # When every x is a solution, the conditions with x in them only say which x aren't allowed.
+    about_letters = [condition for condition in conditions if X not in condition[0].free_symbols]
+    for a, b in chosen:
         counts["comparisons"] = counts.get("comparisons", 0) + 1
-        right = is_right(answers, a, b, wanted)
-        if all(holds(condition, a, b) for condition in conditions):
-            if not right:
-                return f"WRONG with a={a} and b={b}: {wanted}"
-        else:
-            counts["conditions that fail"] = counts.get("conditions that fail", 0) + 1
-            failing = [condition for condition in conditions if not holds(condition, a, b)]
-            if right and not all(is_needed(condition, a, b, answers, work, kind) for condition in failing):
-                return f"ASKS TOO MUCH with a={a} and b={b}: {wanted}"
+        if all(holds(condition, a, b) for condition in about_letters) and not is_right_at(a, b):
+            if reply["outcome"] == "infinite" and real_solutions(work, kind, a, b) == []:
+                # Something with x in it can be 0 for every x here, and then a condition with x says so.
+                with_x = [condition[0] for condition in conditions if X in condition[0].free_symbols]
+                if any(sp.expand(one.subs({A: a, B: b})) == 0 for one in with_x):
+                    continue
+            return f"WRONG with a={a} and b={b}: {real_solutions(work, kind, a, b)}"
+    if kind != "numbers":
+        factor = needless(conditions, is_right_at, counts)
+        if factor is not None:
+            return f"ASKS TOO MUCH: {factor}"
     return "ok"
 
 
@@ -341,7 +414,7 @@ def main():
     random.seed(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
     problems = []
     for i in range(count):
-        kind = ["numbers", "letters", "squares", "roots"][i % 4]
+        kind = ["numbers", "letters", "squares", "roots", "products"][i % 5]
         problems.append((kind, *equation(kind)))
     sent = "\n".join(json.dumps({"asked": "solve", "lines": [latex], "variable": "x"}) for _, latex, _ in problems)
     script = Path(__file__).with_name("answer-lines.mjs")

@@ -9,7 +9,7 @@ import { evaluate } from './evaluate.mjs';
 import { write, writeMatrix } from './write.mjs';
 import { decimal } from './decimal.mjs';
 import { rowReduce } from './linear.mjs';
-import { highestPower, solvePolynomial, withoutForbidden, writeSolution } from './roots.mjs';
+import { highestPower, onlyNeeded, solvePolynomial, withoutForbidden, writeSolution } from './roots.mjs';
 import * as m from './matrix.mjs';
 import { refuseLargeProducts } from './squares.mjs';
 import { hasCalculus, needsCalculus, pickVariable, workOutLine } from './calculus/calculus.mjs';
@@ -46,8 +46,6 @@ class Assumptions {
   parts = [];
   conditions = [];
   add = (value) => this.parts.push(value.top);
-  /** Takes out the conditions that match, once something else has made sure of them. */
-  drop = (matches) => (this.parts = this.parts.filter((part) => !matches(part)));
   /** Remembers any other kind of condition, already written as LaTeX. */
   require = (condition) => this.conditions.push(condition);
   latex() {
@@ -259,7 +257,8 @@ function solve(parsed, variable, onLine) {
     const { top } = equations[0].value;
     if (highestPower(top, unknowns[0]) > 1) {
       onLine(equations[0].line);
-      return presentSolutions(top, unknowns[0], assumptions);
+      const solutions = solvePolynomial(top, unknowns[0], assumptions.add, assumptions.require);
+      return presentSolutions(solutions, unknowns[0], assumptions);
     }
   }
 
@@ -332,33 +331,53 @@ function invertsRoots(tree, known) {
  * value must be 0, and nothing that was divided by may be.
  */
 function solveDivided(value, unknown, wanted, assumptions, givesUnknown) {
-  const about = { unknowns: wanted };
+  const forbidden = assumptions.parts.filter(givesUnknown);
+  const divided = [];
+  for (const part of assumptions.parts) {
+    if (!givesUnknown(part) && p.hasLetters(part)) {
+      divided.push(v.fromPolynomial(part));
+    }
+  }
+  const none = { outcome: 'none', latex: null, decimal: null, free: [], unknowns: wanted };
   // It is 0 wherever it has a value at all, so only what was divided by is left out.
   if (v.isZero(value)) {
-    return { outcome: 'infinite', latex: null, decimal: null, free: [unknown], ...about, assuming: assumptions.latex() };
+    keepNeeded(assumptions, divided, { solutions: null, divided, top: [], bottoms: [] });
+    forbidden.forEach((part) => assumptions.parts.push(part));
+    return { ...none, outcome: 'infinite', free: [unknown], assuming: assumptions.latex() };
   }
-  const forbidden = assumptions.parts.filter(givesUnknown);
   // The bottom is made of those, because invertsRoots refused the one case where it isn't. So it
   // only has to stand in for them if there are none.
   if (!forbidden.length) {
     forbidden.push(value.bottom);
   }
-  // From here on, the solutions themselves are kept clear of these.
-  assumptions.drop(givesUnknown);
-  const left = withoutForbidden(value.top, forbidden, unknown, assumptions.add);
+  // From here on, the solutions themselves are kept clear of what is forbidden.
+  const conditions = [...divided];
+  const add = (condition) => conditions.push(v.fromPolynomial(condition.top));
+  const left = withoutForbidden(value.top, forbidden, unknown, add);
+  let solutions = [];
   if (left.degree > 0) {
-    return presentSolutions(left.polynomial, unknown, assumptions, left.isForbidden);
-  }
-  // The unknown is gone. What is left says 0 = something.
-  if (left.wasFree && p.hasLetters(left.polynomial)) {
+    solutions = solvePolynomial(left.polynomial, unknown, add, assumptions.require, left.isForbidden);
+  } else if (p.hasLetters(left.polynomial)) {
+    // The unknown is gone. What is left says 0 = something.
     throw new Problem('depends', 'only has a solution for some values of the other letters');
   }
-  return { outcome: 'none', latex: null, decimal: null, free: [], ...about, assuming: assumptions.latex() };
+  keepNeeded(assumptions, conditions, { solutions, divided, top: left.top, bottoms: left.bottoms });
+  if (left.degree > 0) {
+    return presentSolutions(solutions, unknown, assumptions);
+  }
+  return { ...none, assuming: assumptions.latex() };
 }
 
-/** Solves polynomial = 0, such as x^2-4=0, and writes the solutions as x=-2\lor x=2. */
-function presentSolutions(polynomial, unknown, assumptions, isForbidden) {
-  const solutions = solvePolynomial(polynomial, unknown, assumptions.add, assumptions.require, isForbidden);
+/** Replaces the conditions that something isn't 0 by the ones that the answer needs. */
+function keepNeeded(assumptions, conditions, about) {
+  assumptions.parts = [];
+  for (const condition of onlyNeeded(conditions, about)) {
+    assumptions.parts.push(condition.top);
+  }
+}
+
+/** Writes the solutions of an equation such as x^2-4=0 as x=-2\lor x=2. */
+function presentSolutions(solutions, unknown, assumptions) {
   const about = { free: [], unknowns: [unknown], assuming: assumptions.latex() };
   // The equation may still have complex solutions, so the app shouldn't say that it has none at all.
   if (!solutions.length) {

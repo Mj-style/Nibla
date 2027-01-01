@@ -139,12 +139,36 @@ const conditions = [
   ['\\frac{x(x^{2}-a)}{x^{2}-b}=0', 'x=0\\lor x=\\sqrt{a}\\lor x=-\\sqrt{a}', ['ab-b^{2}\\ne0', 'a\\ge0']],
   // (x-a)^2+1 is never 0, so only x=0 has to stay off the bottom.
   ['\\frac{x((x-a)^{2}+1)}{x^{2}+b}=0', 'x=0', ['b\\ne0']],
-  // These can never be 0, so they are always true.
-  ['\\frac{(a^{2}+b^{2}+1)x^{2}+1}{x-1}=0', null, ['a^{2}+b^{2}+1\\ne0']],
-  ['\\frac{(a^{2}-a+1)(x^{2}+1)}{x-a}=0', null, ['a^{2}-a+1\\ne0']],
+  // These can never be 0, so there is nothing to ask.
+  ['\\frac{(a^{2}+b^{2}+1)x^{2}+1}{x-1}=0', null, []],
+  ['\\frac{(a^{2}-a+1)(x^{2}+1)}{x-a}=0', null, []],
+  ['\\frac{(a^{2}+1)(a-3)(x^{2}+1)}{x-2}=0', null, ['a-3\\ne0']],
+  // With a at least 0, a+1 and a+b^2+1 can't be 0.
+  ['\\frac{x^{2}-a}{x^{2}+1}=0', 'x=\\sqrt{a}\\lor x=-\\sqrt{a}', ['a\\ge0']],
+  ['\\frac{x^{2}-a}{x^{2}+b^{2}+1}=0', 'x=\\sqrt{a}\\lor x=-\\sqrt{a}', ['a\\ge0']],
+  // Dividing by a letter alone. With k = 0 these have no meaning, so no solution either.
+  ['\\frac{1}{k}\\cdot\\frac{1}{x-1}=0', null, []],
+  ['\\frac{\\frac{1}{x}}{k}=0', null, []],
+  ['\\frac{1}{k}+\\frac{1}{x}=\\frac{1}{k}', null, []],
+  ['\\frac{1}{k}\\cdot\\frac{x^{2}+1}{x}=0', null, []],
+  ['\\frac{1}{k^{2}(k-1)}\\cdot\\frac{x^{2}+1}{x}=0', null, []],
+  ['\\frac{1}{a^{2}+b^{2}}\\cdot\\frac{x^{2}+1}{x}=0', null, []],
+  // Here k = 0 takes the solution away, so it has to be said.
+  ['\\frac{1}{k}\\cdot\\frac{x-2}{x-1}=0', 'x=2', ['k\\ne0']],
+  ['\\frac{1}{a^{2}+b^{2}}\\cdot\\frac{x-2}{x-1}=0', 'x=2', ['a^{2}+b^{2}\\ne0']],
+  ['\\frac{1}{k^{2}+1}\\cdot\\frac{x-2}{x-1}=0', 'x=2', []],
+  ['\\frac{1}{k}\\cdot\\frac{x}{x}=\\frac{1}{k}', null, ['k\\ne0', 'x\\ne0']],
+  ['\\frac{1}{k^{2}+1}\\cdot\\frac{x}{x}=\\frac{1}{k^{2}+1}', null, ['x\\ne0']],
+  // Each condition once, also when two places ask for it.
+  ['\\frac{1}{k}\\cdot\\frac{x-2}{k(k-1)x}=0', 'x=2', ['k\\ne0', 'k-1\\ne0']],
+  // Several factors, each of them needed by itself.
+  ['\\frac{(a^{2}-b^{2})(x^{2}+1)}{x-1}=0', null, ['a^{2}-b^{2}\\ne0']],
+  ['\\frac{(a-1)(a+b)(x^{2}+1)}{x-1}=0', null, ['a^{2}+ab-a-b\\ne0']],
+  // For the square root of -b, b can't be above 0. The numbers tried for a have to respect that.
+  ['\\frac{a(x^{2}+b)}{x-1}=0', 'x=\\sqrt{-b}\\lor x=-\\sqrt{-b}', ['a\\ne0', 'b+1\\ne0', 'b\\le0']],
   // Roots next to the letters.
-  ['\\frac{bx+\\sqrt{2}}{abx+\\sqrt{2}}=0', 'x=-\\frac{\\sqrt{2}}{b}', ['\\sqrt{2}ab-\\sqrt{2}b\\ne0', 'b\\ne0']],
-  ['\\frac{x-1}{(\\sqrt{2}ax-1)^{2}}=0', 'x=1', ['\\sqrt{2}a-1\\ne0']],
+  ['\\frac{bx+\\sqrt{2}}{abx+\\sqrt{2}}=0', 'x=-\\frac{\\sqrt{2}}{b}', ['a-1\\ne0', 'b\\ne0']],
+  ['\\frac{x-1}{(\\sqrt{2}ax-1)^{2}}=0', 'x=1', ['2a-\\sqrt{2}\\ne0']],
 ];
 for (const [latex, answer, assuming] of conditions) {
   test(`asks only what is needed of the letters in ${latex}`, () => {
@@ -185,6 +209,24 @@ test('refuses a condition that is never needed', () => {
     '\\frac{x^{3}+a^{2}x+b^{2}x}{x-1}=0',
     // With k = 1 the other solution would be x=1, but it makes the bottom 0. Only k = 0 matters.
     '\\frac{x((x-1)^{2}+k^{2}(k-1)^{2})}{x-k}=0',
+  ];
+  for (const latex of refused) {
+    assert.equal(solve(latex).problem, 'unsupported', latex);
+  }
+});
+
+test('refuses a product of conditions when one of them may be needless', () => {
+  const refused = [
+    // With a and b both 0 the bottom is 0 for every x, so only a+b-1 matters.
+    '\\frac{(a^{2}+b^{2})(a+b-1)(x^{2}+1)}{ax+b}=0',
+    '\\frac{x^{2}+(a^{2}+b^{2})^{2}(a+b-1)^{2}}{x-a}=0',
+    // The same with a = 2 and b = 3, next to a factor with another letter.
+    '\\frac{c((a-2)^{2}+(b-3)^{2})(x^{2}+1)}{(a-2)x+b-3}=0',
+    '\\frac{x(x^{2}+c^{2}((a-2)^{2}+(b-3)^{2})^{2})}{x-c}=0',
+    // a^2+b^2 is 0 only where a is, and a can't be 0 already.
+    '\\frac{x-2}{a(a^{2}+b^{2})x}=0',
+    '\\frac{1}{a}\\cdot\\frac{1}{a^{2}+b^{2}}\\cdot\\frac{x-2}{x}=0',
+    '\\frac{1}{a(a^{2}+b^{2})}\\cdot\\frac{x}{x}=\\frac{1}{a(a^{2}+b^{2})}',
   ];
   for (const latex of refused) {
     assert.equal(solve(latex).problem, 'unsupported', latex);

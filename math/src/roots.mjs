@@ -85,7 +85,7 @@ export function highestPower(polynomial, letter) {
  * Gives back:
  *   polynomial   what is left to solve
  *   degree       its highest power of the letter
- *   wasFree      whether the letter was already gone before anything was taken out
+ *   top, bottoms the equation and the forbidden polynomials, as arrays of coefficients
  *   isForbidden  says whether a rounded decimal is a forbidden value
  */
 export function withoutForbidden(polynomial, forbidden, letter, assume) {
@@ -106,17 +106,9 @@ export function withoutForbidden(polynomial, forbidden, letter, assume) {
     ({ parts, content } = withoutContent(start));
   }
   parts = withoutShared(parts, bottoms);
-  let apart = null;
+  let apart = [];
   if (parts.length > 1) {
     apart = keptApart(parts, bottoms, letter);
-  }
-  if (!apart) {
-    // Where k is 0, k(x+1) on the bottom leaves no solution, and there was none already.
-    for (const bottom of bottoms) {
-      content = withoutFactorsOf(content, withoutContent(bottom).content);
-    }
-    checkNeeded(content, start, bottoms, 0);
-    apart = [];
   }
   // k(x-1) = 0 is true for every x when k is 0.
   for (const condition of [content, ...apart]) {
@@ -125,7 +117,8 @@ export function withoutForbidden(polynomial, forbidden, letter, assume) {
   return {
     polynomial: joinParts(parts, letter).top,
     degree: parts.length - 1,
-    wasFree: start.length === 1,
+    top: start,
+    bottoms,
     isForbidden: (latex) => {
       const number = readDecimal(latex);
       return bottoms.some((bottom) => v.isZero(valueAt(bottom, number)));
@@ -148,7 +141,7 @@ function withoutShared(parts, bottoms) {
 /**
  * The values that must not be 0, so that no solution of parts = 0 makes one of the bottoms 0.
  * Here they have no solution in common yet, except perhaps for some values of the other letters.
- * Gives null if parts = 0 has no solutions, because then there is nothing to keep apart.
+ * There are none if parts = 0 has no solutions, because then there is nothing to keep apart.
  */
 function keptApart(parts, bottoms, letter) {
   const withLetters = [];
@@ -160,18 +153,10 @@ function keptApart(parts, bottoms, letter) {
   if (!withLetters.length) {
     return [];
   }
-  const assumed = [];
-  const solutions = solvePolynomial(joinParts(parts, letter).top, letter, (value) => assumed.push(value), nothing);
-  for (const value of assumed) {
-    // Where the bottom of a solution is 0, that solution has no value. So then the condition is needed.
-    let left = v.fromPolynomial(value.top);
-    for (const solution of solutions) {
-      left = withoutFactorsOf(left, v.fromPolynomial(solution.value.bottom));
-    }
-    checkNeeded(left, parts, bottoms, solutions.length);
-  }
+  // The answer itself is found later, and tells about its own conditions then.
+  const solutions = solvePolynomial(joinParts(parts, letter).top, letter, nothing, nothing);
   if (!solutions.length) {
-    return null;
+    return [];
   }
   const conditions = [];
   const answer = eachOnce(parts);
@@ -199,156 +184,6 @@ function keptApart(parts, bottoms, letter) {
     }
   }
   return conditions;
-}
-
-/**
- * Refuses, unless it can show that the condition "value is not 0" is needed. It is needed if the
- * answer, which has `count` solutions, is wrong once the value is 0.
- *
- * x^2+a^2 = 0 has no solution while a isn't 0. With a = 0 it has x = 0, so the condition is needed.
- * But if x is also on the bottom, x = 0 isn't allowed, and there is no solution with a = 0 either.
- *
- * To find out, this puts numbers in for the letters that make the value 0, and solves what is left.
- * Ordinary numbers go first. In a(x^2+1)/(bx+1) = 0 they show what a = 0 does by itself. But a^2+b^2
- * is 0 only when a and b both are, so after those it tries 0, 1 and -1.
- */
-function checkNeeded(value, parts, bottoms, count) {
-  const names = lettersIn([value]);
-  // A sum such as a^2+1 is never 0, so that condition leaves nothing out.
-  if (!names.length || (signEverywhere(value.top) !== 0 && hasPlainTerm(value.top))) {
-    return;
-  }
-  const numbers = new Map();
-  for (const name of lettersIn([value, ...parts, ...bottoms.flat()])) {
-    // 20/13, 21/13, 23/13...: numbers that nobody writes, so nothing else is special about them.
-    numbers.set(name, v.fromRational(q.rational(20n + BigInt(numbers.size) * BigInt(numbers.size + 1) / 2n, 13n)));
-  }
-  let isShown = false;
-  for (const name of names) {
-    const others = names.filter((other) => other !== name);
-    const places = zerosFor(value, name, others, numbers);
-    if (!places) {
-      throw new Problem('unsupported', 'telling whether a condition is needed');
-    }
-    for (const place of places) {
-      if (!isWrongAt(parts, bottoms, place, count)) {
-        throw new Problem('unsupported', 'telling whether a condition is needed');
-      }
-      isShown = true;
-    }
-    if (!places.length && names.length === 1) {
-      // It is never 0, so the condition leaves nothing out.
-      return;
-    }
-  }
-  if (!isShown) {
-    throw new Problem('unsupported', 'telling whether a condition is needed');
-  }
-}
-
-/**
- * Numbers for all the letters that make the value 0, found by solving for the letter `name`. An
- * empty list if there are none for any of the numbers tried, and null if they can't be written exactly.
- */
-function zerosFor(value, name, others, numbers) {
-  const choices = 4 ** others.length;
-  for (let choice = 0; choice < choices; choice++) {
-    const tried = new Map(numbers);
-    let left = choice;
-    for (const other of others) {
-      if (left % 4 > 0) {
-        tried.set(other, v.fromNumber([0, 1, -1][(left % 4) - 1]));
-      }
-      left = Math.floor(left / 4);
-    }
-    tried.delete(name);
-    const equation = withNumbers(value, tried).top;
-    if (highestPower(equation, name) === 0) {
-      continue;
-    }
-    const zeros = maybe(() => solvePolynomial(equation, name, nothing, nothing));
-    if (!zeros) {
-      return null;
-    }
-    const places = [];
-    for (const zeroAt of zeros) {
-      if (!zeroAt.value || zeroAt.inside) {
-        return null;
-      }
-      places.push(new Map(tried).set(name, zeroAt.value));
-    }
-    if (places.length) {
-      return places;
-    }
-  }
-  return [];
-}
-
-/**
- * Whether parts = 0, with these numbers in it, can't have the `count` solutions of the answer. That
- * is so if it has more, or none at all. Just fewer is no proof, because x=a and x=-a can be the same.
- */
-function isWrongAt(parts, bottoms, numbers, count) {
-  const putIn = (values) => {
-    const left = [];
-    for (const value of values) {
-      left.push(withNumbers(value, numbers));
-    }
-    while (left.length && v.isZero(left.at(-1))) {
-      left.pop();
-    }
-    return left;
-  };
-  const bottomsLeft = [];
-  for (const bottom of bottoms) {
-    bottomsLeft.push(putIn(bottom));
-  }
-  // A bottom that is 0 for every x allows no solution at all.
-  if (bottomsLeft.some((bottom) => !bottom.length)) {
-    return count > 0;
-  }
-  const top = putIn(parts);
-  if (!top.length) {
-    return true;
-  }
-  const solutions = maybe(() => {
-    const allowed = withoutShared(top, bottomsLeft);
-    return solvePolynomial(joinParts(allowed, standIn).top, standIn, nothing, nothing);
-  });
-  if (!solutions) {
-    return false;
-  }
-  return solutions.length > count || (solutions.length === 0 && count > 0);
-}
-
-/** The value with numbers in place of its letters. */
-function withNumbers(value, numbers) {
-  const putIn = (polynomial) => {
-    let sum = zero;
-    for (const { c, m } of p.terms(polynomial)) {
-      let product = v.fromRational(c);
-      for (const [atom, power] of m) {
-        const number = numbers.get(atom) ?? v.fromAtom(atom);
-        product = v.multiply(product, v.power(number, power, nothing));
-      }
-      sum = v.add(sum, product);
-    }
-    return sum;
-  };
-  return v.divide(putIn(value.top), putIn(value.bottom), nothing);
-}
-
-/** The letters in some values, each once. */
-function lettersIn(values) {
-  const letters = new Set();
-  for (const { top, bottom } of values) {
-    for (const atom of [...p.atoms(top), ...p.atoms(bottom)]) {
-      if (p.isLetter(atom)) {
-        letters.add(atom);
-      }
-    }
-  }
-  return [...letters];
 }
 
 /**
@@ -393,6 +228,430 @@ function onlyReal(parts, letter, found) {
   return coefficientsOf(product.top, letter);
 }
 
+// ---- Conditions on the other letters ----
+
+/**
+ * The conditions that the answer really needs. Every condition is "this value is not 0", and every
+ * one that is given for an equation with the unknown under a division goes through here.
+ *
+ * A condition can be a product, such as k(k-1). It is taken apart first, because each factor has to
+ * be needed by itself. Then, for each factor:
+ *   1. It is left out if it is never 0, or if the answer is surely right where it is 0.
+ *   2. Otherwise it has to be shown that the answer is wrong somewhere where it is 0 and every other
+ *      condition still holds. If that can't be shown, the equation is refused.
+ *
+ * `about` says what the conditions belong to:
+ *   solutions  the answer, or null if every x is a solution
+ *   divided    what was divided by that has no unknown in it, such as k in 1/k
+ *   top        the equation is top = 0, as an array of coefficients
+ *   bottoms    what was divided by that does have the unknown in it, the same way
+ */
+export function onlyNeeded(conditions, about) {
+  // Where k is 0, 1/k has no value, so there is no solution. If the answer says "no solution", that
+  // is right there too. The same goes for k(x+1) on the bottom.
+  const meaningless = [];
+  if (about.solutions && !about.solutions.length) {
+    meaningless.push(...about.divided);
+    for (const bottom of about.bottoms) {
+      meaningless.push(withoutContent(bottom).content);
+    }
+  }
+  const left = [];
+  let factors = [];
+  for (const condition of conditions) {
+    let value = condition;
+    for (const other of meaningless) {
+      value = withoutFactorsOf(value, other);
+    }
+    for (const factor of factorsOf(value)) {
+      if (isNeverZero(factor, about.solutions ?? [])) {
+        value = withoutFactorsOf(value, factor);
+      } else {
+        factors = addFactor(factors, factor);
+      }
+    }
+    left.push(value);
+  }
+  for (const factor of factors) {
+    const others = factors.filter((other) => other !== factor);
+    if (!isNeeded(factor, others, about)) {
+      throw new Problem('unsupported', 'telling whether a condition is needed');
+    }
+  }
+  // Two places can ask for the same thing. Say it once, and keep the shortest: k and k-1, not k and k(k-1).
+  const shortestFirst = [...left.keys()].sort((a, b) => left[a].top.size - left[b].top.size);
+  const given = [];
+  for (const n of shortestFirst) {
+    for (const earlier of given) {
+      left[n] = withoutFactorsOf(left[n], earlier);
+    }
+    if (v.hasLetters(left[n])) {
+      given.push(left[n]);
+    }
+  }
+  return left.filter((value) => given.includes(value));
+}
+
+/**
+ * Factors of a value that together are 0 exactly where the value is. A factor that it can't find
+ * stays inside another one, as in (a^2+b^2)(a+b-1). isNeeded has to notice that.
+ */
+function factorsOf(value) {
+  if (!v.hasLetters(value)) {
+    return [];
+  }
+  const names = lettersIn([value]);
+  if (value.top.size === 1) {
+    return names.map(v.fromAtom);
+  }
+  const once = factorsOnce(value);
+  for (const name of names) {
+    const { content, parts } = withoutContent(coefficientsOf(once.top, name));
+    if (v.hasLetters(content)) {
+      return [...factorsOf(content), ...factorsOf(joinParts(parts, name))];
+    }
+  }
+  if (names.length > 1) {
+    return [once];
+  }
+  // With one letter this also works next to roots, where factorsOnce can miss a repeated factor.
+  const parts = eachOnce(coefficientsOf(once.top, names[0]));
+  const whole = wholeNumbers(parts);
+  if (!whole) {
+    return [joinParts(parts, names[0])];
+  }
+  const factors = [];
+  for (const factor of splitWhole(whole)) {
+    factors.push(joinParts(valuesOf(factor), names[0]));
+  }
+  return factors;
+}
+
+/** Splits a polynomial in whole numbers, which has no solution twice. First the fractions, then what findFactor finds. */
+function splitWhole(whole) {
+  const factors = [];
+  let rest = whole;
+  for (const place of separate(whole)) {
+    const fraction = fractionAt(whole, place);
+    if (fraction) {
+      const factor = [-fraction.n, fraction.d];
+      factors.push(factor);
+      rest = divideWhole(rest, factor);
+    }
+  }
+  const waiting = [rest];
+  while (waiting.length) {
+    const next = waiting.pop();
+    if (next.length === 1) {
+      continue;
+    }
+    const factor = findFactor(next);
+    if (factor) {
+      waiting.push(factor, divideWhole(next, factor));
+    } else {
+      factors.push(next);
+    }
+  }
+  return factors;
+}
+
+/** Adds a factor to a list in which no two share anything. What it shares with one of them is split off. */
+function addFactor(factors, factor) {
+  for (const other of factors) {
+    const shared = commonFactor(factor, other);
+    if (v.hasLetters(shared)) {
+      let split = factors.filter((one) => one !== other);
+      for (const part of [shared, withoutFactorsOf(other, shared), withoutFactorsOf(factor, shared)]) {
+        if (v.hasLetters(part)) {
+          split = addFactor(split, part);
+        }
+      }
+      return split;
+    }
+  }
+  return [...factors, factor];
+}
+
+/** Whether a factor can be shown never to be 0, wherever the roots in the answer have a value. */
+function isNeverZero(factor, solutions) {
+  const isSum = (polynomial) => signEverywhere(polynomial) !== 0 && hasPlainTerm(polynomial);
+  if (isSum(factor.top)) {
+    return true;
+  }
+  const names = lettersIn([factor]);
+  if (names.length === 1) {
+    const zeros = maybe(() => solvePolynomial(factor.top, names[0], nothing, nothing));
+    if (zeros && !zeros.length) {
+      return true;
+    }
+  }
+  // The answer sqrt(a) comes with a >= 0, and then a+1 is above 0.
+  for (const { inside, index } of solutions) {
+    if (!inside || index % 2 === 1) {
+      continue;
+    }
+    for (const [key, { c }] of inside.top) {
+      const same = factor.top.get(key);
+      if (!same) {
+        continue;
+      }
+      // factor = times * inside + rest. It can't be 0 if the last two are never on different sides of 0.
+      const times = q.divide(same.c, c);
+      const rest = p.subtract(factor.top, p.scale(inside.top, times));
+      if (isSum(rest) && signEverywhere(rest) === Math.sign(Number(times.n))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+const mostTries = 200;
+
+/**
+ * Whether it can show that "factor is not 0" is needed: the answer is wrong somewhere where the
+ * factor is 0, and none of the `others` is.
+ *
+ * It finds such places by putting numbers in for all letters but one, and solving for that one.
+ * Unusual numbers go first. In a(x^2+1)/(bx+1) = 0 they show what a = 0 does by itself. But a^2+b^2
+ * is 0 only when a and b both are, so after those it tries 0, 1 and -1.
+ *
+ * One place isn't enough if the factor could still be a product, because it may say nothing about
+ * the other half. So either
+ *   - with these numbers in it, the factor has as many real zeros as its degree, and the answer is
+ *     wrong at all of them. Any part of the factor would be 0 at one of those places. Or
+ *   - the factor can't be split. That is so if it can't be split with some numbers in it either.
+ */
+function isNeeded(factor, others, about) {
+  const names = lettersIn([factor]);
+  const elsewhere = [];
+  for (const name of lettersIn([...others, ...about.divided, ...about.top, ...about.bottoms.flat()])) {
+    if (!names.includes(name)) {
+      elsewhere.push(name);
+    }
+  }
+  const unusual = unusualNumbers([...names, ...elsewhere]);
+  let isShown = false;
+  let isWhole = false;
+  for (const name of names) {
+    const parts = coefficientsOf(factor.top, name);
+    // A part of the factor without this letter would be in every coefficient. Next to roots
+    // withoutContent can miss one, unless some coefficient is just a number.
+    const hasLetterInEachPart = !hasRoots(factor) || parts.some((part) => !v.isZero(part) && !v.hasLetters(part));
+    const rest = names.filter((other) => other !== name);
+    for (const { numbers, isUnusual } of choicesFor(elsewhere, rest, unusual)) {
+      const equation = withNumbers(factor, numbers).top;
+      const degree = highestPower(equation, name);
+      const zeros = maybe(() => solvePolynomial(equation, name, nothing, nothing));
+      if (degree === 0 || !zeros) {
+        continue;
+      }
+      const keepsParts = hasLetterInEachPart && degree === parts.length - 1;
+      if (keepsParts && cannotSplit(equation, degree, zeros)) {
+        isWhole = true;
+      }
+      let wrong = 0;
+      for (const zeroAt of zeros) {
+        if (!zeroAt.value || zeroAt.inside) {
+          continue;
+        }
+        const place = new Map(numbers).set(name, zeroAt.value);
+        const verdict = verdictAt(place, others, about);
+        if (verdict === 'right' && isUnusual) {
+          return false;
+        }
+        if (verdict === 'wrong') {
+          wrong += 1;
+          isShown = true;
+        }
+      }
+      if ((isShown && isWhole) || (keepsParts && wrong === degree)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** Whether a polynomial in one letter surely has no factors, going by its solutions. */
+function cannotSplit(polynomial, degree, zeros) {
+  if (degree === 1) {
+    return true;
+  }
+  if (hasRoots({ top: polynomial })) {
+    return degree === 2 && !zeros.length;
+  }
+  // If a quadratic or a cubic has factors, then one of them gives a fraction as a solution.
+  return degree <= 3 && !zeros.some((zeroAt) => zeroAt.value && v.asRational(zeroAt.value));
+}
+
+/** Numbers that nobody writes, so that nothing else is special about them: 21/13, 22/13, 24/13, 27/13... None is whole. */
+function unusualNumbers(names) {
+  const numbers = new Map();
+  for (const name of names) {
+    const n = BigInt(numbers.size);
+    numbers.set(name, v.fromRational(q.rational(21n + (n * (n + 1n)) / 2n, 13n)));
+  }
+  return numbers;
+}
+
+/**
+ * Ways to give numbers to letters. Those in `elsewhere` get their unusual number, or minus that,
+ * because a root may only have a value on one side of 0. Those in `rest` can also be 0, 1 or -1.
+ */
+function choicesFor(elsewhere, rest, unusual) {
+  const choices = [];
+  const total = Math.min(mostTries, 2 ** elsewhere.length * 5 ** rest.length);
+  for (let choice = 0; choice < total; choice++) {
+    const numbers = new Map();
+    let isUnusual = true;
+    let left = choice;
+    for (const name of [...elsewhere, ...rest]) {
+      const number = unusual.get(name);
+      const options = [number, v.negate(number)];
+      if (rest.includes(name)) {
+        options.push(zero, one, v.negate(one));
+      }
+      const picked = left % options.length;
+      left = Math.floor(left / options.length);
+      numbers.set(name, options[picked]);
+      if (picked > 1) {
+        isUnusual = false;
+      }
+    }
+    choices.push({ numbers, isUnusual });
+  }
+  return choices;
+}
+
+/**
+ * Whether the answer is 'right' or 'wrong' with these numbers in it. It is 'unknown' if that can't
+ * be worked out, or if another condition already leaves this place out.
+ */
+function verdictAt(numbers, others, about) {
+  const verdict = maybe(() => {
+    const isZeroHere = (value) => v.isZero(withNumbers(value, numbers));
+    if (others.some(isZeroHere)) {
+      return 'unknown';
+    }
+    const isMeaningless = about.divided.some(isZeroHere);
+    if (!about.solutions) {
+      // Every x was a solution, and all that can change that is a division by 0.
+      if (isMeaningless) {
+        return 'wrong';
+      }
+      return 'unknown';
+    }
+    const answer = [];
+    for (const { value, inside, index } of about.solutions) {
+      if (inside && index % 2 === 0 && signOf(withNumbers(inside, numbers)) < 0) {
+        return 'unknown';
+      }
+      if (value && isZeroHere(v.fromPolynomial(value.bottom))) {
+        return 'wrong';
+      }
+      answer.push(solutionAt({ value, inside, index }, numbers));
+    }
+    const bottoms = [];
+    for (const bottom of about.bottoms) {
+      bottoms.push(partsAt(bottom, numbers));
+    }
+    if (isMeaningless || bottoms.some((bottom) => !bottom.length)) {
+      if (answer.length) {
+        return 'wrong';
+      }
+      return 'right';
+    }
+    return compareAt(answer, partsAt(about.top, numbers), bottoms);
+  });
+  return verdict ?? 'unknown';
+}
+
+/** Compares an answer with the real solutions of top = 0 that make none of the bottoms 0. There are no letters left here. */
+function compareAt(answer, top, bottoms) {
+  if (!top.length) {
+    return 'wrong';
+  }
+  if (answer.some((solution) => solution.value && bottoms.some((bottom) => makesZero(bottom, solution)))) {
+    return 'wrong';
+  }
+  const allowed = withoutShared(top, bottoms);
+  const solutions = solvePolynomial(joinParts(allowed, standIn).top, standIn, nothing, nothing);
+  if (solutions.length > answer.length || (answer.length && !solutions.length)) {
+    return 'wrong';
+  }
+  // x=a and x=-a can be the same, so fewer solutions than that is only a proof if all are exact.
+  if (answer.some((solution) => !solution.value || solution.inside)) {
+    return 'unknown';
+  }
+  const different = withoutRepeats(answer);
+  if (different.length === solutions.length && different.every((solution) => makesZero(top, solution))) {
+    return 'right';
+  }
+  return 'wrong';
+}
+
+/** A solution with numbers in place of its letters, and with its root worked out if a value can hold that. */
+function solutionAt({ value, inside, index }, numbers) {
+  if (!value) {
+    return {};
+  }
+  const here = withNumbers(value, numbers);
+  if (!inside) {
+    return { value: here };
+  }
+  const root = nthRoot(withNumbers(inside, numbers), index, { assume: nothing, require: nothing });
+  let { times } = root;
+  if (root.inside) {
+    times = v.multiply(times, v.fromAtom(standIn));
+  }
+  const split = splitAtStandIn(here.top);
+  const top = v.add(v.fromPolynomial(split.before), v.multiply(v.fromPolynomial(split.times), times));
+  return { value: v.divide(top, v.fromPolynomial(here.bottom), nothing), inside: root.inside, index };
+}
+
+/** Coefficients with numbers in place of their letters. An empty array is 0. */
+function partsAt(parts, numbers) {
+  const left = [];
+  for (const part of parts) {
+    left.push(withNumbers(part, numbers));
+  }
+  while (left.length && v.isZero(left.at(-1))) {
+    left.pop();
+  }
+  return left;
+}
+
+/** The value with numbers in place of its letters. */
+function withNumbers(value, numbers) {
+  const putIn = (polynomial) => {
+    let sum = zero;
+    for (const { c, m } of p.terms(polynomial)) {
+      let product = v.fromRational(c);
+      for (const [atom, power] of m) {
+        const number = numbers.get(atom) ?? v.fromAtom(atom);
+        product = v.multiply(product, v.power(number, power, nothing));
+      }
+      sum = v.add(sum, product);
+    }
+    return sum;
+  };
+  return v.divide(putIn(value.top), putIn(value.bottom), nothing);
+}
+
+/** The letters in some values, each once. */
+function lettersIn(values) {
+  const letters = new Set();
+  for (const { top, bottom } of values) {
+    for (const atom of [...p.atoms(top), ...p.atoms(bottom)]) {
+      if (p.isLetter(atom)) {
+        letters.add(atom);
+      }
+    }
+  }
+  return [...letters];
+}
+
 // ---- Factors without the letter being solved for ----
 
 /**
@@ -429,6 +688,10 @@ function commonFactor(a, b) {
   }
   if (v.isZero(b)) {
     return a;
+  }
+  // Next to roots, a/b can come out even where b/a doesn't get to its lowest terms.
+  if (!p.hasLetters(v.divide(a, b, nothing).bottom)) {
+    return b;
   }
   // b/a in lowest terms has a without the common factor on the bottom.
   const without = v.fromPolynomial(v.divide(b, a, nothing).bottom);
