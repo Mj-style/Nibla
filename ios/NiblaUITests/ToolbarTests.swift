@@ -22,7 +22,11 @@ final class ToolbarTests: XCTestCase {
     override func tearDown() {
         if testRun?.hasSucceeded != true {
             // XCTest calls this on the main thread, but doesn't say so to the compiler.
-            MainActor.assumeIsolated { Self.opened = nil }
+            MainActor.assumeIsolated {
+                Self.opened = nil
+                // A failed test stops at once, without its own way back.
+                XCUIDevice.shared.orientation = .portrait
+            }
         }
     }
 
@@ -132,9 +136,13 @@ final class ToolbarTests: XCTestCase {
             teal.tap()
             XCTAssertTrue(teal.isSelected)
             keepScreenshot(of: app, named: "pen menu, \(place)")
-            // A tap beside a menu closes it.
+            // A tap beside a menu closes it, and that is all it does.
+            let strokes = app.staticTexts["strokes"].label
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
             XCTAssertTrue(waitUntil { !thickness.exists }, "the menu stayed open at the \(place)")
+            // Finger ink counts after a second.
+            RunLoop.current.run(until: .now + 2)
+            XCTAssertEqual(app.staticTexts["strokes"].label, strokes, "the tap left a dot at the \(place)")
         }
     }
 
@@ -171,53 +179,52 @@ final class ToolbarTests: XCTestCase {
     @MainActor
     func testAStrokeKeepsItsShapeWhenTheWindowGetsNarrow() throws {
         let app = openForAStroke("top", "narrow", color: "#00a0a0ff")
-        let before = app.staticTexts["strokes"].label
+        let count = app.staticTexts["strokes"]
+        let before = count.label
         writeALine(in: app, at: 0.35)
-        XCTAssertTrue(waitUntil { app.staticTexts["strokes"].label != before }, "the stroke is lost")
-        XCTAssertTrue(waitUntil { self.page(of: app).frame.width < 321 })
+        XCTAssertTrue(waitUntil { self.page(of: app).frame.width < 321 }, "the window never got narrow")
         keepScreenshot(of: app, named: "a line while the window got narrow")
-        let ink = try self.ink(0x00a0a0, in: app)
-        XCTAssertLessThan(ink.height, 0.012, "the stroke is bent: \(ink)")
-        XCTAssertGreaterThan(ink.width, 0.1, "what was written is lost: \(ink)")
-        // The page still takes ink.
-        let after = app.staticTexts["strokes"].label
+        XCTAssertTrue(waitUntil { count.label != before }, "the stroke is lost")
+        // The page still takes ink, and the tools still move.
+        let after = count.label
+        app.buttons["Black"].tap()
         draw(in: app, from: 0.5)
-        XCTAssertTrue(waitUntil { app.staticTexts["strokes"].label != after }, "the page stopped taking ink")
+        XCTAssertTrue(waitUntil { count.label != after }, "the page stopped taking ink")
+        move(app, to: "Left side")
+        move(app, to: "Top")
+        try checkTheSavedLine(in: app, 0x00a0a0, "while the window got narrow")
     }
 
     @MainActor
     func testAStrokeKeepsItsShapeWhenTheIPadTurns() throws {
-        let app = openForAStroke("top", "nothing", color: "#008800ff")
-        defer { XCUIDevice.shared.orientation = .portrait }
-        let before = app.staticTexts["strokes"].label
-        let turn = Turn()
-        // Writing keeps this thread busy, but a timer still gets its turn.
-        let timer = Timer(timeInterval: 2, repeats: false) { _ in
-            MainActor.assumeIsolated {
-                XCUIDevice.shared.orientation = .landscapeLeft
-                turn.time = .now
-            }
-        }
-        RunLoop.main.add(timer, forMode: .common)
+        let app = openForAStroke("top", "turn", color: "#008800ff")
+        let count = app.staticTexts["strokes"]
+        let before = count.label
         writeALine(in: app, at: 0.35)
-        let lifted = Date.now
-        timer.invalidate()
-        XCTAssertLessThan(try XCTUnwrap(turn.time, "the iPad never turned"), lifted, "the iPad turned too late")
-        XCTAssertTrue(waitUntil { app.frame.width > app.frame.height }, "the iPad is still upright")
-        XCTAssertTrue(waitUntil { app.staticTexts["strokes"].label != before }, "the stroke is lost")
+        XCTAssertTrue(waitUntil { app.frame.width > app.frame.height }, "the iPad never turned")
         keepScreenshot(of: app, named: "a line while the iPad turned")
-        XCUIDevice.shared.orientation = .portrait
-        XCTAssertTrue(waitUntil { app.frame.width < app.frame.height }, "the iPad is still sideways")
-        RunLoop.current.run(until: .now + 2)
-        let ink = try self.ink(0x008800, in: app)
-        XCTAssertLessThan(ink.height, 0.012, "the stroke is bent: \(ink)")
-        XCTAssertGreaterThan(ink.width, 0.03, "what was written is lost: \(ink)")
+        XCTAssertTrue(waitUntil { count.label != before }, "the stroke is lost")
+        try checkTheSavedLine(in: app, 0x008800, "while the iPad turned")
     }
 
+    /// iPadOS may take a short stroke for the tap that closes the menu, so this writes both.
     @MainActor
     func testAStrokeWithThePenMenuOpenLeavesInk() throws {
-        try writeALineOverTheMenu(openForAStroke("top", "nothing", color: "#0044ffff"), at: 0.85, 0x0044ff, "menu at the top")
         try writeALineOverTheMenu(openForAStroke("right", "nothing", color: "#ff0088ff"), at: 0.85, 0xff0088, "menu at the right")
+        let app = openForAStroke("top", "nothing", color: "#0044ffff")
+        try writeALineOverTheMenu(app, at: 0.85, 0x0044ff, "menu at the top")
+
+        let count = app.staticTexts["strokes"]
+        let thickness = app.sliders["Thickness"]
+        for way in [CGVector(dx: 30, dy: 0), CGVector(dx: 0, dy: 14)] {
+            let before = count.label
+            app.buttons["Pen"].tap()
+            XCTAssertTrue(appears(thickness))
+            let start = page(of: app).coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.7))
+            start.press(forDuration: 0, thenDragTo: start.withOffset(way), withVelocity: .default, thenHoldForDuration: 0)
+            XCTAssertTrue(waitUntil { !thickness.exists }, "a stroke by \(way) left the menu open")
+            XCTAssertTrue(waitUntil { count.label != before }, "a stroke by \(way) left no ink")
+        }
     }
 
     /// In a narrow window iPadOS shows the menu as a sheet, which covers the lower half.
@@ -340,12 +347,6 @@ final class ToolbarTests: XCTestCase {
 
     // MARK: Lines that must stay straight
 
-    /// When the iPad turned.
-    @MainActor
-    private final class Turn {
-        var time: Date?
-    }
-
     /// Starts the app for one line in a color that nothing else on the screen has. `change` is
     /// what happens a second after the stroke begins.
     @MainActor
@@ -393,6 +394,20 @@ final class ToolbarTests: XCTestCase {
         move(app, to: "Top")
         XCTAssertLessThan(ink.height, 0.012, "the stroke is bent: \(ink), \(place) to \(change)")
         XCTAssertEqual(ink.width, 0.6, accuracy: 0.02, "the stroke has a jump: \(ink), \(place) to \(change)")
+    }
+
+    /// Starts the app again, for an upright page of full size, and because only saved ink counts.
+    /// Part of the line may be missing, because it ended when the page changed its size.
+    @MainActor
+    private func checkTheSavedLine(in app: XCUIApplication, _ color: Int, _ name: String) throws {
+        XCTAssertTrue(waitUntil { app.staticTexts["status"].label == "Saved" })
+        let app = open(["-toolbar.place", "top"])
+        XCTAssertTrue(waitUntil { app.frame.width < app.frame.height }, "the iPad is still sideways")
+        keepScreenshot(of: app, named: "the line written \(name), after a relaunch")
+        let ink = try self.ink(color, in: app)
+        XCTAssertLessThan(ink.height, 0.012, "the stroke is bent: \(ink), \(name)")
+        XCTAssertEqual(ink.minX, 0.2, accuracy: 0.02, "the beginning is missing: \(ink), \(name)")
+        XCTAssertGreaterThan(ink.width, 0.05, "what was written is lost: \(ink), \(name)")
     }
 
     @MainActor

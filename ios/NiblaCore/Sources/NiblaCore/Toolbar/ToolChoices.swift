@@ -50,6 +50,8 @@ public final class ToolChoices {
     public private(set) var inHand = Tool.pen
     /// The tool whose menu is open.
     public var openMenu: Tool?
+    /// In a narrow window iPadOS shows the menu as a sheet over the lower half of the page.
+    @ObservationIgnored public var menuIsSheet = false
     /// True while something touches the page.
     public private(set) var isPageBusy = false
     /// How the tools are on the screen. It follows `place` and `isHidden`, but never while
@@ -107,9 +109,10 @@ public final class ToolChoices {
 
     // MARK: The page
 
-    /// The pen, a finger or a palm landed on the page. Whoever writes is done with the menu.
+    /// The pen, a finger or a palm landed on the page. Whoever writes is done with the menu,
+    /// but a sheet doesn't close by itself. iPadOS does close any other menu.
     public func pageWasTouched() {
-        if openMenu != nil {
+        if menuIsSheet, openMenu != nil {
             openMenu = nil
         }
         if !isPageBusy {

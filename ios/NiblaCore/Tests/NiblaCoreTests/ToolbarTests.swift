@@ -234,9 +234,11 @@ final class ToolbarTests: XCTestCase {
         XCTAssertEqual(choices.shown, ShownTools(place: .top, isHidden: false))
     }
 
+    /// In a narrow window the menu is a sheet, which iPadOS leaves open.
     @MainActor
-    func testTouchingThePageClosesTheMenu() throws {
+    func testTouchingThePageClosesAMenuThatIsASheet() throws {
         let choices = ToolChoices(saved: try emptySettings())
+        choices.menuIsSheet = true
         choices.tap(.pen)
         choices.pageWasTouched()
         XCTAssertNil(choices.openMenu)
@@ -245,6 +247,12 @@ final class ToolbarTests: XCTestCase {
         XCTAssertEqual(choices.openMenu, .pen)
         choices.pageWasTouched()
         XCTAssertNil(choices.openMenu)
+
+        // iPadOS closes any other menu, and then tells the tools.
+        choices.menuIsSheet = false
+        choices.tap(.pen)
+        choices.pageWasTouched()
+        XCTAssertEqual(choices.openMenu, .pen)
     }
 
     // MARK: What the pen writes
@@ -372,15 +380,33 @@ final class PageWatchTests: XCTestCase {
         let (choices, watch) = try make()
         let finger = MadeUpTouch(.direct)
         let palm = MadeUpTouch(.direct)
-        watch.touchesBegan([finger], with: UIEvent())
+        watch.touchesBegan([finger], with: Down([finger]))
         XCTAssertTrue(choices.isPageBusy)
         choices.place = .left
-        watch.touchesBegan([palm], with: UIEvent())
-        watch.touchesEnded([finger], with: UIEvent())
+        watch.touchesBegan([palm], with: Down([finger, palm]))
+        watch.touchesEnded([finger], with: Down([palm]))
         XCTAssertEqual(choices.shown.place, .top, "a palm is still on the page")
         watch.touchesCancelled([palm], with: UIEvent())
         XCTAssertFalse(choices.isPageBusy)
         XCTAssertEqual(choices.shown.place, .left)
+    }
+
+    /// Without this, one lost end would keep the tools where they are for good.
+    @MainActor
+    func testATouchWhoseEndNeverCameHoldsNothingUp() throws {
+        let (choices, watch) = try make()
+        watch.touchesBegan([MadeUpTouch(.direct)], with: UIEvent())
+        choices.place = .left
+        let next = MadeUpTouch(.direct)
+        watch.touchesBegan([next], with: Down([next]))
+        XCTAssertEqual(choices.shown.place, .top)
+        watch.touchesEnded([next], with: UIEvent())
+        XCTAssertEqual(choices.shown.place, .left)
+
+        watch.touchesBegan([MadeUpTouch(.direct)], with: UIEvent())
+        choices.place = .right
+        watch.reset()
+        XCTAssertEqual(choices.shown.place, .right)
     }
 
     /// The pencil corrects its last points after it has lifted, with places on the screen.
@@ -433,6 +459,18 @@ final class PageWatchTests: XCTestCase {
         let saved = try XCTUnwrap(UserDefaults(suiteName: "toolbar-tests-\(UUID().uuidString)"))
         let choices = ToolChoices(saved: saved)
         return (choices, PageTouches(choices: choices) { _ in true })
+    }
+
+    /// An event with the touches that are on the glass.
+    private final class Down: UIEvent {
+        private let touches: Set<UITouch>
+
+        init(_ touches: Set<UITouch>) {
+            self.touches = touches
+            super.init()
+        }
+
+        override var allTouches: Set<UITouch>? { touches }
     }
 
     private final class MadeUpTouch: UITouch {

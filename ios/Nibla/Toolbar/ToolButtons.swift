@@ -7,6 +7,9 @@ struct ToolButton: View {
     let choices: ToolChoices
     let tool: Tool
 
+    /// Read here and not in the menu, because a popover always counts as narrow inside.
+    @Environment(\.horizontalSizeClass) private var windowWidth
+
     private var isOn: Bool { choices.inHand == tool }
 
     var body: some View {
@@ -24,8 +27,12 @@ struct ToolButton: View {
         .accessibilityHint(hint)
         .accessibilityAddTraits(selectedTraits(isOn))
         .accessibilityShowsLargeContentViewer { Label(name, systemImage: symbol) }
-        .toolMenu(isPresented: showsMenu, arrowEdge: menuEdge, isPage: takesInk) {
+        .popover(isPresented: showsMenu, arrowEdge: menuEdge) {
             menu
+                .presentationBackgroundInteraction(behindMenu)
+        }
+        .onChange(of: windowWidth, initial: true) {
+            choices.menuIsSheet = windowWidth == .compact
         }
     }
 
@@ -98,6 +105,16 @@ struct ToolButton: View {
         }
     }
 
+    /// A stroke beside a menu must leave ink. iPadOS lets one past a popover, but not past a
+    /// sheet, unless it is asked to.
+    private var behindMenu: PresentationBackgroundInteraction {
+        if windowWidth == .compact {
+            return .enabled(upThrough: .medium)
+        } else {
+            return .automatic
+        }
+    }
+
     /// The menu opens over the page, away from the tools.
     private var menuEdge: Edge {
         switch choices.shown.place {
@@ -108,7 +125,7 @@ struct ToolButton: View {
     }
 }
 
-/// Knows the page among all views, for the parts that must let the pen write.
+/// Knows the page among all views.
 @MainActor
 func takesInk(_ view: UIView) -> Bool {
     view is PenInput

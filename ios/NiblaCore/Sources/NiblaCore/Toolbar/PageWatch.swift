@@ -75,6 +75,8 @@ final class PageTouches: UIGestureRecognizer, UIGestureRecognizerDelegate {
     override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        // In case the end of an older one never came. Or the tools would wait for it for ever.
+        keepOnlyWhatIsDown(in: event)
         for touch in touches {
             down.insert(ObjectIdentifier(touch))
             if touch.type == .pencil {
@@ -87,30 +89,53 @@ final class PageTouches: UIGestureRecognizer, UIGestureRecognizerDelegate {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-        lift(touches)
+        lift(touches, event)
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-        lift(touches)
+        lift(touches, event)
     }
 
-    private func lift(_ touches: Set<UITouch>) {
+    /// UIKit calls this when the touches are over, however they ended.
+    override func reset() {
+        super.reset()
+        if !down.isEmpty {
+            down = []
+            leave()
+        }
+    }
+
+    private func keepOnlyWhatIsDown(in event: UIEvent) {
+        var alive: Set<ObjectIdentifier> = []
+        for touch in event.allTouches ?? [] where touch.phase != .ended && touch.phase != .cancelled {
+            alive.insert(ObjectIdentifier(touch))
+        }
+        down.formIntersection(alive)
+    }
+
+    private func lift(_ touches: Set<UITouch>, _ event: UIEvent) {
+        keepOnlyWhatIsDown(in: event)
         for touch in touches {
             down.remove(ObjectIdentifier(touch))
         }
         if down.isEmpty {
-            if hadPencil {
-                waiting = Task { [weak self] in
-                    try? await Task.sleep(for: .seconds(Self.patience))
-                    if !Task.isCancelled {
-                        self?.forget()
-                    }
-                }
-            } else {
-                forget()
-            }
+            leave()
             // The next touch starts a new round.
             state = .failed
+        }
+    }
+
+    private func leave() {
+        if hadPencil {
+            waiting?.cancel()
+            waiting = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(Self.patience))
+                if !Task.isCancelled {
+                    self?.forget()
+                }
+            }
+        } else {
+            forget()
         }
     }
 
