@@ -7,6 +7,9 @@ final class ToolbarTests: XCTestCase {
         "Move tools", "Pen", "Ink blue", "Black", "Red", "Green", "Thin", "Medium", "Thick", "Hide tools",
     ]
 
+    /// The tools end at the top, where the other tests expect them.
+    private let places = ["Left side", "Right side", "Top"]
+
     override func setUp() {
         continueAfterFailure = false
     }
@@ -15,8 +18,9 @@ final class ToolbarTests: XCTestCase {
 
     @MainActor
     func testEveryButtonIsLargeEnoughAndNeverCoversThePage() {
-        for place in ["top", "left", "right"] {
-            let app = open(["-toolbar.place", place])
+        let app = open()
+        for place in places {
+            move(app, to: place)
             for name in everyButton {
                 let button = app.buttons[name]
                 XCTAssertTrue(button.exists, "\(name) is missing at the \(place)")
@@ -25,7 +29,6 @@ final class ToolbarTests: XCTestCase {
             }
             checkNothingIsCovered(in: app, "tools at the \(place)")
             keepScreenshot(of: app, named: "tools at the \(place)")
-            app.terminate()
         }
     }
 
@@ -33,38 +36,38 @@ final class ToolbarTests: XCTestCase {
     func testEveryButtonCanBeReachedSideways() {
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
-        for place in ["top", "left", "right"] {
-            let app = open(["-toolbar.place", place])
-            XCTAssertGreaterThan(app.frame.width, app.frame.height, "the iPad is still upright")
+        let app = open()
+        XCTAssertTrue(waitUntil { app.frame.width > app.frame.height }, "the iPad is still upright")
+        for place in places {
+            move(app, to: place)
             for name in everyButton {
                 XCTAssertTrue(app.buttons[name].isHittable, "\(name) can't be tapped at the \(place)")
             }
             checkNothingIsCovered(in: app, "sideways, tools at the \(place)")
             keepScreenshot(of: app, named: "sideways, tools at the \(place)")
-            app.terminate()
         }
     }
 
     /// The narrowest window iPadOS gives an app is 320 points wide.
     @MainActor
     func testEveryButtonCanBeReachedInANarrowWindow() {
-        for place in ["top", "left", "right"] {
-            let app = open(["-toolbar.place", place, "-toolbar.test-width", "320"])
+        let app = open(["-toolbar.test-width", "320"])
+        for place in places {
+            move(app, to: place)
             checkTheAreaIsNarrow(in: app)
             reachEveryButton(in: app, place: place, "narrow, \(place)")
             checkNothingIsCovered(in: app, "narrow, \(place)")
-            app.terminate()
         }
     }
 
     @MainActor
     func testEveryButtonCanBeReachedWithTheLargestText() {
-        for place in ["top", "left"] {
-            let app = open(["-toolbar.place", place, "-toolbar.test-width", "320"] + largestText)
+        let app = open(["-toolbar.test-width", "320"] + largestText)
+        for place in places {
+            move(app, to: place)
             checkTheAreaIsNarrow(in: app)
             reachEveryButton(in: app, place: place, "largest text, \(place)")
             checkNothingIsCovered(in: app, "largest text, \(place)")
-            app.terminate()
         }
     }
 
@@ -89,8 +92,9 @@ final class ToolbarTests: XCTestCase {
 
     @MainActor
     func testASecondTapOpensThePenMenu() {
-        for place in ["top", "left", "right"] {
-            let app = open(["-toolbar.place", place])
+        let app = open()
+        for place in places {
+            move(app, to: place)
             // The pen is in hand already, so this is the second tap.
             app.buttons["Pen"].tap()
             let thickness = app.sliders["Thickness"]
@@ -103,7 +107,9 @@ final class ToolbarTests: XCTestCase {
             teal.tap()
             XCTAssertTrue(teal.isSelected)
             keepScreenshot(of: app, named: "pen menu, \(place)")
-            app.terminate()
+            // A tap beside a menu closes it.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
+            XCTAssertTrue(waitUntil { !thickness.exists }, "the menu stayed open at the \(place)")
         }
     }
 
@@ -126,7 +132,7 @@ final class ToolbarTests: XCTestCase {
     @MainActor
     func testDraggingTheGripMovesTheToolsAndKeepsTheInk() {
         let app = open()
-        putAtTheTop(app)
+        move(app, to: "Top")
         let page = app.descendants(matching: .any)["page"]
         let before = app.staticTexts["strokes"].label
         draw(in: app)
@@ -157,14 +163,14 @@ final class ToolbarTests: XCTestCase {
     @MainActor
     func testATapOnTheGripOffersTheOtherPlaces() {
         let app = open()
-        putAtTheTop(app)
+        move(app, to: "Top")
         app.buttons["Move tools"].tap()
         let left = app.buttons["Move to the left side"]
         XCTAssertTrue(left.waitForExistence(timeout: 10))
         keepScreenshot(of: app, named: "places for the tools")
         left.tap()
         XCTAssertTrue(waitUntil { app.buttons["Move tools"].valueText == "Left side" })
-        putAtTheTop(app)
+        move(app, to: "Top")
     }
 
     @MainActor
@@ -199,7 +205,7 @@ final class ToolbarTests: XCTestCase {
         XCTAssertTrue(app.buttons["Pen"].waitForExistence(timeout: 10))
         XCTAssertEqual(app.buttons["Move tools"].valueText, "Right side")
 
-        putAtTheTop(app)
+        move(app, to: "Top")
         app.buttons["Ink blue"].tap()
         app.buttons["Medium"].tap()
     }
@@ -240,17 +246,18 @@ final class ToolbarTests: XCTestCase {
         return isTrue()
     }
 
+    /// Starting the app again for each place would take a slow Mac too long.
     @MainActor
-    private func putAtTheTop(_ app: XCUIApplication) {
+    private func move(_ app: XCUIApplication, to place: String) {
         let grip = app.buttons["Move tools"]
         XCTAssertTrue(grip.waitForExistence(timeout: 10))
-        if grip.valueText != "Top" {
+        if grip.valueText != place {
             grip.tap()
-            let top = app.buttons["Move to the top"]
-            XCTAssertTrue(top.waitForExistence(timeout: 10))
-            top.tap()
+            let choice = app.buttons["Move to the \(place.lowercased())"]
+            XCTAssertTrue(choice.waitForExistence(timeout: 10))
+            choice.tap()
         }
-        XCTAssertTrue(waitUntil { grip.valueText == "Top" })
+        XCTAssertTrue(waitUntil { grip.valueText == place })
     }
 
     @MainActor
@@ -286,7 +293,7 @@ final class ToolbarTests: XCTestCase {
             let row = app.otherElements["tools"]
             let from: CGVector
             let to: CGVector
-            if place == "top" {
+            if place == "Top" {
                 from = CGVector(dx: 0.55, dy: 0.5)
                 to = CGVector(dx: 0.3, dy: 0.5)
             } else {
