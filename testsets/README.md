@@ -2,7 +2,7 @@
 
 What Nibla's versions are tested on. Each `.jsonl` file holds one JSON record per line, and all the math is LaTeX in the [shared line format](../formats/README.md).
 
-A program made everything here, so it only has the kinds of mistake we thought of. It doesn't replace real homework (version 14) or real handwriting (versions 13, 26 and 48).
+A program made everything here except `student-habits`, which an AI agent wrote. So it only has the kinds of mistake we thought of and the habits an AI knows of. It doesn't replace real homework (version 14) or real handwriting (versions 13, 26 and 48).
 
 ## Steps
 
@@ -18,7 +18,11 @@ For the step checker. Each record has a `step`, in the shared format, and the ri
 | `odes` | 36 | 200 | 150 |
 | `units` | 37 | 60 | 60 |
 
-Two more files test when Nibla should say nothing: `stay-quiet` has 600 lines where a mark is always wrong (versions 16, 17 and 19), and `may-miss` has 60 real slips the checker may let go.
+Three more files:
+
+- `stay-quiet` has 600 lines where a mark is always wrong (versions 16, 17 and 19).
+- `may-miss` has 60 real slips the checker may let go.
+- `student-habits` has 500 correct steps written the way students write them (mostly versions 16 to 25).
 
 ### Scoring a checker
 
@@ -34,7 +38,7 @@ Two more files test when Nibla should say nothing: `stay-quiet` has 600 lines wh
 - **`reason`** is the code from the shared hint format. **`mistake`** says more exactly what went wrong.
 - **`proof`** is numbers that show the slip, in the shared format. Other numbers can be just as good. `formats/proof.mjs` turns down derivatives and integrals for now, so versions 33 and 34 have to extend it. Some calculus, matrix and unit slips can't be shown that way, so they have `evidence` instead, such as two slopes that differ or a missing + C.
 - **`fix`** is one right version of the line.
-- **`rule`** says what "correct" means for that step. `tools/prover.py` has the exact test for each rule.
+- **`rule`** says what "correct" means for that step. `tools/prover.py` has the exact test for each rule, and `tools/student_habits.py` has those for `student-habits`.
 - **`note`** is the row operation written beside the matrix.
 - **`adds_solutions`** marks correct steps whose second line has solutions the first doesn't, such as after squaring both sides.
 
@@ -47,6 +51,37 @@ Two more files test when Nibla should say nothing: `stay-quiet` has 600 lines wh
 - **`looked-up-value`** lines use a value set further up the page. The step leaves that line out on purpose, and `higher_on_the_page` has it.
 
 `looks_like` is what a checker that sees only the text would say.
+
+### In `student-habits`
+
+An AI agent wrote these steps one by one, from general knowledge of how students write. They aren't copied from real homework. `tools/student_habits.py` proves each one with SymPy, except the 5 that only give a new letter a meaning, and has a note on where the idea for each `habit` comes from. Words in a line mostly aren't checked. Only `or`, `of`, `let` and `(check:` inside `\text{...}` are read. Anything else there is dropped unread, even math or a "not", and so is everything after `\text{ since }`.
+
+- **`holds`** steps are proven as they stand.
+- **`unsure`** steps are right only by convention, such as an equals sign before a rounded decimal. `why` gives the reason, and one of these says how to read the step:
+  - **`meant`** is how to read the second line: `rounded`, a missing `bracket`, a comma for `or`, `running` on, or `coefficients` named by letter. The proof works out the reading from the line itself.
+  - **`when`** is what the writer takes for granted.
+  - **`constant`** is what each new constant stands for.
+  - The rule `definition` is for a line such as `\text{let }u=x+1`. The proof only checks that the letter is new and stands for a part of the line above.
+- **`about`** is something that both the side work and the line above contain.
+- **`put_in`** is the number put in for a letter, as in f(8) after f(x). The second line has to start with `f(8)=` and can't hold the letter any more.
+- **Integrals** are only worked out by the rule `antiderivative`, which asks for the + C. So a definite integral can't be proven yet.
+
+The proof of these steps is made for the 500 right ones, not as a step checker. Some wrong lines that no step here comes near still pass:
+
+- Crossing out isn't checked. A term struck out with `\cancel` still counts, so a wrong crossing out passes if the value is the same.
+- `\int \frac{1}{x}\,dx`, then `=\ln x+C`, passes without the bars of `\ln|x|`.
+- `y` is a fixed number everywhere, not only in side work. So `\frac{d}{dx}(y^{2})=0` passes, and so does `\frac{d}{dx}(xy)`, then `=y`.
+- A derivative in another letter reads as 0, so `\frac{d}{dt}(x^{2})`, then `=0`, passes.
+- A line running along may have a wrong middle with a right end, such as `8\div2\cdot4`, then `=2\cdot4=8+8=16`.
+- Where the page gives `a=3`, the next line may still hold `a`, since it is read as 3.
+
+Some right lines are refused, so write them another way or extend the proof:
+
+- With `put_in`: `f\left(3\right)=`, `\text{so }f(3)=` and functions other than f and g.
+- With `antiderivative`: `y=\int 2x\,dx`, then `y=x^{2}+C` (only `=x^{2}+C` passes), and integrals in t.
+- Under `same-value`: `x=2\pm\sqrt{9}`, then `=2\pm3` (the rule `follows` takes it, written with `x=`).
+- Solving with an odd root of a letter, such as `x^{\frac{1}{3}}=2`, then `x=8`. `\sqrt[3]{x}=2` passes.
+- A condition written as a second line above has to stay in the new line. One in `earlier` needn't.
 
 ## Problems
 
