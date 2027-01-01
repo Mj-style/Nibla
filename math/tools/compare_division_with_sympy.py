@@ -377,13 +377,27 @@ def needless(conditions, is_right_at, counts):
         counts["factors tried"] = counts.get("factors tried", 0) + 1
         rest = [(other, r"\ne") for other in factors if other != factor] + others
         is_wrong = False
+        is_tried = False
         for a, b in places:
-            if all(holds(condition, a, b) for condition in rest) and not is_right_at(a, b):
-                is_wrong = True
-                break
-        if not is_wrong:
+            if all(holds(condition, a, b) for condition in rest):
+                is_tried = True
+                if not is_right_at(a, b):
+                    is_wrong = True
+                    break
+        if not is_wrong and not is_tried and has_other_zeros(factor):
+            counts["factors without a place to try"] = counts.get("factors without a place to try", 0) + 1
+        elif not is_wrong:
             return factor
     return None
+
+
+def has_other_zeros(factor):
+    """Whether the factor is also 0 at ordinary numbers that aren't fractions, as in 3a^4-b^2."""
+    for letter, other in ((A, B), (B, A)):
+        left = sp.expand(factor.subs(other, sp.Rational(11, 13)))
+        if left.free_symbols == {letter} and not left.has(sp.sqrt(2)) and sp.Poly(left, letter).count_roots() > 0:
+            return True
+    return False
 
 
 def check(work, kind, reply, counts):
