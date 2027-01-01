@@ -38,7 +38,7 @@ struct ToolButton: View {
 
     private var symbol: String {
         switch tool {
-        case .pen: "pencil.tip"
+        case .pen: "pencil"
         }
     }
 

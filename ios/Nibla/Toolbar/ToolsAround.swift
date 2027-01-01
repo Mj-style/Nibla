@@ -31,7 +31,7 @@ struct ToolsAround<Page: View>: View {
         }
         .coordinateSpace(.named(Self.area))
         .onGeometryChange(for: Double.self) { $0.size.width } action: { width = $0 }
-        .frame(maxWidth: widest)
+        .asTheTestsAsk()
     }
 
     /// "Show tools" is always at the top, so hidden tools leave the page its full width.
@@ -42,15 +42,24 @@ struct ToolsAround<Page: View>: View {
             return choices.place
         }
     }
+}
 
-    /// Tests of the app can't make its window narrow, so they ask for a narrow area instead.
-    private var widest: Double {
-        #if DEBUG
-        let test = UserDefaults.standard.double(forKey: "toolbar.test-width")
-        if test > 0 {
-            return test
+extension View {
+    /// Tests of the app can't make its window narrow or reliably turn on the dark, so they ask
+    /// for both here. None of this is in the app for a real iPad.
+    @ViewBuilder fileprivate func asTheTestsAsk() -> some View {
+        #if targetEnvironment(simulator)
+        let settings = UserDefaults.standard
+        let width = settings.double(forKey: "toolbar.test-width")
+        if width > 0 {
+            frame(maxWidth: width)
+        } else if settings.bool(forKey: "toolbar.test-dark") {
+            preferredColorScheme(.dark)
+        } else {
+            self
         }
+        #else
+        self
         #endif
-        return .infinity
     }
 }

@@ -35,6 +35,7 @@ final class ToolbarTests: XCTestCase {
         defer { XCUIDevice.shared.orientation = .portrait }
         for place in ["top", "left", "right"] {
             let app = open(["-toolbar.place", place])
+            XCTAssertGreaterThan(app.frame.width, app.frame.height, "the iPad is still upright")
             for name in everyButton {
                 XCTAssertTrue(app.buttons[name].isHittable, "\(name) can't be tapped at the \(place)")
             }
@@ -49,6 +50,7 @@ final class ToolbarTests: XCTestCase {
     func testEveryButtonCanBeReachedInANarrowWindow() {
         for place in ["top", "left", "right"] {
             let app = open(["-toolbar.place", place, "-toolbar.test-width", "320"])
+            checkTheAreaIsNarrow(in: app)
             reachEveryButton(in: app, place: place, "narrow, \(place)")
             checkNothingIsCovered(in: app, "narrow, \(place)")
             app.terminate()
@@ -59,6 +61,7 @@ final class ToolbarTests: XCTestCase {
     func testEveryButtonCanBeReachedWithTheLargestText() {
         for place in ["top", "left"] {
             let app = open(["-toolbar.place", place, "-toolbar.test-width", "320"] + largestText)
+            checkTheAreaIsNarrow(in: app)
             reachEveryButton(in: app, place: place, "largest text, \(place)")
             checkNothingIsCovered(in: app, "largest text, \(place)")
             app.terminate()
@@ -202,12 +205,11 @@ final class ToolbarTests: XCTestCase {
     }
 
     @MainActor
-    func testTheToolsInTheDark() {
-        XCUIDevice.shared.appearance = .dark
-        defer { XCUIDevice.shared.appearance = .light }
-        let app = open(["-toolbar.place", "top"])
+    func testTheToolsInTheDark() throws {
+        let app = open(["-toolbar.place", "top", "-toolbar.test-dark", "YES"])
         app.buttons["Pen"].tap()
         XCTAssertTrue(app.sliders["Thickness"].waitForExistence(timeout: 10))
+        XCTAssertLessThan(try brightness(atTheEdgeOf: app), 0.3, "the screen isn't dark")
         keepScreenshot(of: app, named: "pen menu, dark")
     }
 
@@ -272,8 +274,11 @@ final class ToolbarTests: XCTestCase {
         var left = everyButton
         for _ in 0..<8 {
             for button in left where app.buttons[button].exists && app.buttons[button].isHittable {
-                checkSize(of: app.buttons[button], "\(button), \(name)")
-                left.removeAll { $0 == button }
+                // A button at the edge can be cut off. It counts once all of it shows.
+                let size = app.buttons[button].frame.size
+                if size.width >= 43.9, size.height >= 43.9 {
+                    left.removeAll { $0 == button }
+                }
             }
             if left.isEmpty {
                 return
@@ -291,7 +296,30 @@ final class ToolbarTests: XCTestCase {
             row.coordinate(withNormalizedOffset: from).press(
                 forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: to))
         }
-        XCTFail("out of reach: \(left), \(name)")
+        XCTFail("out of reach, or too small: \(left), \(name)")
+    }
+
+    /// Without this, the tests of narrow windows would pass on a wide one.
+    @MainActor
+    private func checkTheAreaIsNarrow(in app: XCUIApplication) {
+        let tools = app.otherElements["tools"].frame
+        let page = app.descendants(matching: .any)["page"].frame
+        XCTAssertLessThan(tools.union(page).width, 321)
+    }
+
+    /// From 0, black, to 1, white, halfway down the left edge.
+    @MainActor
+    private func brightness(atTheEdgeOf app: XCUIApplication) throws -> Double {
+        let image = try XCTUnwrap(app.screenshot().image.cgImage)
+        let dot = try XCTUnwrap(image.cropping(to: CGRect(x: 2, y: image.height / 2, width: 1, height: 1)))
+        // No memory is given, so the drawing makes its own. Its row may be longer than one dot.
+        let drawing = try XCTUnwrap(
+            CGContext(
+                data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(),
+                bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        drawing.draw(dot, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let shade = try XCTUnwrap(drawing.data).load(as: UInt8.self)
+        return Double(shade) / 255
     }
 
     /// 44 points is the smallest size a finger can hit without care.
@@ -317,7 +345,8 @@ final class ToolbarTests: XCTestCase {
 
     @MainActor
     private func keepScreenshot(of app: XCUIApplication, named name: String) {
-        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        // The app's own picture is cut off while the iPad is sideways. The screen's isn't.
+        let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         screenshot.name = name
         screenshot.lifetime = .keepAlways
         add(screenshot)
