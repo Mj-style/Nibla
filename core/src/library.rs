@@ -11,7 +11,7 @@ use std::time::Duration;
 use uuid::Uuid;
 
 use crate::files::Files;
-use crate::store::{Edit, Store};
+use crate::store::{Edit, Store, check_setting};
 use crate::{Change, Error, Page, Result, page};
 
 /// How long to wait before trying again when the device can't save.
@@ -88,8 +88,9 @@ impl Queue {
         if let Some(i) = self.older_copy(&edit) {
             let older = &self.waiting[i];
             // Another thread may have swapped that edit since. But whatever took its place
-            // has its number and its fate, so the answer still holds.
-            if same_fate_as == Some(older.number) || edit.may_take_over(older) {
+            // has its number and its fate, so the answer still holds. If the answer was about
+            // an edit that is gone, this one waits, and may still merge after a failed save.
+            if same_fate_as == Some(older.number) {
                 self.waiting[i] = take_over(older, edit);
                 return;
             }
@@ -280,25 +281,16 @@ fn settings_match(older: &Edit, newer: &Edit) -> bool {
 /// it that decide whether the size and the paper go together, which is `page::check_fit`.
 /// Any other setting has no such parts.
 fn needs(field: &str, json: Option<&str>) -> Result<Vec<Option<String>>> {
-    if page::is_fixed(field) {
-        return Err(Error::Broken(format!("{field} can't be set")));
-    }
-    let Some(json) = json else {
-        if field == "size" || field == "paper" {
-            return Err(Error::Broken(format!("a page needs its {field}")));
-        }
+    let Some(json) = check_setting(field, json)? else {
         return Ok(vec![]);
     };
-    let json = page::checked(json)?;
     if field == "size" {
-        page::check_size(&json)?;
         if json == "null" {
             return Ok(vec![None]);
         }
         return Ok(vec![page::fields(&json)?.remove("width")]);
     }
     if field == "paper" {
-        page::check_paper(&json)?;
         let mut paper = page::fields(&json)?;
         let kind = paper.remove("kind");
         // Paper of a kind this version doesn't know may have any sort of margin.
@@ -1201,10 +1193,11 @@ mod tests {
                     continue;
                 }
                 let edit = Edit::new(rejected.page, rejected.changes.clone());
-                assert!(edit.replaces.is_some() && edit.is_sound(), "{rejected:?} was never reported");
+                let is_one_replace = matches!(edit.changes.as_slice(), [Change::Replace { .. }]);
+                assert!(is_one_replace && edit.is_sound(), "{rejected:?} was never reported");
                 let newer = expected[i + 1..].iter().any(|newer| {
                     newer.page == rejected.page
-                        && Edit::new(newer.page, newer.changes.clone()).replaces == edit.replaces
+                        && changes_the_same(&edit, &Edit::new(newer.page, newer.changes.clone()))
                         && queue.rejected.iter().any(|other| same(other, newer))
                 });
                 assert!(newer, "{rejected:?} was never reported");
@@ -1375,6 +1368,123 @@ mod tests {
         ] {
             assert!(!merges(&first, &second), "{first:?} then {second:?}");
         }
+    }
+
+    /// The queue and the store must agree on every setting. If the queue let in one that the
+    /// store refuses, it could take the place of a good one, and the good one would be lost.
+    #[test]
+    fn a_setting_the_store_refuses_never_takes_the_place_of_a_good_one() {
+        let file = |name: &str, page: &str| Some(format!(r#"{{"kind":"file","file":"{name}","page":{page}}}"#));
+        let text = |json: &str| Some(json.to_owned());
+        let print = "a".repeat(64);
+        let lined =
+            r##"{"kind":"plain","color":"#ffffffff","pattern":"lined","patternColor":"#0000ffff","spacing":9}"##;
+
+        let mut fine = vec![
+            ("size", text("null")),
+            ("size", text(" null ")),
+            ("size", text(r#"{"width":1,"height":1000000000}"#)),
+            ("size", text(r#"{ "width": 7, "height": 9, "newer": [1, "a b"] }"#)),
+            ("paper", text(PAPER)),
+            ("paper", text(lined)),
+            ("paper", Some(paper(1, Some(5)))),
+            ("paper", file(&print, "1")),
+            // Only a newer app knows these.
+            ("paper", text(r#"{"kind":"newer","margin":"wide"}"#)),
+            ("paper", text(r##"{"kind":"plain","color":"#ffffffff","pattern":"blank","newer":{"a":1}}"##)),
+            ("newer", text(r#"{"a":[1,2]}"#)),
+            ("newer", None),
+            ("bookmark", text("true")),
+            ("bookmark", None),
+        ];
+        let mut refused = vec![
+            ("size", None),
+            ("size", text("")),
+            ("size", text("{}")),
+            ("size", text("7")),
+            ("size", text("\u{a0}null")),
+            ("size", text("null null")),
+            ("size", text(r#"{"width":7}"#)),
+            ("size", text(r#"{"width":0,"height":9}"#)),
+            ("size", text(r#"{"width":-7,"height":9}"#)),
+            ("size", text(r#"{"width":7.5,"height":9}"#)),
+            ("size", text(r#"{"width":1000000001,"height":9}"#)),
+            ("size", text(r#"{"width":"7","height":9}"#)),
+            ("size", text(r#"{"width":7,"width":7,"height":9}"#)),
+            ("paper", None),
+            ("paper", text("null")),
+            ("paper", text("{}")),
+            ("paper", text(r#"{"kind":7}"#)),
+            ("paper", text(r##"{"kind":"plain","color":"white","pattern":"blank"}"##)),
+            ("paper", text(r##"{"kind":"plain","color":"#ffffffff","pattern":"newer"}"##)),
+            ("paper", text(r##"{"kind":"plain","color":"#ffffffff","pattern":"lined"}"##)),
+            ("paper", text(r##"{"kind":"plain","color":"#ffffffff","pattern":"blank","spacing":9}"##)),
+            ("paper", Some(paper(1, Some(0)))),
+            ("paper", file("../secret", "1")),
+            ("paper", file(&"A".repeat(64), "1")),
+            ("paper", file(&print, "0")),
+            ("newer", text("{")),
+            ("bookmark", text("")),
+        ];
+        for field in ["format", "version", "id", "created", "changed", "items", "lines", "hints"] {
+            refused.push((field, text("1")));
+            refused.push((field, None));
+        }
+        // A field whose name only looks like one of those is free to use.
+        fine.push(("Size", text("7")));
+
+        let (_folder, library, page) = library_with_page();
+        for (is_fine, settings) in [(true, fine), (false, refused)] {
+            for (field, json) in settings {
+                let setting = Change::Set { field: field.into(), json: json.clone() };
+                // Start from a page that any good setting fits.
+                let start = [set("size", r#"{"width":70,"height":90}"#), set("paper", PAPER)];
+                let edit = Edit::new(page, [start.as_slice(), std::slice::from_ref(&setting)].concat());
+                let stored = library.store().apply(std::iter::once(&edit)).unwrap().pop();
+                let checked = check_setting(field, json.as_deref());
+                assert_eq!(stored.is_none(), is_fine, "the store, for {setting:?}");
+                match (checked, stored) {
+                    (Ok(json), None) => {
+                        assert_eq!(library.page(page).unwrap().field(field), json.as_deref());
+                        // The queue knows it's fine too, so a newer copy takes the older one's place.
+                        let setting = std::slice::from_ref(&setting);
+                        assert!(merges(setting, setting), "{setting:?}");
+                    }
+                    (Err(why), Some((_, stored_why))) => {
+                        assert_eq!(why, stored_why, "{setting:?}");
+                        let good = match field {
+                            "size" => set("size", "null"),
+                            "paper" => set("paper", PAPER),
+                            _ => set(field, "1"),
+                        };
+                        assert!(!merges(std::slice::from_ref(&good), std::slice::from_ref(&setting)), "{setting:?}");
+                        assert!(!merges(std::slice::from_ref(&setting), &[good]), "{setting:?}");
+                    }
+                    (checked, stored) => panic!("{setting:?}: the check says {checked:?}, the store {stored:?}"),
+                }
+            }
+        }
+    }
+
+    /// Each of these two is fine alone. Only the page they end up on can tell.
+    #[test]
+    fn a_file_as_paper_never_takes_the_place_of_a_whiteboards_own_paper() {
+        let (_folder, library, page) = library_with_page();
+        let file = set("paper", format!(r#"{{"kind":"file","file":"{}","page":1}}"#, "a".repeat(64)));
+        let good = set("paper", paper(1, None));
+        library.shared.store().db.pragma_update(None, "max_page_count", 1).unwrap();
+        write_some(&library, page);
+        library.save().unwrap_err();
+        library.change(page, vec![good]);
+        library.change(page, vec![file.clone()]);
+        assert_eq!(library.shared.queue().waiting.len(), 3);
+
+        library.shared.store().db.pragma_update(None, "max_page_count", 1_000_000).unwrap();
+        library.save().unwrap();
+        let rejected = library.take_rejected();
+        assert_eq!(rejected.len(), 1);
+        assert_eq!(rejected[0].changes, [file]);
+        assert_eq!(library.page(page).unwrap().field("paper"), Some(paper(1, None).as_str()));
     }
 
     /// If a merged edit got a newer number, `save` would take the old one for saved.

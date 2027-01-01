@@ -66,7 +66,7 @@ An AI agent wrote these steps one by one, from general knowledge of how students
 - **`put_in`** is the number put in for a letter, as in f(8) after f(x). The second line has to start with `f(8)=` and can't hold the letter any more.
 - **Integrals** are only worked out by the rule `antiderivative`, which asks for the + C. So a definite integral can't be proven yet.
 
-The proof of these steps is made for the 500 right ones, not as a step checker. Some wrong lines that no step here comes near still pass:
+The proof of these steps is made for the 500 right ones, not as a step checker. Some wrong lines that no step here writes still pass:
 
 - Crossing out isn't checked. A term struck out with `\cancel` still counts, so a wrong crossing out passes if the value is the same.
 - `\int \frac{1}{x}\,dx`, then `=\ln x+C`, passes without the bars of `\ln|x|`.
@@ -74,14 +74,19 @@ The proof of these steps is made for the 500 right ones, not as a step checker. 
 - A derivative in another letter reads as 0, so `\frac{d}{dt}(x^{2})`, then `=0`, passes.
 - A line running along may have a wrong middle with a right end, such as `8\div2\cdot4`, then `=2\cdot4=8+8=16`.
 - Where the page gives `a=3`, the next line may still hold `a`, since it is read as 3.
+- An odd root sign with two lines above can lose an answer: after `u^{2}=4` and `u=\sqrt[3]{x}`, `x=8` passes, and -8 is lost. No step here solves with an odd root sign.
+- With a condition in `earlier` or a second line above, an equation may gain wrong answers. After `n(n+1)=56` with `n>0` in `earlier`, `(n-7)(n-4)=0` passes, and after `2x=6` and `x+1>0`, so does `(x-3)(x-5)=0`.
 
 Some right lines are refused, so write them another way or extend the proof:
 
 - With `put_in`: `f\left(3\right)=`, `\text{so }f(3)=` and functions other than f and g.
 - With `antiderivative`: `y=\int 2x\,dx`, then `y=x^{2}+C` (only `=x^{2}+C` passes), and integrals in t.
 - Under `same-value`: `x=2\pm\sqrt{9}`, then `=2\pm3` (the rule `follows` takes it, written with `x=`).
-- Solving with an odd root of a letter, such as `x^{\frac{1}{3}}=2`, then `x=8`. `\sqrt[3]{x}=2` passes.
-- A condition written as a second line above has to stay in the new line. One in `earlier` needn't.
+- With an odd root written as a power: `x^{\frac{1}{3}}=2`, then `x=8`, and even a rearrangement such as `y=2x^{\frac{1}{3}}+4`, then `y-4=2x^{\frac{1}{3}}`. `\sqrt[3]{x}=2`, then `x=8`, passes.
+- With some odd root signs: `\sqrt[3]{x}=y`, then `x=y^{3}`; `x^{3}=y`, then `x=\sqrt[3]{y}`; and `\sqrt[3]{x^{2}}=4`, then `x^{2}=64`. The message for the last one wrongly says that nothing makes the first line true.
+- Under `same-value`, carrying on from an approximately sign: `\frac{8}{3}\approx2.67`, then `=\frac{16}{6}`.
+- Inequalities with several letters: `x=3` and `y<2x`, then `y<6`.
+- A new inequality that leaves out a condition written as a second line above: after `2x<6` and `x>0`, `0<x<3` passes and `x<3` is refused. An equation may leave it out (after `x(x+1)=56` and `x>0`, `x=7` passes), and so may any line if the condition is in `earlier`.
 
 ## Problems
 
