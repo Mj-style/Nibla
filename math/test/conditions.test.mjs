@@ -422,12 +422,16 @@ const knownFalseAlarms = [
   // An inequality that was multiplied or divided by something below zero.
   ['3>x', '\\frac{x+1}{x-3}>2', 'x+1<2(x-3)'], ['x-3<0', '\\frac{x+1}{x-3}>2', 'x+1<2(x-3)'], ['(x<3)', '\\frac{x+1}{x-3}>2', 'x+1<2(x-3)'],
   ['x\\in(-\\infty,3)', '\\frac{x+1}{x-3}>2', 'x+1<2(x-3)'], ['\\text{Case 2: }x<3', '\\frac{x+1}{x-3}>2', 'x+1<2(x-3)'], ['0>x', 'x^{2}<3x', 'x>3'],
+  // An expression that is right only where the condition holds.
+  ['-5>x', '\\sqrt{(x+5)^{2}}', '=-(x+5)'],
   // A condition on x for x_1, and one that needs another letter.
   ['0<x', 'x_{1}^{2}=4', 'x_{1}=2'], ['0<x<y', 'x^{2}=4', 'x=2'], ['y>x,\\ y<0', 'x^{2}=4', 'x=-2'],
   // A value worked out elsewhere, written in another way than a=5, or in one line.
   ['2a=10\\Rightarrow a=5', 'a^{2}+2a', '=a^{2}+10'], [['20=4a', '5=a'], 'a^{2}+2a', '=a^{2}+10'],
   // Not every answer of the new line can be found, or the condition has no sign.
   ['0\\ne x', 'x^{6}-x^{2}-x=0', 'x^{5}-x-1=0'], ['x\\text{ is positive}', 'x^{2}=4', 'x=2'],
+  // A set without its letter.
+  ['\\mathbb{R}\\setminus\\{-2\\}', 'x^{2}=4', 'x=2'],
 ];
 for (const [condition, from, to] of knownFalseAlarms) {
   test(`known false alarm: ${condition}  |  ${from}  |  ${to}`, () => {
