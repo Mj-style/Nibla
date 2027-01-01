@@ -143,6 +143,8 @@ const conditions = [
   ['\\frac{(a^{2}+b^{2}+1)x^{2}+1}{x-1}=0', null, []],
   ['\\frac{(a^{2}-a+1)(x^{2}+1)}{x-a}=0', null, []],
   ['\\frac{(a^{2}+1)(a-3)(x^{2}+1)}{x-2}=0', null, ['a-3\\ne0']],
+  ['\\frac{((a-b)^{2}+1)(x^{2}+1)}{x-a}=0', null, []],
+  ['\\frac{x-a}{(bx+2)^{2}+1}=0', 'x=a', []],
   // With a at least 0, a+1 and a+b^2+1 can't be 0.
   ['\\frac{x^{2}-a}{x^{2}+1}=0', 'x=\\sqrt{a}\\lor x=-\\sqrt{a}', ['a\\ge0']],
   ['\\frac{x^{2}-a}{x^{2}+b^{2}+1}=0', 'x=\\sqrt{a}\\lor x=-\\sqrt{a}', ['a\\ge0']],
@@ -161,6 +163,19 @@ const conditions = [
   ['\\frac{1}{k^{2}+1}\\cdot\\frac{x}{x}=\\frac{1}{k^{2}+1}', null, ['x\\ne0']],
   // Each condition once, also when two places ask for it.
   ['\\frac{1}{k}\\cdot\\frac{x-2}{k(k-1)x}=0', 'x=2', ['k\\ne0', 'k-1\\ne0']],
+  // a^2+b^2-4a-6b+13 is 0 only with a = 2 and b = 3.
+  ['\\frac{1}{(a-2)^{2}+(b-3)^{2}}\\cdot\\frac{x-2}{x-1}=0', 'x=2', ['a^{2}+b^{2}-4a-6b+13\\ne0']],
+  // The values where these are 0 can't be written exactly, but there the answer surely makes the bottom 0.
+  ['\\frac{bx+3}{x(x^{2}-2x+b)}=0', 'x=-\\frac{3}{b}', ['b^{3}+6b+9\\ne0', 'b\\ne0']],
+  ['\\frac{1}{a^{3}-a-1}\\cdot\\frac{x-2}{x-1}=0', 'x=2', ['a^{3}-a-1\\ne0']],
+  // a^2+b^2 is 0 only where a is, and a can't be 0 already.
+  ['\\frac{ax+b}{x^{2}+1}=0', 'x=-\\frac{b}{a}', ['a\\ne0']],
+  ['\\frac{x-2}{a(a^{2}+b^{2})x}=0', 'x=2', ['a\\ne0']],
+  ['\\frac{1}{a(a^{2}+b^{2})}\\cdot\\frac{x}{x}=\\frac{1}{a(a^{2}+b^{2})}', null, ['a\\ne0', 'x\\ne0']],
+  // a(a^2+2sqrt(2)) next to a root, where only a can be 0.
+  ['\\frac{\\sqrt{2}x+a}{x^{3}-a}=0', 'x=-\\frac{\\sqrt{2}a}{2}', ['a\\ne0']],
+  // Here a and b can't be 0, so it has to try numbers below 1 to make a^2+b^2 exactly 1.
+  ['\\frac{(a^{2}+b^{2}-1)(ax+b)}{x}=0', 'x=-\\frac{b}{a}', ['a^{2}+b^{2}-1\\ne0', 'b\\ne0', 'a\\ne0']],
   // Several factors, each of them needed by itself.
   ['\\frac{(a^{2}-b^{2})(x^{2}+1)}{x-1}=0', null, ['a^{2}-b^{2}\\ne0']],
   ['\\frac{(a-1)(a+b)(x^{2}+1)}{x-1}=0', null, ['a^{2}+ab-a-b\\ne0']],
@@ -179,12 +194,14 @@ for (const [latex, answer, assuming] of conditions) {
   });
 }
 test('refuses when it cannot tell whether a condition is needed', () => {
+  // a^3-a-1 is 0 for one real a, which can't be written exactly.
+  assert.equal(solve('\\frac{x^{2}+(a^{3}-a-1)^{2}}{x-1}=0').problem, 'unsupported');
   // With a = 1 and c = 1 both are 0 for the same complex x, but for no real one.
   assert.equal(solve('\\frac{x^{3}-c}{x^{2}+ax+1}=0').problem, 'unsupported');
   // x^2+a^2 = 0 needs a to be 0, but then x is 0 as well, which isn't allowed.
   assert.equal(solve('\\frac{x^{2}+a^{2}}{x}=0').problem, 'unsupported');
-  // a^2-2ab+b^2+1 is never 0, but it can't see that.
-  assert.equal(solve('\\frac{((a-b)^{2}+1)(x^{2}+1)}{x-a}=0').problem, 'unsupported');
+  // a^4+b^4-2a^2b+2 is never 0, but it can't see that.
+  assert.equal(solve('\\frac{(a^{4}+b^{4}-2a^{2}b+2)(x^{2}+1)}{x-a}=0').problem, 'unsupported');
   // Dividing out a factor with a root can leave ab+sqrt(2) in front, and that must not become a condition.
   assert.equal(solve('\\frac{(\\sqrt{2}x+a)(x-1)}{(\\sqrt{2}x+a)^{2}(bx-1)}=0').problem, 'unsupported');
 });
@@ -215,6 +232,12 @@ test('refuses a condition that is never needed', () => {
   }
 });
 
+test('does not stop at numbers that make a whole condition 0', () => {
+  // With b = 0, b(a+sqrt(2)) is 0 for every a. This once crashed.
+  assert.deepEqual(solve('\\frac{x-b}{(a+\\sqrt{2})x}=0').assuming, ['a+\\sqrt{2}\\ne0', 'b\\ne0']);
+  assert.equal(solve('\\frac{x^{2}-a^{2}}{(a+\\sqrt{2})(x-1)(x^{2}+b)}=0').problem, 'unsupported');
+});
+
 test('refuses a product of conditions when one of them may be needless', () => {
   const refused = [
     // With a and b both 0 the bottom is 0 for every x, so only a+b-1 matters.
@@ -223,10 +246,9 @@ test('refuses a product of conditions when one of them may be needless', () => {
     // The same with a = 2 and b = 3, next to a factor with another letter.
     '\\frac{c((a-2)^{2}+(b-3)^{2})(x^{2}+1)}{(a-2)x+b-3}=0',
     '\\frac{x(x^{2}+c^{2}((a-2)^{2}+(b-3)^{2})^{2})}{x-c}=0',
-    // a^2+b^2 is 0 only where a is, and a can't be 0 already.
-    '\\frac{x-2}{a(a^{2}+b^{2})x}=0',
-    '\\frac{1}{a}\\cdot\\frac{1}{a^{2}+b^{2}}\\cdot\\frac{x-2}{x}=0',
-    '\\frac{1}{a(a^{2}+b^{2})}\\cdot\\frac{x}{x}=\\frac{1}{a(a^{2}+b^{2})}',
+    // (a-1)^2+(b-1)^2 is 0 only where a-1 is, and a-1 can't be 0 already.
+    '\\frac{1}{a-1}\\cdot\\frac{1}{(a-1)^{2}+(b-1)^{2}}\\cdot\\frac{x-2}{x}=0',
+    '\\frac{1}{a-1}\\cdot\\frac{1}{(a-1)^{2}+(b-1)^{2}}\\cdot\\frac{x}{x}=\\frac{1}{(a-1)((a-1)^{2}+(b-1)^{2})}',
   ];
   for (const latex of refused) {
     assert.equal(solve(latex).problem, 'unsupported', latex);

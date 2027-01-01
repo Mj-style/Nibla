@@ -130,8 +130,16 @@ An unknown under a division is multiplied out first: 1/(x-1)=x becomes x²-x-1=0
 
 - A solution that makes something that was divided by zero is left out. So x²/x=0 has no solution.
 - With other letters, `assuming` says what keeps the solutions allowed. (x-2)/(ax-1)²=0 gives `x=2` with `2a-1\ne0`. Only real solutions count for that.
-- A condition on another letter is only given if the answer would be wrong without it. Nibla shows that with algebra, or by putting in numbers that break the condition. If it can't, the equation is `unsupported`. So (x²+a²+b²)/(x-1)=0 has no solution with `a^{2}+b^{2}\ne0`, but (x²+a²+b²)/(x-a)=0 is refused: with a=b=0 it has no solution either. A condition that leaves nothing out can still be there. It is always true, such as `a^{2}+1\ne0`, or another condition already covers it.
-- When x cancels, as in x/x=1, the outcome is `infinite`, and `assuming` says which x are not allowed.
+- A condition that something isn't 0 is taken apart into factors, and each factor has to be needed: somewhere only that factor is 0, and there the answer is wrong. Nibla shows that with algebra, or by putting in numbers. If it can't, the equation is `unsupported`. So (x²+a²+b²)/(x-1)=0 has no solution with `a^{2}+b^{2}\ne0`, but (x²+a²+b²)/(x-a)=0 is refused: with a=b=0 it has no solution either.
+- A factor is left out if it can be shown that it is never 0, such as a²+1, or that the answer stays right where it is 0. 1/k·1/(x-1)=0 has no solution for any k, so k isn't mentioned.
+- When x cancels, as in x/x=1, the outcome is `infinite`, and `assuming` also says which x are not allowed.
+
+What it refuses although there is an answer, or says too much about:
+
+- Some conditions that are needed, because it can't show it. It doesn't find every factor, so it refuses (a²+b²)(a+b-1)(x²+1)/(x-2)=0. Numbers that make a condition 0 often have to be exact, so it refuses (x²+(a³-a-1)²)/(x-1)=0.
+- A condition that another one already covers. It sees that a²+b² can't be 0 when a isn't, and leaves it out. But it refuses (a-1)²+(b-1)² next to a-1.
+- Equations without the unknown under a division don't get this check. (x²+1)/k=0 and k²x²+1=0 still ask for `k\ne0`, which changes nothing.
+- Next to a root such as √2, the same condition can be there twice in two forms.
 
 Not there yet: an unknown under a division in a system or in the inverse of a matrix with roots, an unknown in a root, letters in a cubic that isn't one of the easy kinds, other irrational coefficients in cubics, and polynomials of degree above 10 that need splitting.
 

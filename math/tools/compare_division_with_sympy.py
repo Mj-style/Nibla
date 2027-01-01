@@ -224,7 +224,7 @@ def with_right(left, right):
 def real_solutions(work, kind, a, b):
     """The real solutions as decimals, or None if every allowed x is one."""
     made, x = PLAIN
-    if kind == "roots":
+    if kind == "roots" or not (a.is_rational and b.is_rational):
         made, x = WITH_ROOT
     at = {"field": made, "x": x, "a": made.from_expr(a), "b": made.from_expr(b)}
     divided = []
@@ -321,9 +321,16 @@ def where_zero(expression, values):
             if left.free_symbols != {letter}:
                 continue
             polynomial = sp.Poly(left, letter)
-            if not (polynomial.domain.is_ZZ or polynomial.domain.is_QQ):
+            if polynomial.domain.is_ZZ or polynomial.domain.is_QQ:
+                roots = sp.roots(polynomial, filter="Q")
+            elif polynomial.degree() == 1:
+                # Next to sqrt(2), the number can have sqrt(2) in it too.
+                roots = [sp.radsimp(-polynomial.coeff_monomial(1) / polynomial.LC())]
+            else:
                 continue
-            for root in sp.roots(polynomial, filter="Q"):
+            for root in roots:
+                if not root.atoms(sp.Pow) <= {sp.sqrt(2)}:
+                    continue
                 place = (root, value)
                 if letter == B:
                     place = (value, root)
@@ -344,8 +351,12 @@ def factors_of(conditions):
     factors = set()
     for expression, sign in conditions:
         if sign == r"\ne" and X not in expression.free_symbols:
-            for piece, _ in sp.factor_list(expression)[1]:
-                factors.add(piece)
+            numbers = {}
+            if expression.has(sp.sqrt(2)):
+                numbers["extension"] = sp.sqrt(2)
+            for piece, _ in sp.factor_list(expression, A, B, **numbers)[1]:
+                # 3a+sqrt(2) and 3sqrt(2)a+2 are the same factor.
+                factors.add(sp.Poly(piece, A, B, **numbers).monic().as_expr())
     return sorted(factors, key=str)
 
 

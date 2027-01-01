@@ -341,7 +341,7 @@ function solveDivided(value, unknown, wanted, assumptions, givesUnknown) {
   const none = { outcome: 'none', latex: null, decimal: null, free: [], unknowns: wanted };
   // It is 0 wherever it has a value at all, so only what was divided by is left out.
   if (v.isZero(value)) {
-    keepNeeded(assumptions, divided, { solutions: null, divided, top: [], bottoms: [] });
+    keepNeeded(assumptions, divided, { solutions: null, divided, top: [], bottoms: [], apart: [] });
     forbidden.forEach((part) => assumptions.parts.push(part));
     return { ...none, outcome: 'infinite', free: [unknown], assuming: assumptions.latex() };
   }
@@ -361,7 +361,7 @@ function solveDivided(value, unknown, wanted, assumptions, givesUnknown) {
     // The unknown is gone. What is left says 0 = something.
     throw new Problem('depends', 'only has a solution for some values of the other letters');
   }
-  keepNeeded(assumptions, conditions, { solutions, divided, top: left.top, bottoms: left.bottoms });
+  keepNeeded(assumptions, conditions, { solutions, divided, top: left.top, bottoms: left.bottoms, apart: left.apart });
   if (left.degree > 0) {
     return presentSolutions(solutions, unknown, assumptions);
   }
