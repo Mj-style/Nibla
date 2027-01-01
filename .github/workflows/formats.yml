@@ -2,14 +2,16 @@ name: Formats
 on:
   push:
     branches: [main]
-    paths: [formats/**, .github/workflows/formats.yml]
+    paths: [formats/**, .github/workflows/**, scripts/workflows.test.mjs]
   pull_request:
-    paths: [formats/**, .github/workflows/formats.yml]
+    paths: [formats/**, .github/workflows/**, scripts/workflows.test.mjs]
 permissions:
   contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
+    # It takes less than 1 minute. This stops work that never ends.
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: formats
@@ -20,3 +22,6 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: npm test
+      # Every job in every workflow needs a time limit, so any change to one runs this.
+      - run: node --test scripts/workflows.test.mjs
+        working-directory: .
