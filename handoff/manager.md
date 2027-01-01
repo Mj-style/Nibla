@@ -1,6 +1,6 @@
-# Manager handoff
+# What is approved
 
-**Written:** 2026-12-30.
+**Written:** 2026-12-30. **Changed:** 2027-01-01. There is no manager any more: six teams (Design, iPad app, Notes core, Math, Handwriting, Quality) each repeat the same loop, and scripts hand out tasks and allow one merge at a time.
 
 **Works:** the formats, notes core with PDF and image storage, calculator with calculus, typed step checker, first handwriting reader, test sets and agent skills are on `main`. Most have a handoff file here that says what they can and can't do. Nothing has run on a real iPad yet.
 
