@@ -224,8 +224,12 @@ fn a_flipped_bit_in_a_pages_row_hides_nothing() {
     let setup = Setup::new();
     let block = setup.block("page");
     let id = setup.before.week_1[1].id;
-    for at in record_of(&setup.bytes, block, SECOND_PAGE) {
-        for bit in 0..8 {
+    let record = record_of(&setup.bytes, block, SECOND_PAGE);
+    // The page's own fields are long and come last. Listing doesn't read them, so a few bits do.
+    let fields = record.start + setup.bytes[record.clone()].iter().position(|byte| *byte == b'{').unwrap();
+    for at in record {
+        let bits = if at < fields { 0..8 } else { at % 8..at % 8 + 1 };
+        for bit in bits {
             let name = format!("byte {at}, bit {bit}");
             let mut bytes = setup.bytes.clone();
             bytes[at] ^= 1 << bit;
@@ -247,7 +251,6 @@ fn a_flipped_bit_in_a_pages_row_hides_nothing() {
 /// This includes the bytes that say where the rows are, so more than one row can be lost at once.
 #[test]
 fn a_flipped_bit_anywhere_in_a_table_or_index_hides_no_notebook_or_page() {
-    let setup = Setup::new();
     let names = [
         "shelf",
         "sqlite_autoindex_shelf_1",
@@ -257,40 +260,48 @@ fn a_flipped_bit_anywhere_in_a_table_or_index_hides_no_notebook_or_page() {
         "sqlite_autoindex_page_2",
         "page_changed",
     ];
-    for name in names {
-        let block = setup.block(name);
-        let cells = usize::from(setup.bytes[block + 3]) << 8 | usize::from(setup.bytes[block + 4]);
-        let content = usize::from(setup.bytes[block + 5]) << 8 | usize::from(setup.bytes[block + 6]);
-        let spots = (block..block + 8 + 2 * cells).chain(block + content..block + BLOCK);
-        for at in spots {
-            // One bit for each byte, a different one each time, keeps this test quick.
-            let mut bytes = setup.bytes.clone();
-            bytes[at] ^= 1 << (at % 8);
-            setup.put(&bytes);
-            let name = format!("{name}, byte {}", at - block);
-            let after = setup.lists(&name);
-            let has_shelf = |list: &[Listing], id| list.iter().any(|listing| listing.id == id);
-            let has_page = |list: &[PageListing], id| list.iter().any(|page| page.id == id);
-            for old in &setup.before.home {
-                let is_there = has_shelf(&after.home, old.id) || after.home.iter().any(|new| new.damage.is_some());
-                assert!(is_there, "{name}: {} vanished", old.name);
-            }
-            for old in &setup.before.math {
-                let is_there = has_shelf(&after.math, old.id) || after.math.iter().any(|new| new.damage.is_some());
-                assert!(is_there, "{name}: {} vanished", old.name);
-            }
-            assert!(after.home.len() >= 3 && after.math.len() >= 2, "{name}: {after:?}");
-            let lists = [
-                (&setup.before.week_1, &after.week_1),
-                (&setup.before.week_2, &after.week_2),
-                (&setup.before.diary, &after.diary),
-            ];
-            for (old, new) in lists {
-                assert!(new.len() >= old.len(), "{name}: {new:?}");
-                for page in old {
-                    let is_there = has_page(new, page.id) || new.iter().any(|page| page.damage.is_some());
-                    assert!(is_there, "{name}: a page vanished");
-                }
+    // Side by side, because there are thousands of bytes to try.
+    std::thread::scope(|scope| {
+        for name in names {
+            scope.spawn(move || flip_everywhere_in(name));
+        }
+    });
+}
+
+fn flip_everywhere_in(name: &str) {
+    let setup = Setup::new();
+    let block = setup.block(name);
+    let cells = usize::from(setup.bytes[block + 3]) << 8 | usize::from(setup.bytes[block + 4]);
+    let content = usize::from(setup.bytes[block + 5]) << 8 | usize::from(setup.bytes[block + 6]);
+    let spots = (block..block + 8 + 2 * cells).chain(block + content..block + BLOCK);
+    for at in spots {
+        // One bit for each byte, a different one each time, keeps this test quick.
+        let mut bytes = setup.bytes.clone();
+        bytes[at] ^= 1 << (at % 8);
+        setup.put(&bytes);
+        let name = format!("{name}, byte {}", at - block);
+        let after = setup.lists(&name);
+        let has_shelf = |list: &[Listing], id| list.iter().any(|listing| listing.id == id);
+        let has_page = |list: &[PageListing], id| list.iter().any(|page| page.id == id);
+        for old in &setup.before.home {
+            let is_there = has_shelf(&after.home, old.id) || after.home.iter().any(|new| new.damage.is_some());
+            assert!(is_there, "{name}: {} vanished", old.name);
+        }
+        for old in &setup.before.math {
+            let is_there = has_shelf(&after.math, old.id) || after.math.iter().any(|new| new.damage.is_some());
+            assert!(is_there, "{name}: {} vanished", old.name);
+        }
+        assert!(after.home.len() >= 3 && after.math.len() >= 2, "{name}: {after:?}");
+        let lists = [
+            (&setup.before.week_1, &after.week_1),
+            (&setup.before.week_2, &after.week_2),
+            (&setup.before.diary, &after.diary),
+        ];
+        for (old, new) in lists {
+            assert!(new.len() >= old.len(), "{name}: {new:?}");
+            for page in old {
+                let is_there = has_page(new, page.id) || new.iter().any(|page| page.damage.is_some());
+                assert!(is_there, "{name}: a page vanished");
             }
         }
     }
@@ -495,4 +506,55 @@ fn damage_elsewhere_does_not_change_what_is_refused() {
     assert_eq!(library.contents(Some(setup.week_1)), Err(Error::WrongKind(setup.week_1)));
     assert_eq!(library.pages(setup.math), Err(Error::WrongKind(setup.math)));
     assert_eq!(library.contents(Some(setup.math)), Err(Error::Deleted(setup.math)));
+}
+
+#[test]
+fn folders_inside_each_other_are_listed_on_the_home_page() {
+    let setup = Setup::new();
+    without_type_checks(
+        setup.folder.path(),
+        "UPDATE shelf SET parent = 2 WHERE num = 1; UPDATE shelf SET parent = 1 WHERE num = 2",
+    );
+    let library = setup.library();
+    let home = library.contents(None).unwrap();
+    let mut names = vec![];
+    for listing in &home {
+        names.push((listing.name.as_str(), listing.damage.is_some()));
+    }
+    assert_eq!(names, [("Diary", false), ("Empty", true), ("Math", true)]);
+    let math = library.contents(Some(setup.math)).unwrap();
+    // What is in them is still there, and isn't damaged itself.
+    assert_eq!(math[1..], setup.before.math[..]);
+    assert_eq!(math[0].name, "Empty");
+}
+
+#[test]
+fn listing_a_damaged_library_writes_nothing() {
+    let setup = Setup::new();
+    let sql = "UPDATE shelf SET id = x'00', parent = 99 WHERE num = 3; UPDATE page SET id = x'00', changed = x'00' WHERE num = 2";
+    without_type_checks(setup.folder.path(), sql);
+    let library = setup.library();
+    let changes = setup.db();
+    let version = |db: &Connection| db.pragma_query_value(None, "data_version", |row| row.get::<_, i64>(0)).unwrap();
+    let before = version(&changes);
+    let file = || {
+        let mut all = vec![];
+        for name in ["library.sqlite", "library.sqlite-wal"] {
+            all.push(std::fs::read(setup.folder.path().join(name)).unwrap());
+        }
+        all
+    };
+    let bytes = file();
+    for listing in library.contents(None).unwrap() {
+        library.listing(listing.id).unwrap();
+        if listing.kind == Kind::Notebook {
+            library.pages(listing.id).unwrap();
+            library.deleted_pages(listing.id).unwrap();
+        } else {
+            library.contents(Some(listing.id)).unwrap();
+        }
+    }
+    library.deleted().unwrap();
+    assert_eq!(version(&changes), before);
+    assert!(file() == bytes, "the files changed");
 }

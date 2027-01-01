@@ -729,12 +729,14 @@ impl Copies {
         for index in &self.indexes {
             for line in index {
                 if !counts.contains_key(&line.num) {
-                    counts.insert(line.num, 0);
                     lost.push(line.num);
                 }
             }
         }
+        lost.sort_unstable();
+        lost.dedup();
         for &num in &lost {
+            counts.insert(num, 0);
             if let Some(cells) = read_one(db, table, columns, "num", num)? {
                 counts.insert(num, 1);
                 self.rows.push(Stored { num, own_num: num, cells: Some(cells) });
@@ -901,6 +903,9 @@ impl<'a> Shelves<'a> {
     fn check_places(&mut self) {
         let mut wrong = vec![];
         for (i, shelf) in self.all.iter().enumerate() {
+            if shelf.places == [None] {
+                continue;
+            }
             let mut places = shelf.places.clone();
             places.retain(|place| match place {
                 Some(num) => *num != shelf.num && self.get(*num).is_some_and(|folder| folder.kind == Kind::Folder),
@@ -922,6 +927,10 @@ impl<'a> Shelves<'a> {
         let mut fine: HashSet<i64> = HashSet::new();
         let mut looping = vec![];
         for (i, shelf) in self.all.iter().enumerate() {
+            // Only a folder can hold something, so only a folder can be inside itself.
+            if shelf.kind != Kind::Folder {
+                continue;
+            }
             let mut seen = HashSet::new();
             let mut next = vec![shelf.num];
             let mut is_fine = false;
@@ -1071,15 +1080,16 @@ fn read_shelves(db: &Connection) -> Result<Vec<Shelf>> {
     for row in &copies.rows {
         let [one, other] = ids_of(row);
         if let Some(id) = one {
-            claims.entry(id).or_default().0 += 1;
-        }
-        if let Some(id) = other {
             let claim = claims.entry(id).or_default();
+            claim.0 += 1;
             if one == other {
                 claim.1 += 1;
-            } else {
-                claim.0 += 1;
             }
+        }
+        if let Some(id) = other
+            && one != other
+        {
+            claims.entry(id).or_default().0 += 1;
         }
         let [one, other] = places_of(row);
         if let Some(Some(num)) = one.or(other)
