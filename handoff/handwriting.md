@@ -12,7 +12,7 @@
 - **Fractions inside fractions are mostly read wrong.** We stacked single letters and digits from the test handwriting. A plain fraction came out right about 86 times in 100, but one inside another only 20 to 26 times. The original has the same weakness, and sometimes lost half the line without a sign. Ours now keeps every symbol, but often in the wrong place. The checker must not trust these lines yet.
 - A reading can leave out strokes. If any stroke of a line is in no symbol, treat the line as `unsure`.
 - When a line is read again, nothing yet keeps the symbols the writer has `settled`, as the shared formats ask. That belongs to whoever saves the new reading.
-- It has never run on an iPad. The iPad library builds, and that is all we know.
+- It has never run on an iPad. It is in the app's library as `LineReader`, and reads a made-up line on a simulated one, but no screen uses it and the app doesn't contain the weights yet.
 - MathNote confuses twins: `\times` and `x`, `0` and `o`, `S` and `s`, `C` and `c`. It always picks the common one. The size and place of a symbol, or the rest of the line, would have to decide.
 - Made-up strokes with sharp corners, such as a plain 7, are often misread, by the original as well. The author wrote all of the handwriting it was trained on, so it may do worse on everyone else's.
 - About 80 of the 285 readings are not math that Compute Engine accepts. Many test expressions are random symbols, so we can't tell yet how often this happens in real notes.
