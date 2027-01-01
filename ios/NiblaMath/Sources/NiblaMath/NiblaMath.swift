@@ -4,6 +4,9 @@ import Foundation
 ///
 /// Steps, pages and answers are JSON texts in the shared format, as math/README.md describes.
 /// Each method throws a `MathError`, or a `CancellationError` if the task that asked was cancelled.
+///
+/// When the math turns off, every question that waits fails with `turnedOff` and is forgotten. The
+/// app must ask those again later, or their lines get no mark.
 public struct StepChecker: Sendable {
     let engine: MathEngine
 
@@ -30,8 +33,8 @@ public struct StepChecker: Sendable {
         await engine.prepare()
     }
 
-    /// Forgets the loaded math if it isn't busy. Call this when iPadOS warns about memory.
-    /// The next question loads it again.
+    /// Forgets the loaded math, at once or, if it is busy, after the question it is working on.
+    /// Call this when iPadOS warns about memory. The next question loads it again.
     public func releaseMemory() async {
         await engine.releaseMemory()
     }
@@ -41,6 +44,9 @@ public struct StepChecker: Sendable {
 ///
 /// It is apart from the checker, so a long calculation never holds up a mark.
 /// `answer` throws a `MathError`, or a `CancellationError` if the task that asked was cancelled.
+///
+/// When the math turns off, every question that waits fails with `turnedOff` and is forgotten, so
+/// the app must ask again.
 public struct Calculator: Sendable {
     let engine: MathEngine
 
@@ -58,8 +64,8 @@ public struct Calculator: Sendable {
         await engine.prepare()
     }
 
-    /// Forgets the loaded math if it isn't busy. Call this when iPadOS warns about memory.
-    /// The next question loads it again.
+    /// Forgets the loaded math, at once or, if it is busy, after the question it is working on.
+    /// Call this when iPadOS warns about memory. The next question loads it again.
     public func releaseMemory() async {
         await engine.releaseMemory()
     }

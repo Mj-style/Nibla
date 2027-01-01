@@ -7,14 +7,14 @@ import Foundation
 /// `tookTooLong`, and a new thread with a new context answers the next question. The old thread
 /// keeps running, and keeps one processor core and its memory, until its script returns or the app
 /// closes. Its answer is thrown away. So that this can't add up, the engine turns itself off while
-/// `mostStuck` threads are stuck.
+/// `mostStuck` of its threads are stuck. Each engine has its own count, so the checker and the
+/// calculator together can keep four processor cores busy.
 actor MathEngine {
     private struct Call {
         let id: UUID
         let words: [String]
         /// Nil once the caller has been told something.
         var caller: CheckedContinuation<String, any Error>?
-        var isSecondTry = false
     }
 
     /// What the thread is doing now.
@@ -37,10 +37,13 @@ actor MathEngine {
     private var lastWorkID = 0
     private var lastThreadID = 0
     private var waiting: [Call] = []
+    /// Whether memory ran low while the thread was busy, so the context goes when it is done.
+    private var forgetWhenDone = false
     /// How many threads were given up on and haven't ended.
     private var stuck = 0
 
-    /// The math stops itself after 5 seconds and then says why, so the time limit is a little longer.
+    /// Calculus stops itself after 5 seconds and then says why, so the time limit is a little longer.
+    /// Nothing else stops itself: the step checker and algebra count steps and not time.
     /// It counts from when a question starts to run, not while it waits for others or for loading.
     /// `now` is only there for the tests.
     init(
@@ -74,10 +77,12 @@ actor MathEngine {
         }
     }
 
-    /// Forgets the context, unless it is busy. The next question makes a new one.
+    /// Forgets the context, or does so when it is done if it is busy. The next question makes a new one.
     func releaseMemory() {
         if work == nil {
             thread = nil
+        } else {
+            forgetWhenDone = true
         }
     }
 
@@ -149,18 +154,22 @@ actor MathEngine {
         case .answered(let text):
             finish(done, with: text)
         }
+        // Loading isn't a call. If questions wait for it, the first of them is answered before the
+        // context goes, or it would only load again.
+        if forgetWhenDone && (done.call != nil || waiting.isEmpty) {
+            forgetWhenDone = false
+            thread = nil
+        }
         startNext()
     }
 
     private func finish(_ done: Work, with text: String) {
-        guard var call = done.call, let caller = call.caller else {
+        guard let call = done.call, let caller = call.caller else {
             return
         }
-        if done.wasPaused && !call.isSecondTry {
+        if done.wasPaused {
             // The math has a clock of its own, which went on during the pause. So this answer may
-            // only say that time ran out. The same question always has the same answer, so asking
-            // twice is safe.
-            call.isSecondTry = true
+            // only say that time ran out. Asking again is safe, and each new try needs a new pause.
             waiting.insert(call, at: 0)
             return
         }
@@ -224,14 +233,19 @@ actor MathEngine {
         stuck += 1
         thread = nil
         work = nil
+        let isShortOfMemory = forgetWhenDone
+        forgetWhenDone = false
         guard let call = late.call else {
             // It never loaded, and would do the same again.
             failAllWaiting(.tookTooLong)
             return
         }
         call.caller?.resume(throwing: MathError.tookTooLong)
-        // Load the script again now, so that the next question doesn't have to wait for it.
-        prepare()
+        // Load the script again now, so that the next question doesn't have to wait for it. Not when
+        // memory is low: then the next question loads it.
+        if !isShortOfMemory {
+            prepare()
+        }
         startNext()
     }
 }

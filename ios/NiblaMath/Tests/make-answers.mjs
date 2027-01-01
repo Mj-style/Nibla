@@ -52,6 +52,24 @@ for (const file of readdirSync(new URL('steps/', testsets))) {
   }
 }
 
+// The two steps that may take longest. An iPad runs without the fast compiler, and a step that
+// passes the time limit gets no mark, so the Swift tests time these two by themselves.
+const slow = [];
+for (const { id, step } of recordsIn('steps/algebra-equations.jsonl')) {
+  if (id === 'algebra-equations-s259') {
+    slow.push({ id, question: JSON.stringify(step), answer: JSON.stringify(check(step, options)) });
+  }
+}
+if (slow.length !== 1) {
+  throw new Error('algebra-equations-s259 is gone');
+}
+// A longer one, from energy with a spring. The spring's term changed sides and kept its sign.
+const energy = {
+  from: [{ line: 'a', latex: '\\frac{1}{2}mu^{2}+mgh=\\frac{1}{2}mv^{2}+\\frac{1}{2}kx^{2}' }],
+  to: { line: 'b', latex: '\\frac{1}{2}mu^{2}+mgh+\\frac{1}{2}kx^{2}=\\frac{1}{2}mv^{2}' },
+};
+slow.push({ id: 'energy-with-a-spring', question: JSON.stringify(energy), answer: JSON.stringify(check(energy, options)) });
+
 const start = { id: 'a', source: 'typed', follows: [], reading: { latex: '2(x-3)=10' } };
 const wrong = { id: 'b', source: 'typed', follows: [{ line: 'a' }], reading: { latex: '2x+6=10' } };
 const page = { lines: [start, wrong] };
@@ -61,7 +79,7 @@ for (const { id } of page.lines) {
 }
 
 mkdirSync(output, { recursive: true });
-for (const [name, answers] of Object.entries({ problems, steps, lines })) {
+for (const [name, answers] of Object.entries({ problems, steps, lines, slow })) {
   if (answers.length === 0) {
     throw new Error(`there are no ${name}`);
   }
