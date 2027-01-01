@@ -1019,7 +1019,7 @@ fn read_shelves(db: &Connection) -> Result<Vec<Shelf>> {
 
     // How many shelves have an id in any copy, and in both.
     let mut claims: HashMap<Uuid, (usize, usize)> = HashMap::new();
-    // What both copies say holds something.
+    // What holds something, unless the two copies name different folders.
     let mut holders = HashSet::new();
     for row in &copies.rows {
         let [one, other] = ids_of(row);
@@ -1035,8 +1035,8 @@ fn read_shelves(db: &Connection) -> Result<Vec<Shelf>> {
             }
         }
         let [one, other] = places_of(row);
-        if let Some(Some(num)) = one
-            && one == other
+        if let Some(Some(num)) = one.or(other)
+            && (one == other || one.is_none() || other.is_none())
         {
             holders.insert(num);
         }
