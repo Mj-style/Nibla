@@ -98,31 +98,14 @@ pub(crate) struct Edit {
     pub number: u64,
     pub page: Uuid,
     pub changes: Vec<Change>,
-    /// Set if this edit does nothing but replace one entry.
-    pub replaces: Option<Replaced>,
     /// The answer of `is_sound`, once someone has asked.
     sound: OnceLock<bool>,
-}
-
-/// Which entry an edit replaces. If two of these are equal and both entries are sound,
-/// the database accepts both edits or rejects both, as long as nothing comes in between.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Replaced {
-    pub list: List,
-    pub id: Uuid,
-    /// The kind counts too, because only an item of the kind `line` may share its id.
-    pub kind: Option<String>,
 }
 
 impl Edit {
     /// The queue fills in the number.
     pub fn new(page: Uuid, changes: Vec<Change>) -> Edit {
-        let mut replaces = None;
-        if let [Change::Replace { list, entry }] = changes.as_slice() {
-            let kind = entry.kind().map(str::to_owned);
-            replaces = entry.id().map(|id| Replaced { list: *list, id, kind });
-        }
-        Edit { number: 0, page, changes, replaces, sound: OnceLock::new() }
+        Edit { number: 0, page, changes, sound: OnceLock::new() }
     }
 
     /// False if a stroke in this edit is broken. Slow for a long stroke the first time,
@@ -142,16 +125,6 @@ impl Edit {
         };
         // A bug that panics here must not lose the edit or end autosave.
         *self.sound.get_or_init(|| catch_unwind(AssertUnwindSafe(check)).unwrap_or(false))
-    }
-
-    /// True if saving only this edit is as good as saving `older` and then this one.
-    /// It never checks a stroke itself: if nobody has asked `is_sound` yet, it says no.
-    pub fn may_take_over(&self, older: &Edit) -> bool {
-        self.page == older.page
-            && self.replaces.is_some()
-            && self.replaces == older.replaces
-            && self.sound.get() == Some(&true)
-            && older.sound.get() == Some(&true)
     }
 }
 
@@ -953,23 +926,9 @@ fn apply_change(db: &Connection, page: i64, change: &Change, rows: &mut Vec<i64>
             Ok(())
         }
         Change::Set { field, json } => {
-            if page::is_fixed(field) {
-                return Err(Error::Broken(format!("{field} can't be set")));
-            }
             let mut head = stored_fields(db, page)?;
-            match json {
-                Some(json) => {
-                    if field == "size" {
-                        page::check_size(json)?;
-                    }
-                    if field == "paper" {
-                        page::check_paper(json)?;
-                    }
-                    head.insert(field.clone(), page::checked(json)?)
-                }
-                None if ["size", "paper"].contains(&field.as_str()) => {
-                    return Err(Error::Broken(format!("a page needs its {field}")));
-                }
+            match check_setting(field, json.as_deref())? {
+                Some(json) => head.insert(field.clone(), json),
                 None => head.remove(field),
             };
             db.execute("UPDATE page SET head = ?2 WHERE num = ?1", params![page, page::write(&head)])?;
@@ -1025,6 +984,30 @@ fn check_look(db: &Connection, page: i64, changes: &[Change]) -> Result<()> {
         (Some(size), Some(paper)) => page::check_fit(size, paper),
         _ => Ok(()),
     }
+}
+
+/// Checks one setting, and gives back the JSON to store, without spaces. Saving uses it, and so
+/// does the queue, to decide if a newer setting may take the place of an older one. So a new
+/// rule about a setting belongs here, or in `page::check_size` and `page::check_paper`, which
+/// this calls. Whether the size and the paper go together depends on the page, so that is left
+/// to `check_look`.
+pub(crate) fn check_setting(field: &str, json: Option<&str>) -> Result<Option<String>> {
+    if page::is_fixed(field) {
+        return Err(Error::Broken(format!("{field} can't be set")));
+    }
+    let Some(json) = json else {
+        if field == "size" || field == "paper" {
+            return Err(Error::Broken(format!("a page needs its {field}")));
+        }
+        return Ok(None);
+    };
+    if field == "size" {
+        page::check_size(json)?;
+    }
+    if field == "paper" {
+        page::check_paper(json)?;
+    }
+    Ok(Some(page::checked(json)?))
 }
 
 /// Stops the app from saving ink that can't be drawn.
