@@ -85,6 +85,17 @@ def other_line(number, key, latex):
     return match, also
 
 
+def other_line_around(number, key, above, to, latex):
+    """The same, with the lines above and below replaced too, so that only the line higher up or beside is odd."""
+    match, change = other_line(number, key, latex)
+
+    def around(r):
+        change(r)
+        r["step"]["from"][0]["latex"] = above
+        r["step"]["to"]["latex"] = to
+    return match, around
+
+
 # The fields of a step that is proven as it stands, with no reading of its own.
 PROVEN = {"meant": None, "why": None, "verdict": "holds"}
 
@@ -249,6 +260,12 @@ CASES = {
     "habit, lost answer with a negative power": wrong(27, r"x^{-\frac{2}{3}}=\frac{1}{4}", "x=8"),
     "habit, lost answer with a power of a power": wrong(27, r"(x^{\frac{1}{3}})^{2}=4", "x=8"),
     "habit, lost answer rounded": wrong(123, r"x^{\frac{2}{3}}=2", r"x\approx2.83", **PROVEN),
+    # Each place the prover reads an inequality or an odd root from.
+    "habit, wider inequality after an equals sign": two_above(36, "2x<6", "x+1>0", r"3=3,\ x<4"),
+    "habit, wider inequality that says it gains solutions": wrong(27, "2x<6", "x<4", adds_solutions=True),
+    "habit, gained answer with a power in the new line": wrong(27, "x=8", r"x^{\frac{2}{3}}=4", adds_solutions=None),
+    "habit, lost answer with a power higher up": other_line_around(485, "earlier", "n^{2}=64", "n=8", r"n^{\frac{2}{3}}=4"),
+    "habit, gained answer with a power beside": other_line_around(491, "beside", "(x-1)(x-8)=0", "x=1", r"x^{\frac{2}{3}}=4"),
     "habit, integral higher up": other_line(485, "earlier", r"n>\int_{0}^{1}0\,dt"),
     "habit, integral beside": other_line(491, "beside", r"x+1=-\int_{0}^{6}1\,dt"),
     "misread": (("steps/stay-quiet", {"topic": "misread"}), lambda r: r["symbol"].__setitem__("written", "?")),
@@ -281,6 +298,8 @@ RIGHT = {
     "inequality beside a condition": wrong(485, "2n<6", "n<3"),
     "inequality with the condition kept": wrong(485, "2n<6", "0<n<3"),
     "inequality from two lines": two_above(36, "2x<6", "x+1>0", "-1<x<3"),
+    "inequality that needs the condition higher up": other_line_around(485, "earlier", "|n|<3", "n<3", "n>0"),
+    "inequality that needs the other line above": two_above(36, "|x|<3", "x+3>0", "x<3"),
     "even root power": wrong(27, r"x^{\frac{3}{2}}=8", "x=4"),
     "cube root sign": wrong(27, r"\sqrt[3]{x}=-2", "x=-8"),
     "fraction power only rewritten": habit(341),

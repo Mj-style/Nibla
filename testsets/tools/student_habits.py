@@ -527,8 +527,8 @@ def prove(s):
         # With a condition or a second line, the check below is skipped, and n<4 would pass after 2n<6.
         if inequality and not beside and (earlier or len(before) > 1):
             for k, above_line in enumerate(before):
-                others = before[:k] + before[k + 1:]
-                need(implied([after] + others + earlier, above_line, swap), "the new line gains a solution")
+                other_lines = before[:k] + before[k + 1:]
+                need(implied([after] + other_lines + earlier, above_line, swap), "the new line gains a solution")
         if "constant" not in s and not beside and not earlier and len(before) == 1:
             back = letters_of(before[0]) == letters_of(after) and implied([after], before[0], swap)
             need(back != s.get("adds_solutions", False), "adds_solutions is wrong")
