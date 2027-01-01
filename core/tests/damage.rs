@@ -1512,18 +1512,14 @@ fn what_an_unfinished_rebuild_left_does_no_harm() {
     assert_eq!(names, ["library.damaged-1.sqlite", "library.damaged-2.sqlite", "library.sqlite"]);
 }
 
-/// Not a test of its own: the test below runs this in a second program and kills it.
-#[test]
-#[ignore = "started by the test below"]
-fn opener() {
-    let Ok(folder) = std::env::var("NIBLA_REBUILD_TEST_FOLDER") else { return };
-    println!("\nopening");
-    drop(Library::open(folder).unwrap());
-    println!("\nopened");
-}
-
+/// Starts this same test in a second program, which only opens the library, and kills it.
 #[test]
 fn killing_the_app_during_a_rebuild_costs_nothing() {
+    if let Ok(folder) = std::env::var("NIBLA_REBUILD_TEST_FOLDER") {
+        println!("\nopening");
+        drop(Library::open(folder).unwrap());
+        return;
+    }
     let closed = Closed::new(1500, 1);
     let mut unfinished = 0;
     for round in 0..12 {
@@ -1531,7 +1527,7 @@ fn killing_the_app_during_a_rebuild_costs_nothing() {
         with_a_damaged_index(&closed, folder.path());
         notice(&closed, folder.path());
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "opener", "--ignored", "--nocapture"])
+            .args(["--exact", "killing_the_app_during_a_rebuild_costs_nothing", "--nocapture"])
             .env("NIBLA_REBUILD_TEST_FOLDER", folder.path())
             .stdout(std::process::Stdio::piped())
             .spawn()
