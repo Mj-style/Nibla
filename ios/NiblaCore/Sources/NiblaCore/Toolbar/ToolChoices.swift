@@ -82,8 +82,16 @@ public final class ToolChoices {
         } else {
             penColor = color
         }
-        // Anything that isn't a number, such as text, counts as missing.
-        penMillimeters = PenThickness.allowed(saved.object(forKey: Key.penMillimeters) as? Double ?? .nan)
+        // Anything that isn't a number, such as text, counts as missing. Linux, where the tests
+        // also run, doesn't take a whole number for a `Double`.
+        let thickness = saved.object(forKey: Key.penMillimeters)
+        if let number = thickness as? Double {
+            penMillimeters = PenThickness.allowed(number)
+        } else if let whole = thickness as? Int {
+            penMillimeters = PenThickness.allowed(Double(whole))
+        } else {
+            penMillimeters = 0.5
+        }
     }
 
     public var pen: PenStyle { PenStyle(color: penColor, millimeters: penMillimeters) }
