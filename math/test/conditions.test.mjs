@@ -418,7 +418,7 @@ test('quiet: a rounded answer, one that earlier lines rule out, and a label befo
 const answersCloseTogether = [
   // An exact answer isn't also another one, rounded.
   ['0<x', '(2x-3)(x-2)(x+1)=0', 'x=2'], ['5>x>1', '(2x-3)(x-2)(x+1)=0', 'x=2'], ['0<x', 'x^{3}-2x^{2}-3x+6=0', 'x=2'],
-  ['0<x', 'x^{4}-7x^{2}+12=0', 'x=2'], ['0<x', '(2x-1)(x-1)(x+4)=0', 'x=1'], ['0<x', '(x^{2}-5)(x-2)(x+1)=0', 'x=2'],
+  ['0<x', 'x^{4}-7x^{2}+12=0', 'x=2'], ['0<x', '(2x-1)(x-1)(x+4)=0', 'x=1'], ['0<x', '(x^{2}-5)(x-2)(x+1)=0', 'x=2'], ['0<x', '(x^{2}-4)(x^{3}-3)=0', 'x=2'],
   // A rounded answer only stands for the closest one, so the other number is new.
   ['0<x', 'x^{2}-x-50=0', 'x=7.59\\lor x=6.59'], ['0<x', 'x^{2}-x-50=0', 'x=6.59\\lor x=7.59'], ['0<x', 'x^{2}-0.5x-12=0', 'x=3.72\\lor x=3.22'],
   ['0<x', 'x^{2}-x-50=0', 'x=7.6\\lor x=8'], ['0<x', 'x^{2}=5', 'x=2.24\\lor x=2.5'],
@@ -461,6 +461,13 @@ test('quiet: a close answer that the condition rules out, and answers that are e
   assert.notEqual(onPage([['0<x'], ['(x^{2}-3)(x-2)=0'], ['x=2', [1]], ['x=1.73', [1]]], 3), 'slip');
 });
 
+test('known limit: an old answer that we cannot find, or a condition we cannot read, hides the one left out', () => {
+  for (const page of [
+    ['0<x', '(x^{2}-4)(x^{3}-x-3)=0', 'x=2'], ['3>x', '\\left|x-3\\right|=3-x', 'x=1'], ['0<x', '\\left|x\\right|=x', 'x=2'], ['\\ln x>0', '(2x-3)(x-2)(x+1)=0', 'x=2'],
+  ]) {
+    assert.equal(beside([page[0]], page[1], page[2]), 'unsure', page.join('  |  '));
+  }
+});
 test('known false alarm: an exact answer and the same one rounded, side by side under one equation', () => {
   assert.equal(onPage([['0<x'], ['x^{2}=2'], ['x=\\sqrt{2}', [1]], ['x=1.41', [1]]], 3), 'slip');
   assert.notEqual(onPage([['0<x'], ['x^{2}=2'], ['x=\\sqrt{2}', [1]], ['x=1.41', [2]]], 3), 'slip');
