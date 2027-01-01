@@ -440,6 +440,7 @@ mod tests {
         let mut furthest = 0.0_f64;
         let mut empty = 0;
         let mut cut_off = 0;
+        let mut broken = 0;
         for (number, answer) in answers().into_iter().enumerate() {
             let reader = match answer.end_bias {
                 None => &usual,
@@ -455,6 +456,14 @@ mod tests {
             }
             if !ours[0].ended {
                 cut_off += 1;
+            }
+            if ours[0].ended && !ours[0].numbers.is_empty() && choices(ours.clone(), &reader.names).is_empty() {
+                broken += 1;
+                let mut tokens = Vec::new();
+                for number in &ours[0].numbers {
+                    tokens.push(reader.names[*number].clone());
+                }
+                println!("line {number} isn't whole LaTeX: {}", tokens.join(" "));
             }
             if ours[0].numbers != theirs[0].numbers {
                 others += 1;
@@ -478,7 +487,7 @@ mod tests {
             }
         }
         println!("{lines} lines, {others} with another answer, {same_lists} with the same five candidates");
-        println!("{empty} empty, {cut_off} cut off, scores at most {furthest:e} apart");
+        println!("{empty} empty, {cut_off} cut off, {broken} broken, scores at most {furthest:e} apart");
         assert!(lines >= 16);
         assert!(others * 1000 <= MOST_OTHERS * lines);
         assert!(furthest < 1e-2);
