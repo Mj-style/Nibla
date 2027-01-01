@@ -1,6 +1,7 @@
 //! Listing folders, notebooks and pages after the disk damaged one of them. The rule: every other
 //! one is listed as before, and the damaged one is listed too, so nobody thinks it has vanished.
 
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use nibla_core::{Error, Kind, Library, Listing, Page, PageListing, Uuid};
@@ -557,4 +558,389 @@ fn listing_a_damaged_library_writes_nothing() {
     library.deleted().unwrap();
     assert_eq!(version(&changes), before);
     assert!(file() == bytes, "the files changed");
+}
+
+/// A small library with names of many lengths, because a name of 58 bytes or more has a length
+/// that takes two bytes in its row, and one of 8,186 or more takes three.
+struct LongNames {
+    folder: tempfile::TempDir,
+    bytes: Vec<u8>,
+    live: Vec<Uuid>,
+    trash: Vec<Uuid>,
+    notebooks: Vec<Uuid>,
+    /// The pages that weren't deleted, and the ones that were.
+    pages: [HashSet<Uuid>; 2],
+}
+
+/// What someone finds who opens every folder and notebook, starting at the home page.
+#[derive(Default)]
+struct Found {
+    shelves: HashMap<Uuid, Listing>,
+    trash: HashMap<Uuid, Listing>,
+    pages: HashMap<Uuid, PageListing>,
+    deleted_pages: HashMap<Uuid, PageListing>,
+}
+
+impl LongNames {
+    fn new() -> LongNames {
+        let folder = tempfile::tempdir().unwrap();
+        let library = Library::open(folder.path()).unwrap();
+        let (mut live, mut trash, mut notebooks) = (vec![], vec![], vec![]);
+        let mut all_pages = vec![];
+        let mut deleted_pages = vec![];
+        let holder = library.new_folder("Holder", None, None).unwrap();
+        live.push(holder);
+        // The fourth looks like a color from its second letter on, and is as long as it takes to
+        // be read as one if the length of the name loses its first byte.
+        let names = ["n".repeat(20), "n".repeat(58), "n".repeat(70), format!("n#11223344{}", "n".repeat(959))];
+        for (i, name) in names.iter().enumerate() {
+            for color in [None, Some("#112233ff")] {
+                for parent in [None, Some(holder)] {
+                    let outer = library.new_folder(name, color, parent).unwrap();
+                    let pages = [blank(), blank(), blank()];
+                    let inner = library.new_notebook(name, color, Some(outer), &pages).unwrap();
+                    library.delete_pages(&[pages[1].id()]).unwrap();
+                    live.extend([outer, inner]);
+                    notebooks.push(inner);
+                    for page in &pages {
+                        all_pages.push(page.id());
+                    }
+                    deleted_pages.push(pages[1].id());
+                    if i % 2 == 1 {
+                        let old = library.new_folder(name, color, parent).unwrap();
+                        library.delete(&[old]).unwrap();
+                        trash.push(old);
+                    }
+                }
+            }
+        }
+        live.push(library.new_folder(&"n".repeat(9000), None, None).unwrap());
+        drop(library);
+        open_db(folder.path()).pragma_update(None, "journal_mode", "delete").unwrap();
+        let bytes = std::fs::read(folder.path().join("library.sqlite")).unwrap();
+        let deleted_pages: HashSet<Uuid> = deleted_pages.into_iter().collect();
+        let mut live_pages = HashSet::new();
+        for id in all_pages {
+            if !deleted_pages.contains(&id) {
+                live_pages.insert(id);
+            }
+        }
+        LongNames { folder, bytes, live, trash, notebooks, pages: [live_pages, deleted_pages] }
+    }
+
+    /// `None` if the library doesn't open at all, which says so to the writer.
+    fn look(&self, bytes: &[u8], name: &str) -> Option<Found> {
+        for extra in ["library.sqlite-wal", "library.sqlite-shm"] {
+            let _ = std::fs::remove_file(self.folder.path().join(extra));
+        }
+        std::fs::write(self.folder.path().join("library.sqlite"), bytes).unwrap();
+        let library = Library::open(self.folder.path()).ok()?;
+        let mut found = Found::default();
+        let mut next = vec![None];
+        while let Some(folder) = next.pop() {
+            for listing in library.contents(folder).unwrap_or_else(|why| panic!("{name}: {why:?}")) {
+                if found.shelves.insert(listing.id, listing.clone()).is_some() {
+                    continue;
+                }
+                if listing.kind == Kind::Folder {
+                    next.push(Some(listing.id));
+                    continue;
+                }
+                for page in library.pages(listing.id).unwrap_or_else(|why| panic!("{name}: {why:?}")) {
+                    found.pages.insert(page.id, page);
+                }
+                for page in library.deleted_pages(listing.id).unwrap_or_else(|why| panic!("{name}: {why:?}")) {
+                    found.deleted_pages.insert(page.id, page);
+                }
+            }
+        }
+        for listing in library.deleted().unwrap_or_else(|why| panic!("{name}: {why:?}")) {
+            found.trash.insert(listing.id, listing);
+        }
+        Some(found)
+    }
+
+    /// Nothing healthy may be hidden, and nothing deleted may come back without a mark.
+    fn check(&self, bytes: &[u8], name: &str) {
+        let Some(found) = self.look(bytes, name) else { return };
+        // What lost its id is shown with another one.
+        let mut strangers = 0;
+        for (id, listing) in &found.shelves {
+            if self.trash.contains(id) {
+                assert!(listing.damage.is_some(), "{name}: a deleted one came back without a mark");
+            }
+            if !self.trash.contains(id) && !self.live.contains(id) {
+                assert!(listing.damage.is_some(), "{name}: {listing:?}");
+                strangers += 1;
+            }
+        }
+        let mut lost = 0;
+        for id in &self.live {
+            if !found.shelves.contains_key(id) {
+                assert!(!found.trash.contains_key(id), "{name}: a healthy one is in the trash: {:?}", found.trash[id]);
+                lost += 1;
+            }
+        }
+        assert!(lost <= strangers, "{name}: {lost} vanished, and {strangers} are new");
+
+        let mut strangers = 0;
+        for (id, page) in &found.pages {
+            if self.pages[1].contains(id) {
+                assert!(page.damage.is_some(), "{name}: a deleted page came back without a mark");
+            } else if !self.pages[0].contains(id) {
+                assert!(page.damage.is_some(), "{name}: {page:?}");
+                strangers += 1;
+            }
+        }
+        let mut lost = 0;
+        for id in &self.pages[0] {
+            if !found.pages.contains_key(id) {
+                lost += 1;
+            }
+        }
+        assert!(lost <= strangers, "{name}: {lost} pages vanished, and {strangers} are new");
+    }
+
+    /// Every block of a table or index, and for each the bytes in it that are used.
+    fn used_bytes(&self, name: &str) -> Vec<usize> {
+        std::fs::write(self.folder.path().join("library.sqlite"), &self.bytes).unwrap();
+        let root: u32 = open_db(self.folder.path())
+            .query_row("SELECT rootpage FROM sqlite_schema WHERE name = ?1", [name], |row| row.get(0))
+            .unwrap();
+        let number = |at: usize| usize::from(self.bytes[at]) << 8 | usize::from(self.bytes[at + 1]);
+        let block = |at: usize| (number(at) << 16 | number(at + 2)).wrapping_sub(1) * BLOCK;
+        let mut used = vec![];
+        let mut next = vec![(root as usize - 1) * BLOCK];
+        while let Some(start) = next.pop() {
+            let is_leaf = self.bytes[start] >= 10;
+            let head = if is_leaf { 8 } else { 12 };
+            if !is_leaf {
+                next.push(block(start + 8));
+                for cell in 0..number(start + 3) {
+                    next.push(block(start + number(start + head + 2 * cell)));
+                }
+            }
+            used.extend(start..start + head + 2 * number(start + 3));
+            used.extend(start + number(start + 5)..start + BLOCK);
+        }
+        used
+    }
+}
+
+const SHELF_PARTS: [&str; 3] = ["shelf", "sqlite_autoindex_shelf_1", "shelf_parent"];
+const PAGE_PARTS: [&str; 4] = ["page", "sqlite_autoindex_page_1", "sqlite_autoindex_page_2", "page_changed"];
+
+/// The part of each row that says how long its columns are is the part that can make one column
+/// look like another, so every bit of it is tried, and every other value that matters.
+#[test]
+fn a_damaged_length_in_a_row_with_a_long_name_hides_nothing() {
+    let setup = LongNames::new();
+    for id in setup.live.iter().chain(&setup.trash) {
+        // The row, not the index, has the id right after the lengths, and the name after it.
+        let mut starts = vec![];
+        for (at, part) in setup.bytes.windows(17).enumerate() {
+            if part[..16] == *id.as_bytes() && [b'n', b'H'].contains(&part[16]) {
+                starts.push(at);
+            }
+        }
+        for at in starts.into_iter().flat_map(|start| start - 14..start) {
+            for bit in 0..8 {
+                let mut bytes = setup.bytes.clone();
+                bytes[at] ^= 1 << bit;
+                setup.check(&bytes, &format!("{id}, byte {at}, bit {bit}"));
+            }
+            for value in [0, 1, 5, 8, 9, 31, 128, 129] {
+                let mut bytes = setup.bytes.clone();
+                bytes[at] = value;
+                setup.check(&bytes, &format!("{id}, byte {at} becomes {value}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_folder_with_a_damaged_name_length_stays_on_the_home_page() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path()).unwrap();
+    let title = "First year engineering mathematics, lectures and assignments";
+    let outer = library.new_folder(title, None, None).unwrap();
+    let inner = library.new_notebook("Healthy notebook", None, Some(outer), &[blank()]).unwrap();
+    let inside = library.contents(Some(outer)).unwrap();
+    drop(library);
+    open_db(folder.path()).pragma_update(None, "journal_mode", "delete").unwrap();
+    let file = folder.path().join("library.sqlite");
+    let mut bytes = std::fs::read(&file).unwrap();
+    let name = bytes.windows(title.len()).position(|part| part == title.as_bytes()).unwrap();
+    // The length is 2 * 60 + 13, in two bytes. The first one loses the bit that says so.
+    let length = (name - 30..name).find(|at| bytes[*at..*at + 2] == [0x81, 0x05]).unwrap();
+    bytes[length] = 0x01;
+    std::fs::write(&file, &bytes).unwrap();
+
+    let library = Library::open(folder.path()).unwrap();
+    assert_eq!(library.deleted().unwrap(), []);
+    let home = library.contents(None).unwrap();
+    assert_eq!((home.len(), home[0].id, home[0].deleted), (1, outer, None));
+    assert!(home[0].damage.as_ref().unwrap().contains("deletion date"), "{:?}", home[0].damage);
+    assert_eq!(library.contents(Some(outer)).unwrap(), inside);
+    assert_eq!(inside[0].id, inner);
+}
+
+/// Each line of the index claims to be about each other page in turn.
+#[test]
+fn a_line_about_another_page_brings_no_deleted_page_back() {
+    let setup = Setup::new();
+    let block = setup.block("page_changed");
+    let number = |at: usize| usize::from(setup.bytes[at]) << 8 | usize::from(setup.bytes[at + 1]);
+    for cell in 0..number(block + 3) {
+        let start = block + number(block + 8 + 2 * cell);
+        // The number of the page is the last byte. Number 1 takes none.
+        let last = start + usize::from(setup.bytes[start]);
+        let own = setup.bytes[last];
+        if setup.bytes[start + usize::from(setup.bytes[start + 1])] == 9 {
+            continue;
+        }
+        for other in 2..=9 {
+            let name = format!("the line of page {own} says {other}");
+            let mut bytes = setup.bytes.clone();
+            bytes[last] = other;
+            setup.put(&bytes);
+            let after = setup.lists(&name);
+            let ids = |pages: &[PageListing]| {
+                let mut ids = vec![];
+                for page in pages {
+                    ids.push(page.id);
+                }
+                ids
+            };
+            for (new, old) in [
+                (&after.week_1, &setup.before.week_1),
+                (&after.week_1_deleted, &setup.before.week_1_deleted),
+                (&after.week_2, &setup.before.week_2),
+                (&after.diary, &setup.before.diary),
+            ] {
+                assert_eq!(ids(new), ids(old), "{name}");
+            }
+        }
+    }
+}
+
+/// Two lines that changed places leave no number missing.
+#[test]
+fn two_lines_that_changed_places_bring_no_deleted_page_back() {
+    let setup = Setup::new();
+    let block = setup.block("page_changed");
+    let number = |at: usize| usize::from(setup.bytes[at]) << 8 | usize::from(setup.bytes[at + 1]);
+    let mut bytes = setup.bytes.clone();
+    for cell in 0..number(block + 3) {
+        let start = block + number(block + 8 + 2 * cell);
+        let last = start + usize::from(setup.bytes[start]);
+        // Page 3 isn't deleted, and page 4 is.
+        if setup.bytes[last] == 3 {
+            bytes[last] = 4;
+        } else if setup.bytes[last] == 4 {
+            bytes[last] = 3;
+        }
+    }
+    assert_ne!(bytes, setup.bytes);
+    setup.put(&bytes);
+    let after = setup.lists("changed places");
+    assert_eq!((after.week_1.len(), after.week_1_deleted.len()), (3, 1));
+    assert_eq!(after.week_1_deleted[0].id, setup.before.week_1_deleted[0].id);
+}
+
+/// What can't be right about a deletion. It's shown, because that is safer than hiding it.
+#[test]
+fn a_deletion_that_can_not_be_trusted_is_shown_with_a_mark() {
+    let setup = Setup::new();
+    for (change, is_shown) in [
+        ("deleted = -deleted", true),
+        ("deleted = 1", true),
+        ("deleted = x'00'", true),
+        // As if every column after the name had slipped by one.
+        ("name = 1, color = 'nn', created = x'00'", true),
+        ("parent = NULL, name = 5, color = 7", true),
+        // One other damaged column is no reason to doubt it.
+        ("name = x'ff'", false),
+        ("color = 'red'", false),
+        ("id = x'00'", false),
+    ] {
+        setup.put(&setup.bytes);
+        without_type_checks(setup.folder.path(), &format!("UPDATE shelf SET {change} WHERE num = 6"));
+        let library = setup.library();
+        let trash = library.deleted().unwrap();
+        let home = library.contents(None).unwrap();
+        assert_eq!((trash.len(), home.len()), if is_shown { (0, 4) } else { (1, 3) }, "{change}");
+        let marks = trash.iter().chain(&home).filter(|listing| listing.damage.is_some()).count();
+        assert_eq!(marks, 1, "{change}");
+    }
+}
+
+/// If it's unclear which folder something is in, a deleted one can't hide it.
+#[test]
+fn a_notebook_in_an_unclear_folder_is_not_hidden_by_a_deleted_one() {
+    let setup = Setup::new();
+    let library = setup.library();
+    let empty = setup.before.home.iter().find(|listing| listing.name == "Empty").unwrap().id;
+    library.delete(&[empty]).unwrap();
+    drop(library);
+    without_type_checks(setup.folder.path(), "UPDATE shelf SET parent = 9 WHERE num = 3");
+    setup.db().pragma_update(None, "journal_mode", "delete").unwrap();
+    let file = setup.folder.path().join("library.sqlite");
+    let mut bytes = std::fs::read(&file).unwrap();
+    // The row now says 9, which doesn't exist. The index will say 2, which is deleted.
+    let line = bytes.windows(6).position(|part| part == [5, 3, 1, 1, 9, 3]).unwrap();
+    bytes[line + 4] = 2;
+    setup.put(&bytes);
+    let after = setup.lists("unclear folder");
+    assert_eq!(after.home.len(), 3);
+    let shown = after.home.iter().find(|listing| listing.id == setup.week_1).unwrap();
+    assert!(shown.damage.as_ref().unwrap().contains("folder"));
+    assert_eq!(after.week_1, setup.before.week_1);
+}
+
+/// Small, always the same numbers for the same seed.
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, sides: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % sides as u64) as usize
+    }
+}
+
+#[test]
+fn random_damage_in_many_places_hides_nothing() {
+    // More runs for a longer look, such as NIBLA_RUNS=20000.
+    let runs = std::env::var("NIBLA_RUNS").ok().and_then(|runs| runs.parse().ok()).unwrap_or(300);
+    std::thread::scope(|scope| {
+        for seed in 1..=4 {
+            scope.spawn(move || damage_at_random(seed, runs / 4));
+        }
+    });
+}
+
+fn damage_at_random(seed: u64, runs: usize) {
+    let setup = LongNames::new();
+    let mut dice = Dice(seed * 7919);
+    let mut parts = vec![];
+    for name in SHELF_PARTS.iter().chain(&PAGE_PARTS) {
+        parts.push((*name, setup.used_bytes(name)));
+    }
+    for run in 0..runs {
+        let mut bytes = setup.bytes.clone();
+        let mut name = format!("seed {seed}, run {run}");
+        for _ in 0..1 + dice.roll(6) {
+            let (part, spots) = &parts[dice.roll(parts.len())];
+            let at = spots[dice.roll(spots.len())];
+            if dice.roll(3) == 0 {
+                bytes[at] = dice.roll(256) as u8;
+            } else {
+                bytes[at] ^= 1 << dice.roll(8);
+            }
+            name.push_str(&format!(", {part} {at} is {}", bytes[at]));
+        }
+        setup.check(&bytes, &name);
+    }
 }
