@@ -112,6 +112,16 @@ const conditions = [
   // With b = 0 the bottom is 0 for every x, so there is no solution then either.
   ['\\frac{(bx+b)^{3}}{(bx+b)^{2}+(bx+b)^{4}}=0', null, []],
   ['\\frac{x^{2}+a^{2}}{x-1}=0', null, ['a\\ne0']],
+  // With a and b both 0 these have the solution x=0.
+  ['\\frac{x^{2}+a^{2}+b^{2}}{x-1}=0', null, ['a^{2}+b^{2}\\ne0']],
+  ['\\frac{x^{2}+a^{2}+b^{2}}{x-c}=0', null, ['a^{2}+b^{2}\\ne0']],
+  ['\\frac{x^{2}+a^{2}}{x-b}=0', null, ['a\\ne0']],
+  ['\\frac{x^{2}+a^{2}b^{2}}{x-1}=0', null, ['ab\\ne0']],
+  ['\\frac{x^{2}+(a^{2}-2)^{2}}{x-1}=0', null, ['a^{2}-2\\ne0']],
+  // With a and b both 0 every x but 1 is a solution.
+  ['\\frac{(a^{2}+b^{2})(x^{2}+1)}{x-1}=0', null, ['a^{2}+b^{2}\\ne0']],
+  // With b = 0 there is one more solution, x=a.
+  ['\\frac{x((x-a)^{2}+b^{2})}{x^{2}+1}=0', 'x=0', ['b\\ne0']],
   // x^2+1 is never 0, so what a does to it says nothing about the answer.
   ['\\frac{x^{2}+1}{x^{2}-a}=0', null, []],
   ['\\frac{(x^{2}+1)(x-2)}{x^{2}-a}=0', 'x=2', ['a-4\\ne0']],
@@ -134,6 +144,32 @@ test('refuses when it cannot tell whether a condition is needed', () => {
   assert.equal(solve('\\frac{x^{3}-c}{x^{2}+ax+1}=0').problem, 'unsupported');
   // x^2+a^2 = 0 needs a to be 0, but then x is 0 as well, which isn't allowed.
   assert.equal(solve('\\frac{x^{2}+a^{2}}{x}=0').problem, 'unsupported');
+});
+
+test('refuses a condition that is never needed', () => {
+  const refused = [
+    // a^2+b^2 is 0 only when a and b both are. Then x=0 would be the solution, but it makes the bottom 0.
+    '\\frac{x^{2}+a^{2}+b^{2}}{x-a}=0',
+    '\\frac{x^{2}+a^{2}+b^{2}}{x-ab}=0',
+    '\\frac{x^{2}+a^{2}+b^{2}}{x-a-b}=0',
+    '\\frac{x^{2}+a^{2}+b^{2}}{ax+b}=0',
+    '\\frac{x^{2}+c^{2}(a^{2}+b^{2})^{2}}{x-a}=0',
+    // The same for a factor in front: with a and b both 0, the bottom is 0 for every x.
+    '\\frac{(a^{2}+b^{2})(x^{2}+1)}{ax+b}=0',
+    '\\frac{c(a^{2}+b^{2})(x^{2}+1)}{ax+b}=0',
+    // With k = 0 this says 1 = 0, which has no solution either.
+    '\\frac{k^{2}x^{2}+1}{x-1}=0',
+    '\\frac{a^{2}x^{2}+b^{2}}{x-1}=0',
+    // x=0 is the only solution for every k, also when k is 0.
+    '\\frac{x^{3}+k^{2}x}{x-1}=0',
+    '\\frac{k^{2}x^{3}+x}{x-1}=0',
+    '\\frac{x^{3}+a^{2}x+b^{2}x}{x-1}=0',
+    // With k = 1 the other solution would be x=1, but it makes the bottom 0. Only k = 0 matters.
+    '\\frac{x((x-1)^{2}+k^{2}(k-1)^{2})}{x-k}=0',
+  ];
+  for (const latex of refused) {
+    assert.equal(solve(latex).problem, 'unsupported', latex);
+  }
 });
 
 const inverse = (...rows) => `\\begin{pmatrix}${rows.join('\\\\')}\\end{pmatrix}^{-1}`;
