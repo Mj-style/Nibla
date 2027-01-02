@@ -24,13 +24,13 @@ calculate({ lines: ['\\int x\\cos(2x)\\,dx'], asked: 'simplify' });
 | `asked` | What it does |
 | --- | --- |
 | `simplify` | Works out an expression, including sums, products, powers, `^{-1}`, `^{T}` and `\det` of matrices. Also derivatives and integrals that are written out, and functions such as `\sin` |
-| `solve` | Solves linear equations: one per line, in a `cases` block, or as one matrix equation. Also one polynomial equation in one unknown, such as a quadratic or a cubic |
+| `solve` | Solves linear equations: one per line, in a `cases` block, or as one matrix equation. Also one polynomial equation in one unknown, such as a quadratic or a cubic, and one equation with its only unknown under a division, such as `\frac{2}{x}=4` |
 | `determinant`, `inverse`, `row-reduce` | Works on a matrix, or on an expression that comes to one. `row-reduce` goes all the way, until each pivot is 1 and alone in its column |
 | `differentiate`, `integrate` | Works on an expression. `differentiate` also takes `y=…` and `f(x)=…`. `variable` says which letter to use. Without it, that is x, then t, then the only letter there is |
 
 The [step checker](src/checker/README.md) is here too, because it uses the same reader and exact values.
 
-To test it: `npm test`. It runs one test file at a time, so that the speed tests aren't slowed down by the others. The checker's tests also need `npm ci` in `formats/`. To compare it with SymPy on random problems: `pip install -r tools/requirements.txt`, then `python tools/compare_with_sympy.py 4000` and `python tools/compare_calculus_with_sympy.py 600`.
+To test it: `npm test`. It runs one test file at a time, so that the speed tests aren't slowed down by the others. The checker's tests also need `npm ci` in `formats/`. To compare it with SymPy on random problems: `pip install -r tools/requirements.txt`, then `python tools/compare_with_sympy.py 4000` and `python tools/compare_calculus_with_sympy.py 600`. `python tools/compare_division_with_sympy.py 500` checks equations with x under a division, and the conditions on their other letters.
 
 ## Bundles for the iPad app
 
@@ -92,7 +92,7 @@ When there is no answer, you get `problem`, the `line` it is on, and usually `at
 | `not-real` | Only complex numbers would answer it | `\sqrt{-4}` |
 | `too-big` | Too large to write out or work through | `9^{9^{9}}` |
 | `not-an-expression`, `not-an-equation` | The wrong kind of line for what was asked | `simplify` on `x=2` |
-| `not-linear` | A system that isn't made of linear equations, or an unknown under a division | `xy=1`, `\frac{2}{x}=4` |
+| `not-linear` | A system that isn't made of linear equations, including one with an unknown under a division. Also an unknown in the inverse of a matrix that holds a root | `xy=1`, `\frac{2}{x}+y=4` |
 | `not-a-matrix` | A number where a matrix is needed | `determinant` on `3` |
 | `sizes` | The matrices don't fit together | A 2×2 plus a 1×2 |
 | `no-inverse` | The determinant is 0 | |
@@ -122,11 +122,26 @@ An exact value is one sum divided by another, where each sum is made of letters,
 
 - Every exact solution is put back into the equation, and must make it exactly true.
 - Sturm's theorem counts the real solutions, so none can be missed. The same count proves every digit of a rounded solution.
-- Decimals have ten digits. Solutions that would look the same get more, up to 40. If that isn't enough, exact solutions have no `decimal`, and an equation that needs rounded ones is `too-big`.
+- Decimals have ten digits. Solutions that would look the same get more, up to 40, and so does a rounded one that would look like a value that isn't allowed. If that isn't enough, exact solutions have no `decimal`, and an equation that needs rounded ones is `too-big`.
 - With letters, solutions that look different can be the same number for some values. x²=a² gives `x=a\lor x=-a`, which is one solution when a is 0. `outcome` still says `several`.
 - Splitting a higher power uses ordinary decimals to guess a factor, but only exact division accepts it.
 
-Not there yet: an unknown under a division or in a root, letters in a cubic that isn't one of the easy kinds, other irrational coefficients in cubics, and polynomials of degree above 10 that need splitting.
+An unknown under a division is multiplied out first: 1/(x-1)=x becomes x²-x-1=0.
+
+- A solution that makes something that was divided by zero is left out. So x²/x=0 has no solution.
+- With other letters, `assuming` says what keeps the solutions allowed. (x-2)/(ax-1)²=0 gives `x=2` with `2a-1\ne0`. Only real solutions count for that.
+- A condition that something isn't 0 is taken apart into factors, and each factor has to be needed: somewhere only that factor is 0, and there the answer is wrong. Nibla shows that with algebra, or by putting in numbers. If it can't, the equation is `unsupported`. So (x²+a²+b²)/(x-1)=0 has no solution with `a^{2}+b^{2}\ne0`, but (x²+a²+b²)/(x-a)=0 is refused: with a=b=0 it has no solution either.
+- A factor is left out if it can be shown that it is never 0, such as a²+1, or that the answer stays right where it is 0. 1/k·1/(x-1)=0 has no solution for any k, so k isn't mentioned.
+- When x cancels, as in x/x=1, the outcome is `infinite`, and `assuming` also says which x are not allowed.
+
+What it refuses although there is an answer, or says too much about:
+
+- Some conditions that are needed, because it can't show it. It doesn't find every factor, so it refuses (a²+b²)(a+b-1)(x²+1)/(x-2)=0. Numbers that make a condition 0 often have to be exact, so it refuses (x²+(a³-a-1)²)/(x-1)=0.
+- A condition that another one already covers. It sees that a²+b² can't be 0 when a isn't, and leaves it out. But it refuses (a-1)²+(b-1)² next to a-1.
+- Equations without the unknown under a division don't get this check. (x²+1)/k=0 and k²x²+1=0 still ask for `k\ne0`, which changes nothing.
+- Next to a root such as √2, the same condition can be there twice in two forms.
+
+Not there yet: an unknown under a division in a system or in the inverse of a matrix with roots, an unknown in a root, letters in a cubic that isn't one of the easy kinds, other irrational coefficients in cubics, and polynomials of degree above 10 that need splitting.
 
 ## Calculus
 

@@ -9,7 +9,7 @@ import { evaluate } from './evaluate.mjs';
 import { write, writeMatrix } from './write.mjs';
 import { decimal } from './decimal.mjs';
 import { rowReduce } from './linear.mjs';
-import { highestPower, solvePolynomial, writeSolution } from './roots.mjs';
+import { highestPower, onlyNeeded, solvePolynomial, withoutForbidden, writeSolution } from './roots.mjs';
 import * as m from './matrix.mjs';
 import { refuseLargeProducts } from './squares.mjs';
 import { hasCalculus, needsCalculus, pickVariable, workOutLine } from './calculus/calculus.mjs';
@@ -238,11 +238,27 @@ function solve(parsed, variable, onLine) {
   const unknowns = wanted.filter((name) => !known.has(name));
   const givesUnknown = (part) => [...p.atoms(part)].some((atom) => unknowns.includes(atom));
 
-  if (equations.length === 1 && unknowns.length === 1 && !givesUnknown(equations[0].value.bottom) && !assumptions.parts.some(givesUnknown)) {
+  // With one unknown under a division, multiply out, solve, and drop what makes a bottom zero.
+  // No equation is left when it all cancels, as in x/x=1.
+  const isDivided = assumptions.parts.some(givesUnknown) || equations.some(({ value }) => givesUnknown(value.bottom));
+  if (unknowns.length === 1 && equations.length <= 1 && isDivided) {
+    let equation = { value: v.fromNumber(0), line: 0 };
+    if (equations.length) {
+      equation = equations[0];
+    }
+    onLine(equation.line);
+    if (parsed.some((group) => invertsRoots(group, known))) {
+      throw new Problem('not-linear', 'an unknown is under a division, next to an inverse matrix with roots', equation.at);
+    }
+    return solveDivided(equation.value, unknowns[0], wanted, assumptions, givesUnknown);
+  }
+
+  if (equations.length === 1 && unknowns.length === 1 && !isDivided) {
     const { top } = equations[0].value;
     if (highestPower(top, unknowns[0]) > 1) {
       onLine(equations[0].line);
-      return presentSolutions(top, unknowns[0], assumptions);
+      const solutions = solvePolynomial(top, unknowns[0], assumptions.add, assumptions.require);
+      return presentSolutions(solutions, unknowns[0], assumptions);
     }
   }
 
@@ -288,9 +304,80 @@ function solve(parsed, variable, onLine) {
   };
 }
 
-/** Solves polynomial = 0, such as x^2-4=0, and writes the solutions as x=-2\lor x=2. */
-function presentSolutions(polynomial, unknown, assumptions) {
-  const solutions = solvePolynomial(polynomial, unknown, assumptions.add, assumptions.require);
+/**
+ * Whether a tree has the inverse of a matrix with both letters and roots in it. An inverse divides
+ * by one pivot after another, and reports only their product, because the separate pivots cancel.
+ * Next to a root they may not, and then nobody can say which values of a letter are forbidden.
+ */
+function invertsRoots(tree, known) {
+  if (tree === null || typeof tree !== 'object') {
+    return false;
+  }
+  if (tree.type === 'power') {
+    const base = evaluate(tree.base, undefined, known);
+    if (m.isMatrix(base) && v.asRational(evaluate(tree.exponent, undefined, known)).n < 0n) {
+      const entries = base.rows.flat();
+      const powers = entries.flatMap(({ top, bottom }) => [...p.terms(top), ...p.terms(bottom)]).flatMap((term) => term.m);
+      if (entries.some(v.hasLetters) && powers.some(([, power]) => power.d !== 1n)) {
+        return true;
+      }
+    }
+  }
+  return Object.values(tree).some((part) => invertsRoots(part, known));
+}
+
+/**
+ * Solves value = 0 where the unknown is under a division, such as 2/x-4 = 0. The top of the
+ * value must be 0, and nothing that was divided by may be.
+ */
+function solveDivided(value, unknown, wanted, assumptions, givesUnknown) {
+  const forbidden = assumptions.parts.filter(givesUnknown);
+  const divided = [];
+  for (const part of assumptions.parts) {
+    if (!givesUnknown(part) && p.hasLetters(part)) {
+      divided.push(v.fromPolynomial(part));
+    }
+  }
+  const none = { outcome: 'none', latex: null, decimal: null, free: [], unknowns: wanted };
+  // It is 0 wherever it has a value at all, so only what was divided by is left out.
+  if (v.isZero(value)) {
+    keepNeeded(assumptions, divided, { solutions: null, divided, top: [], bottoms: [], apart: [] });
+    forbidden.forEach((part) => assumptions.parts.push(part));
+    return { ...none, outcome: 'infinite', free: [unknown], assuming: assumptions.latex() };
+  }
+  // The bottom is made of those, because invertsRoots refused the one case where it isn't. So it
+  // only has to stand in for them if there are none. No equation is known where that happens.
+  if (!forbidden.length) {
+    forbidden.push(value.bottom);
+  }
+  // From here on, the solutions themselves are kept clear of what is forbidden.
+  const conditions = [...divided];
+  const add = (condition) => conditions.push(v.fromPolynomial(condition.top));
+  const left = withoutForbidden(value.top, forbidden, unknown, add);
+  let solutions = [];
+  if (left.degree > 0) {
+    solutions = solvePolynomial(left.polynomial, unknown, add, assumptions.require, left.isForbidden);
+  } else if (p.hasLetters(left.polynomial)) {
+    // The unknown is gone. What is left says 0 = something.
+    throw new Problem('depends', 'only has a solution for some values of the other letters');
+  }
+  keepNeeded(assumptions, conditions, { solutions, divided, top: left.top, bottoms: left.bottoms, apart: left.apart });
+  if (left.degree > 0) {
+    return presentSolutions(solutions, unknown, assumptions);
+  }
+  return { ...none, assuming: assumptions.latex() };
+}
+
+/** Replaces the conditions that something isn't 0 by the ones that the answer needs. */
+function keepNeeded(assumptions, conditions, about) {
+  assumptions.parts = [];
+  for (const condition of onlyNeeded(conditions, about)) {
+    assumptions.parts.push(condition.top);
+  }
+}
+
+/** Writes the solutions of an equation such as x^2-4=0 as x=-2\lor x=2. */
+function presentSolutions(solutions, unknown, assumptions) {
   const about = { free: [], unknowns: [unknown], assuming: assumptions.latex() };
   // The equation may still have complex solutions, so the app shouldn't say that it has none at all.
   if (!solutions.length) {

@@ -121,11 +121,6 @@ const refused = [
   ['x^{4}+x=1', 'unsupported'],
   ['ax^{3}+bx^{2}+cx+d=0', 'unsupported'],
   ['x^{4}+ax^{2}+b=0', 'unsupported'],
-  // The unknown is under a division, so an answer could be a number that isn't allowed.
-  ['\\frac{x^{2}-1}{x-1}=2', 'not-linear'],
-  ['\\frac{x^{2}}{x}=0', 'not-linear'],
-  ['x+\\frac{1}{x}=2', 'not-linear'],
-  ['x^{2}+x^{0}=1', 'not-linear'],
   ['x^{2}<4', 'unsupported'],
 ];
 for (const [latex, problem] of refused) {
