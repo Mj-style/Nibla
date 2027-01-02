@@ -7,11 +7,11 @@ import * as q from '../rational.mjs';
 import { lettersIn } from '../read.mjs';
 import * as v from '../value.mjs';
 import { write } from '../write.mjs';
-import { isEquation, isInequality, lastSide, lettersOfAll, nodes, sidesOf, withoutBrackets } from './line.mjs';
+import { allNodes, isEquation, isInequality, lastSide, lettersOfAll, nodes, sidesOf, withoutBrackets } from './line.mjs';
 import { toNumber, valueOf, workOut } from './numbers.mjs';
 import { rootsOf, solve } from './solve.mjs';
 
-const fraction = (n, d) => v.fromRational(q.rational(BigInt(n), BigInt(d)));
+export const fraction = (n, d) => v.fromRational(q.rational(BigInt(n), BigInt(d)));
 
 // What to try for letters that can be anything: small, below 1, negative, mixed and big numbers.
 // Together they show whether a step is right in some part of the number line.
@@ -60,7 +60,15 @@ export function pointsFor(work) {
   const given = [...from, ...earlier];
   const letters = orderOf(given);
   const hasAny = (test) => [...given, to].some((line) => sidesOf(line).some((side) => [...nodes(side)].some(test)));
-  const context = { ...work, letters, rounded: { decimals: hasAny(isDecimal), powers: hasAny(isBigPowerOfTen) } };
+  const before = new Set();
+  for (const line of work.from) {
+    for (const node of allNodes(line)) {
+      if (node.type === 'number') {
+        before.add(node.text);
+      }
+    }
+  }
+  const context = { ...work, letters, rounded: { decimals: hasAny(isDecimal), powers: hasAny(isBigPowerOfTen), before } };
   // I may be the identity matrix, which behaves like 1.
   const identity = letters.includes('I') && letters.filter((name) => /^[A-Z]/.test(name)).length > 1;
   const numbersFor = (order, row) => new Map(order.map((name, i) => [name, identity && name === 'I' ? v.fromNumber(1) : row[i % row.length]]));
@@ -70,12 +78,13 @@ export function pointsFor(work) {
     const points = tries.map((values) => tryOut(context, values)).filter(Boolean);
     return { points, groups: [points], free: new Set(letters) };
   }
+  const all = [...rows, ...rowsForSigns(work, letters)];
   const targets = letters.filter((name) => !(identity && name === 'I'));
   const free = new Set();
   const groups = (targets.length ? targets : [undefined]).map((target) => {
     const order = orderOf(given, target);
     const points = [];
-    for (const row of rows) {
+    for (const row of all) {
       const { found } = solutions(given, order, numbersFor(order, row));
       for (const { known, free: open } of found) {
         const point = tryOut(context, known, open.length > 0);
@@ -88,6 +97,86 @@ export function pointsFor(work) {
     return points;
   });
   return { points: groups.flat(), groups, free };
+}
+
+/** What is inside each absolute value and each root. Whether it is positive decides what they come to. */
+export function insidesOf({ from, to }) {
+  const found = [];
+  for (const line of [...from, to]) {
+    for (const side of sidesOf(line)) {
+      for (const node of nodes(side)) {
+        if (node.type === 'absolute' || node.type === 'root') {
+          found.push(node.inside);
+        }
+      }
+    }
+  }
+  return found;
+}
+
+/** Where what is inside an absolute value or a root turns from positive to negative, for a step with one letter. */
+export function turningPlaces(work, letter) {
+  const places = new Set();
+  for (const inside of insidesOf(work)) {
+    const value = valueOf(inside);
+    if (!value) {
+      continue;
+    }
+    for (const root of rootsOf(value.top, letter).roots) {
+      const place = toNumber(root);
+      if (Number.isFinite(place)) {
+        places.add(place);
+      }
+    }
+  }
+  return [...places].sort((a, b) => a - b);
+}
+
+/** More numbers to try beside an absolute value or a root: between its turning places, or with every mix of signs. */
+function rowsForSigns(work, letters) {
+  if (insidesOf(work).length === 0) {
+    return [];
+  }
+  if (letters.length === 1) {
+    const places = turningPlaces(work, letters[0]);
+    if (places.length === 0 || places.length > 4) {
+      return [];
+    }
+    const near = (number) => [fraction(Math.round(number * 64), 64)];
+    const found = [];
+    // |x|-10 inside another absolute value turns further out than x does.
+    for (const step of [1, 2, 5, 15, 40, 99]) {
+      found.push(near(places[0] - step), near(places.at(-1) + step));
+    }
+    for (let i = 1; i < places.length; i += 1) {
+      for (const part of [0.25, 0.5, 0.75]) {
+        found.push(near(places[i - 1] + part * (places[i] - places[i - 1])));
+      }
+    }
+    return found;
+  }
+  if (letters.length > 3) {
+    return [];
+  }
+  const found = [];
+  // Far enough out for x+3 to be negative too. No two are the same, because then x-y would be zero.
+  for (const sizes of [[15, 22, 31], [27, 16, 20], [33, 45, 17]]) {
+    found.push(letters.map((_, i) => v.fromNumber(-sizes[i])));
+  }
+  for (let signs = 1; signs < 2 ** letters.length; signs += 1) {
+    for (const sizes of [[2, 3, 5], [7, 4, 3], [3, 11, 2]]) {
+      const row = [];
+      for (const i of letters.keys()) {
+        let size = sizes[i];
+        if ((signs >> i) % 2 === 1) {
+          size = -size;
+        }
+        row.push(v.fromNumber(size));
+      }
+      found.push(row);
+    }
+  }
+  return found;
 }
 
 /** Numbers on both sides of every place where an inequality with one letter may change. */
@@ -155,7 +244,7 @@ function isClose(line, { sides }, values, before, rounded) {
   return line.every ? close.every(Boolean) : close.some(Boolean);
 }
 
-function isRounding(trees, numbers, sizes, { decimals, powers }) {
+function isRounding(trees, numbers, sizes, { decimals, powers, before }) {
   const gap = Math.abs(numbers[0] - numbers[1]);
   // Can't tell how far apart they are, so don't hold it against the writer.
   if (Number.isNaN(gap)) return true;
@@ -174,6 +263,22 @@ function isRounding(trees, numbers, sizes, { decimals, powers }) {
   });
   if (hadRoom && gap > 0.02 * size) return false;
   if (decimals && gap <= 0.15 * size) return true;
+  // 1520 for 37\cdot41: rounded the right way, with at least two figures left. But 100 for 98 only looks round.
+  // From x-2=250, x+2=250 kept the 250, so nobody rounded to it.
+  const isWholeRounded = (tree, i) => {
+    const place = lastPlace(tree);
+    if (before.has(plainText(tree)) || place < 10 || !/[1-9]\d*[1-9]0+$/.test(plainText(tree)) || Number.isInteger(numbers[1 - i] / place)) {
+      return false;
+    }
+    // Half goes up: 135 gives 140, and never 130.
+    if (gap === place / 2) {
+      return Math.abs(numbers[i]) > Math.abs(numbers[1 - i]);
+    }
+    return gap < place / 2;
+  };
+  if (trees.some(isWholeRounded)) {
+    return true;
+  }
   // 4190 for 4188.79: right to the last digit that was written.
   const within = (place) => gap < (place > 1 ? Math.min(place, 0.05 * size) : place);
   if ([0, 1].some((i) => within(lastPlace(trees[i])) && !Number.isInteger(numbers[1 - i]))) return true;
@@ -198,6 +303,15 @@ function lastPlace(tree) {
   if (type === 'negate') return lastPlace(inside);
   if (type !== 'number') return 0;
   return text.includes('.') ? 10 ** -text.split('.')[1].length : 10 ** text.match(/0*$/)[0].length;
+}
+
+/** The text of a plain number, without its sign or brackets. */
+function plainText(tree) {
+  const { type, inside, text } = withoutBrackets(tree);
+  if (type === 'negate') {
+    return plainText(inside);
+  }
+  return text ?? '';
 }
 
 /** How big the numbers inside a side get. 100-99 has size 199, not 1. */

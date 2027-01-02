@@ -1132,6 +1132,122 @@ for (const [other, from, to] of otherLines) {
   });
 }
 
+// ---- Conditions and values, however a page writes them ----
+
+// Each condition explains why only the positive answer is kept.
+const positive = [
+  ['x>0', 'x'],
+  ['\\Delta>0', '\\Delta'],
+  ['\\Omega>0', '\\Omega'],
+  ['x_{1}>0', 'x_{1}'],
+  ['0<x', 'x'],
+  ['0\\le x', 'x'],
+  ['x\\,>0', 'x'],
+  ['\\text{Let }x>0', 'x'],
+  ['\\text{where }x>0', 'x'],
+  ['x>0\\text{ m}', 'x'],
+  ['0<x<5', 'x'],
+  ['5>x>0', 'x'],
+  ['(x>0)', 'x'],
+  ['x,y>0', 'x'],
+  ['y,x>0', 'x'],
+  ['y=3,x>0', 'x'],
+  ['x>0\\text{ and }y>0', 'x'],
+  ['x\\geqslant0', 'x'],
+  ['x\\gt0', 'x'],
+  ['x\\neq-2', 'x'],
+  ['x\\not=-2', 'x'],
+  ['x+2\\ne0', 'x'],
+  ['x+1>0', 'x'],
+  ['x\\in(0,5)', 'x'],
+  ['x>y,y>0', 'x'],
+  ['\\begin{cases}x>0\\\\y>0\\end{cases}', 'x'],
+  // A condition on what a function gives. The checker can't read it, so it can't rule it out.
+  ['f(x)>0', 'f'],
+];
+for (const [condition, letter] of positive) {
+  test(`counts ${condition} on the page`, () => {
+    const work = [[`${letter}^{2}=4`], [`${letter}=2`, [0]]];
+    assert.equal(onPage(work, 1), 'slip');
+    assert.equal(onPage([...work, [condition]], 1), 'unsure');
+    assert.equal(onPage([[condition], [work[0][0]], [work[1][0], [1]]], 2), 'unsure');
+  });
+}
+
+// The letter isn't in the step, or the condition doesn't explain it.
+const noExcuse = [
+  ['\\Delta>0', 'x'], ['0<y', 'x'], ['0<y<5', 'x'], ['\\text{Let }y>0', 'x'], ['y,z>0', 'x'], ['y\\ne0', 'x'],
+  // f(x) is positive, but x may be anything.
+  ['f(x)>0', 'x'],
+  // Another x, and only a label.
+  ['x_{2}>0', 'x_{1}'], ['n>0', 'x_{n}'], ['n>0', 'x_n'],
+  // The answer left out, -2, is allowed too.
+  ['x\\ne0', 'x'], ['x\\neq0', 'x'], ['x>-5', 'x'], ['-5<x<5', 'x'], ['x+2>-9', 'x'],
+  // This rules nothing out.
+  ['x\\in\\mathbb{R}', 'x'],
+];
+for (const [condition, letter] of noExcuse) {
+  test(`${condition} on the page does not hide a slip in ${letter}`, () => {
+    assert.equal(onPage([[condition], [`${letter}^{2}=4`], [`${letter}=2`, [1]]], 2), 'slip');
+  });
+}
+test('a condition hides nothing that it does not explain', () => {
+  for (const [condition] of positive.filter(([condition, letter]) => letter === 'x' && !condition.includes('\\in'))) {
+    assert.equal(onPage([[condition], ['2(x+3)'], ['=2x+3', [1]]], 2), 'slip', condition);
+  }
+});
+// Each number in the list is ruled out, also with the word or.
+for (const condition of ['x\\neq\\pm2', 'x\\neq2,-2', 'x\\neq0,-2', 'x\\ne2\\text{ or }-2', 'x\\ne2\\text{ or }x\\ne-2', 'x\\ne2\\lor x\\ne-2', 'x\\ne2\\text{ and }-2', 'x\\ne\\mp2', 'x\\ne-2,2,7']) {
+  test(`counts every number of ${condition}`, () => {
+    assert.equal(onPage([['(x-3)(x+2)=0'], ['x=3', [0]]], 1), 'slip');
+    assert.equal(onPage([[condition], ['(x-3)(x+2)=0'], ['x=3', [1]]], 2), 'unsure');
+    assert.equal(onPage([[condition], ['(x-3)(x+2)=0'], ['x=4', [1]]], 2), 'slip');
+  });
+}
+test('two numbers that are ruled out count together', () => {
+  const work = [['(r-1)(r+2)(r-3)=0'], ['r=-2', [0]]];
+  assert.equal(onPage([...work, ['r\\ne1']], 1), 'slip');
+  for (const condition of ['r\\ne1,3', 'r\\ne1\\text{ or }r\\ne3', 'r\\ne1,r\\ne3']) {
+    assert.equal(onPage([...work, [condition]], 1), 'unsure', condition);
+  }
+});
+test('two conditions on a page count together', () => {
+  const work = [['(x+1)(x-2)(x-6)=0'], ['x=2', [0]]];
+  assert.equal(onPage(work, 1), 'slip');
+  assert.equal(onPage([...work, ['x>0']], 1), 'slip');
+  assert.equal(onPage([...work, ['x<5']], 1), 'slip');
+  assert.equal(onPage([...work, ['x>0'], ['x<5']], 1), 'unsure');
+  assert.equal(onPage([...work, ['x>0,x<5']], 1), 'unsure');
+  // Here one of the two is enough, so each counts alone.
+  assert.equal(onPage([...work, ['x>0\\lor x<5']], 1), 'slip');
+});
+
+// The value of a, written in other ways than a=5.
+const values = [
+  '5=a', '2+3=a', 'b=3,a=5', 'a=5,b=3', 'a=5;b=3', 'b=3\\text{ and }a=5', 'b=a=5', '\\begin{cases}a=5\\\\b=3\\end{cases}', '\\begin{cases}b=3\\\\5=a\\end{cases}',
+  'a=\\pm5', 'a=\\pm2', 'a=2\\lor a=5', 'a=5\\text{ or }a=2', 'a=5,2', 'a\\approx5', '5\\approx a', 'a:=5', 'a=5\\text{ m}', '\\text{Let }b=3,a=5', '2a=10\\Rightarrow a=5', '(a=5)',
+];
+for (const value of values) {
+  test(`is quiet when ${value} is on the page`, () => {
+    assert.equal(onPage([['a^{2}+2a'], ['=a^{2}+3a', [0]]], 1), 'slip');
+    assert.equal(onPage([[value], ['a^{2}+2a'], ['=a^{2}+3a', [1]]], 2), 'unsure');
+    assert.equal(onPage([['a^{2}+2a'], ['=a^{2}+3a', [0]], [value]], 1), 'unsure');
+    assert.equal(onPage([[value], ['2(x+3)'], ['=2x+3', [1]]], 2), 'slip');
+  });
+}
+test('a value worked out elsewhere counts, however it is written', () => {
+  for (const value of values.filter((value) => value.includes('5') && value !== 'b=a=5')) {
+    const start = [['20=4a'], [value, [0]], ['a^{2}+2a']];
+    assert.equal(onPage([...start, ['=a^{2}+10', [2]]], 3), 'unsure', value);
+    assert.equal(onPage([...start, ['=a^{2}+3a+1', [2]]], 3), 'slip', value);
+  }
+});
+test('an equation to solve gives no value', () => {
+  for (const equation of ['x+6=2x', '9=x^{2}', '\\sqrt{x+2}=x', '10=y(y-3)', '\\begin{cases}x+y=5\\\\x-y=1\\end{cases}']) {
+    assert.equal(onPage([[equation], ['2(x+3)'], ['=2x+3', [1]]], 2), 'slip', equation);
+  }
+});
+
 test('on 2,000 made-up pages with definitions, the page format accepts every hint', () => {
   // The same pages every time, so that a failure can be repeated.
   let seed = 17;
@@ -1156,7 +1272,9 @@ test('on 2,000 made-up pages with definitions, the page format accepts every hin
     const count = pick([1, 1, 2, 3]);
     for (let n = 0; n < count; n++) {
       const name = `${pick(dressed)(pick(letters))}${pick(moreBelow)}${pick(after)}`;
-      lines.push([`${name}=${pick(['5', '5', '-2', 'x', '2x+1'])}`]);
+      const other = pick(['5', '5', '-2', 'x', '2x+1']);
+      const written = [`${name}=${other}`, `${name}=${other}`, `${other}=${name}`, `z=1,${name}=${other}`, `${name}\\approx${other}`, `${name}=\\pm${other}`, `0<${name}`, `\\text{Let }${name}>0`];
+      lines.push([pick(written)]);
     }
     const page = pageOf(lines);
     const answer = checkLine(page, page.lines[1].id);
@@ -1168,6 +1286,327 @@ test('on 2,000 made-up pages with definitions, the page format accepts every hin
   }
   assert.ok(seen.slip > 400 && seen.unsure > 400, JSON.stringify(seen));
 });
+
+// ---- Correct work that a reviewer, thinking like a student, found marked ----
+
+// Each case is a page, and the line on it that got a mark.
+const found = [
+  ['the next case, after one was worked out', [
+    [3, [['(3x-1)(2x+5)=0'], ['3x-1=0', [0]], ['3x=1', [1]], ['2x+5=0', [2]]]],
+    [4, [['2x^{2}-7x+3=0'], ['(2x-1)(x-3)=0', [0]], ['2x-1=0', [1]], ['2x=1', [2]], ['x-3=0', [3]]]],
+    [4, [['3r^{2}+5r-2=0'], ['(3r-1)(r+2)=0', [0]], ['3r-1=0', [1]], ['3r=1', [2]], ['r=-2', [3]]]],
+    [3, [['(x^{2}-4)(x-3)=0'], ['x^{2}-4=0', [0]], ['(x-2)(x+2)=0', [1]], ['x-3=0', [2]]]],
+    [3, [['(1-\\lambda)(\\lambda^{2}-4)=0'], ['\\lambda^{2}-4=0', [0]], ['\\lambda^{2}=4', [1]], ['1-\\lambda=0', [2]]]],
+    [3, [['x(x^{2}+2x-3)=0'], ['x^{2}+2x-3=0', [0]], ['(x+3)(x-1)=0', [1]], ['x=0', [2]]]],
+    [3, [['(x-y)(x+y)=0'], ['x-y=0', [0]], ['x=y', [1]], ['x+y=0', [2]]]],
+    [3, [['\\left|3x+1\\right|=4'], ['3x+1=4', [0]], ['3x=3', [1]], ['-3x-1=4', [2]]]],
+    [3, [['(2x-1)^{2}=9'], ['2x-1=3', [0]], ['2x=4', [1]], ['2x-1=-3', [2]]]],
+    [4, [['x^{2}+6x+1=0'], ['(x+3)^{2}=8', [0]], ['x+3=\\sqrt{8}', [1]], ['x=-3+\\sqrt{8}', [2]], ['x+3=-\\sqrt{8}', [3]]]],
+    [3, [['\\left|x-1\\right|=\\left|2x+3\\right|'], ['x-1=2x+3', [0]], ['-4=x', [1]], ['x-1=-(2x+3)', [2]]]],
+    [3, [['\\left|x^{2}-5\\right|=4'], ['x^{2}-5=4', [0]], ['x^{2}=9', [1]], ['x^{2}-5=-4', [2]]]],
+    [3, [['4^{x}-5\\cdot2^{x}+4=0'], ['(2^{x}-1)(2^{x}-4)=0', [0]], ['2^{x}=1', [1]], ['2^{x}=4', [2]]]],
+    [3, [['4^{x}-5\\cdot2^{x}+4=0'], ['(2^{x}-1)(2^{x}-4)=0', [0]], ['2^{x}-1=0', [1]], ['2^{x}-4=0', [2]]]],
+  ]],
+  ['the other answer has words or more beside it', [
+    [1, [['x^{2}-4x-5=0'], ['x=5', [0]], ['x=-1\\text{ (reject)}', [1]]]],
+    [1, [['x^{2}-4x-5=0'], ['x=5', [0]], ['x=-1\\text{ no}', [1]]]],
+    [1, [['x^{2}-4x-5=0'], ['x=5', [0]], ['x=-1\\text{ is not valid}', [1]]]],
+    [1, [['x^{2}-4x-5=0'], ['x=5', [0]], ['\\text{or }x=-1', [1]]]],
+    [1, [['x^{2}-4x-5=0'], ['x=5', [0]], ['\\text{and }x=-1', [1]]]],
+    [1, [['x^{2}-4x-5=0'], ['x=5', [0]], ['\\lor x=-1', [1]]]],
+    [1, [['x^{2}-4x-5=0'], ['x=5', [0]], ['x_{2}=-1', [1]]]],
+    [1, [['x^{2}-4x-5=0'], ['x=5', [0]], ['x=5,-1', [1]]]],
+    [1, [['x^{2}-4x-5=0'], ['x=5', [0]], ['\\therefore x=5,-1', [1]]]],
+    [1, [['x^{2}-4x-5=0'], ['x=5', [0]], ['x=-1,\\ y=3', [1]]]],
+    [1, [['x^{2}-4x-5=0'], ['x=5', [0]], ['x=-1\\Rightarrow y=3', [1]]]],
+    [1, [['x^{2}-4x-5=0'], ['x=5', [0]], ['\\text{At }x=-1', [1]]]],
+    [1, [['x^{2}-4x-5=0'], ['x=5', [0]], ['x=-1:', [1]]]],
+    [1, [['x^{2}-4x-5=0'], ['x=5', [0]], ['\\Rightarrow x=-1', [1]]]],
+    [1, [['x^{2}-4x-5=0'], ['x=5', [0]], ['x=5\\text{ or }x=-1', [1]]]],
+    [1, [['x^{2}-4x-5=0'], ['x=5', [0]], ['\\left(-1,3\\right)', [1]]]],
+    [1, [['x^{2}-4x-5=0'], ['x=5', [0]], ['\\left\\{5,-1\\right\\}', [1]]]],
+    [1, [['x^{2}-4x-5=0'], ['x=5', [0]], ['-1', [1]]]],
+    [1, [['x^{2}-4x-5=0'], ['x=5', [0]], ['x+1=0'], ['x=-1', [2]]]],
+    [1, [['t^{2}-4t-5=0'], ['t=5', [0]], ['\\text{reject }t=-1', [1]]]],
+  ]],
+  ['words say why an answer is left out', [
+    [2, [['\\text{time can\'t be negative}'], ['t^{2}-4t-5=0'], ['t=5', [1]]]],
+    [2, [['\\text{Let }t\\text{ be the time}'], ['t^{2}-4t-5=0'], ['t=5', [1]]]],
+    [2, [['t\\text{ is positive}'], ['t^{2}-4t-5=0'], ['t=5', [1]]]],
+    [2, [['t\\text{ in seconds}'], ['t^{2}-4t-5=0'], ['t=5', [1]]]],
+    [2, [['\\text{length}>0'], ['t^{2}-4t-5=0'], ['t=5', [1]]]],
+    [2, [['\\text{take positive root}'], ['t^{2}-4t-5=0'], ['t=5', [1]]]],
+    [2, [['t\\nless 0'], ['t^{2}-4t-5=0'], ['t=5', [1]]]],
+    [1, [['t^{2}-4t-5=0'], ['t=5', [0]], ['\\text{as }t\\text{ must be positive}', [1]]]],
+  ]],
+  ['a root or logarithm rules an answer out', [
+    [2, [['y=\\sqrt{t}'], ['t^{2}-4t-5=0'], ['t=5', [1]]]],
+    [2, [['x=\\ln(t)'], ['t^{2}-4t-5=0'], ['t=5', [1]]]],
+    [2, [['s=5\\sqrt{t}'], ['t^{2}-4t-5=0'], ['t=5', [1]]]],
+  ]],
+  ['an expression is set to zero at the end of the line', [
+    [1, [['x^{2}-4'], ['=(x-2)(x+2)=0', [0]]]],
+    [1, [['(1-\\lambda)(2-\\lambda)-6'], ['=\\lambda^{2}-3\\lambda-4=0', [0]]]],
+    [2, [['(1-\\lambda)(2-\\lambda)-6'], ['=\\lambda^{2}-3\\lambda-4', [0]], ['=(\\lambda-4)(\\lambda+1)=0', [1]]]],
+    [1, [['x^{2}-4'], ['=x^{2}-4=0', [0]]]],
+  ]],
+  ['another equation on the page was put in', [
+    [3, [['P^{2}=P'], ['(I-P)^{2}'], ['=I-2P+P^{2}', [1]], ['=I-P', [2]]]],
+    [3, [['A^{2}=A'], ['(I+A)^{2}'], ['=I+2A+A^{2}', [1]], ['=I+3A', [2]]]],
+    [2, [['A^{2}=3A-2I'], ['A^{3}'], ['=3A^{2}-2A', [1]]]],
+    [2, [['AB=I'], ['ABA+B'], ['=A+B', [1]]]],
+    [3, [['x^{2}=x+1'], ['x^{3}'], ['=x\\cdot x^{2}', [1]], ['=x(x+1)', [2]]]],
+    [4, [['m^{2}=m+2'], ['m^{3}'], ['=m(m+2)', [1]], ['=m^{2}+2m', [2]], ['=3m+2', [3]]]],
+    [2, [['\\lambda^{2}=\\lambda+1'], ['\\lambda^{3}'], ['=\\lambda^{2}+\\lambda', [1]]]],
+    [2, [['x^{3}=x+1'], ['x^{4}'], ['=x^{2}+x', [1]]]],
+    [2, [['x+y=5'], ['(x+y)^{2}-2xy'], ['=25-2xy', [1]]]],
+    [2, [['x^{2}+y^{2}=1'], ['x^{2}+y^{2}+xy'], ['=1+xy', [1]]]],
+    [3, [['a+b=5'], ['\\frac{1}{a}+\\frac{1}{b}'], ['=\\frac{a+b}{ab}', [1]], ['=\\frac{5}{ab}', [2]]]],
+    [3, [['ab=1'], ['(a+b)^{2}'], ['=a^{2}+2ab+b^{2}', [1]], ['=a^{2}+b^{2}+2', [2]]]],
+    [2, [['\\frac{r}{h}=\\frac{1}{2}'], ['\\frac{r}{h}+rh'], ['=\\frac{1}{2}+rh', [1]]]],
+    [2, [['p+q=1'], ['np(1-p)+q'], ['=npq+q', [1]]]],
+    [3, [['\\alpha+\\beta=3'], ['\\alpha^{2}+\\beta^{2}'], ['=(\\alpha+\\beta)^{2}-2\\alpha\\beta', [1]], ['=9-2\\alpha\\beta', [2]]]],
+    [2, [['a+2b=0'], ['a+2b+ab'], ['=ab', [1]]]],
+    [2, [['s^{2}+c^{2}=1'], ['1-s^{2}+sc'], ['=c^{2}+sc', [1]]]],
+    [2, [['x^{2}=4'], ['x^{3}+x'], ['=4x+x', [1]]]],
+    [2, [['2x=6'], ['2x+1'], ['=7', [1]]]],
+    [2, [['x-3=0'], ['(x-3)(x+4)+2'], ['=2', [1]]]],
+    [2, [['xy=0'], ['(x+y)^{2}'], ['=x^{2}+y^{2}', [1]]]],
+  ]],
+  ['a constant called A or D takes in a sign or a number', [
+    [1, [['-\\frac{1}{y}=x+A'], ['\\frac{1}{y}=-x+A', [0]]]],
+    [1, [['-\\frac{1}{y}=x+D'], ['y=\\frac{1}{D-x}', [0]]]],
+    [2, [['1-2y=Ae^{-2x}'], ['2y=1-Ae^{-2x}', [0]], ['y=\\frac{1}{2}+Ae^{-2x}', [1]]]],
+    [1, [['1-2y=Ae^{-2x}'], ['y=\\frac{1}{2}-Ae^{-2x}', [0]]]],
+    [1, [['20-T=Ae^{-t}'], ['T=20+Ae^{-t}', [0]]]],
+    [1, [['10-2I=Ae^{-4t}'], ['I=5+Ae^{-4t}', [0]]]],
+    [1, [['-y=x+D'], ['y=-x+D', [0]]]],
+    [1, [['c-xy=0'], ['c=-xy', [0]]]],
+  ]],
+  ['an absolute value or root, right between two numbers', [
+    [1, [['\\left|x+3\\right|'], ['=-x-3', [0]]]],
+    [1, [['\\sqrt{(x+5)^{2}}'], ['=-(x+5)', [0]]]],
+    [1, [['\\frac{\\left|x+3\\right|}{x+3}'], ['=\\frac{-(x+3)}{x+3}', [0]]]],
+    [1, [['\\frac{\\left|x+3\\right|}{x^{2}-9}'], ['=\\frac{-(x+3)}{(x-3)(x+3)}', [0]]]],
+    [1, [['\\left|x^{2}-5x+6\\right|'], ['=-(x^{2}-5x+6)', [0]]]],
+    [1, [['\\left|x-2\\right|+\\left|x-5\\right|'], ['=x-2+5-x', [0]]]],
+    [1, [['\\left|x+4\\right|-\\left|x\\right|'], ['=x+4+x', [0]]]],
+    [1, [['\\left|\\left|x\\right|-2\\right|'], ['=-x-2', [0]]]],
+    [1, [['\\left|\\left|x\\right|-5\\right|'], ['=-x-5', [0]]]],
+    [1, [['\\left|\\left|x\\right|-10\\right|'], ['=-x-10', [0]]]],
+    [1, [['y=\\left|x+3\\right|'], ['=-x-3', [0]]]],
+    [1, [['y=\\left|x+3\\right|'], ['y=-x-3', [0]]]],
+    [1, [['\\left|x\\right|+\\left|y\\right|'], ['=x-y', [0]]]],
+    [1, [['\\left|xy\\right|'], ['=-xy', [0]]]],
+    [1, [['\\sqrt{x^{2}y}'], ['=-x\\sqrt{y}', [0]]]],
+    [1, [['mv^{2}=kx^{2}'], ['v=-x\\sqrt{\\frac{k}{m}}', [0]]]],
+  ]],
+  ['working in cases, where a case may have no answer', [
+    [2, [['x\\ge3'], ['\\left|x-3\\right|=2x'], ['x-3=2x', [1]]]],
+    [2, [['\\text{Case 1: }x\\ge3'], ['\\left|x-3\\right|=2x'], ['x-3=2x', [1]]]],
+    [2, [['x\\ge0'], ['\\left|x\\right|=2x+3'], ['x=2x+3', [1]]]],
+    [2, [['x>0'], ['x\\left|x\\right|=-4'], ['x^{2}=-4', [1]]]],
+    [2, [['x>0'], ['\\sqrt{x^{2}}=3x+8'], ['x=3x+8', [1]]]],
+    [3, [['x\\ge3'], ['x<3'], ['\\left|x-3\\right|=2x'], ['x-3=2x', [2]]]],
+  ]],
+  ['two ranges, of which one is enough', [
+    [2, [['x<-2,\\ x>2'], ['2x^{2}-5x-3=0'], ['x=3', [1]]]],
+    [2, [['x<-2\\text{ and }x>2'], ['2x^{2}-5x-3=0'], ['x=3', [1]]]],
+    [2, [['x<-2\\quad x>2'], ['2x^{2}-5x-3=0'], ['x=3', [1]]]],
+    [2, [['x<-2,\\ x>2'], ['(x-3)(x+5)(x-1)=0'], ['x=3\\lor x=-5', [1]]]],
+  ]],
+  ['conditions count together where they can', [
+    [4, [['x>0'], ['x<5'], ['x<0'], ['(x+1)(x-2)(x-6)=0'], ['x=2', [3]]]],
+    [4, [['x>0'], ['x<5'], ['x>9'], ['(x+1)(x-2)(x-6)=0'], ['x=2', [3]]]],
+    [4, [['x>0'], ['y>0'], ['y<-9'], ['\\sqrt{x^{2}y^{2}}'], ['=xy', [3]]]],
+  ]],
+  ['a condition on x counts for x_1', [
+    [2, [['x>0'], ['x_{1}^{2}=4'], ['x_{1}=2', [1]]]],
+    [2, [['t\\ge0'], ['t_{1}^{2}=4'], ['t_{1}=2', [1]]]],
+    [2, [['v>0'], ['v_0^{2}=4'], ['v_0=2', [1]]]],
+    [3, [['x>0'], ['x<5'], ['(x_{1}+1)(x_{1}-2)(x_{1}-6)=0'], ['x_{1}=2', [2]]]],
+  ]],
+  ['a condition written in another way', [
+    [2, [['x>0\\ y>0'], ['x^{2}=4'], ['x=2', [1]]]],
+    [2, [['x>0\\ y>0'], ['y^{2}=4'], ['y=2', [1]]]],
+    [2, [['x>1,000'], ['(x-500)(x-2000)=0'], ['x=2000', [1]]]],
+    [2, [['x>2,5'], ['(x-2)(x-3)=0'], ['x=3', [1]]]],
+    [2, [['x\\in(0,5)'], ['x^{2}=4'], ['x=2', [1]]]],
+    [2, [['x\\in\\left[0,\\infty\\right)'], ['x^{2}=4'], ['x=2', [1]]]],
+    [2, [['x\\in(0,5)\\cup(7,9)'], ['x^{2}=4'], ['x=2', [1]]]],
+    [2, [['x\\notin\\{1\\}'], ['(x-1)(x-3)=0'], ['x=3', [1]]]],
+    [2, [['x\\gg1'], ['(x-1)(x-3)=0'], ['x=3', [1]]]],
+    [2, [['n\\in\\mathbb{Z}'], ['2n^{2}-5n-3=0'], ['n=3', [1]]]],
+    [2, [['n\\in\\mathbb{N}'], ['n^{2}=4'], ['n=2', [1]]]],
+  ]],
+  ['a constant of integration that turns around where it stands', [
+    [1, [['\\frac{1}{y}=-x-A'], ['\\frac{1}{y}=A-x', [0]]]],
+    [1, [['2y=-x-A'], ['y=-\\frac{x}{2}-A', [0]]]],
+    [1, [['y=-2(x+B)'], ['y=-2x+B', [0]]]],
+  ]],
+  ['half goes up', [
+    [1, [['15\\cdot9'], ['=140', [0]]]],
+    [1, [['-15\\cdot9'], ['=-140', [0]]]],
+  ]],
+  ['a limit or an interval says where x is', [
+    [2, [['x\\to-4^{-}'], ['\\left|x+4\\right|'], ['=-(x+4)', [1]]]],
+    [2, [['x\\to-\\infty'], ['\\left|x+4\\right|'], ['=-(x+4)', [1]]]],
+    [2, [['\\left[2,3\\right]'], ['\\left|x^{2}-5x+6\\right|'], ['=-(x^{2}-5x+6)', [1]]]],
+  ]],
+  ['the same angle, a full turn further', [
+    [1, [['-\\frac{\\pi}{4}'], ['=\\frac{7\\pi}{4}', [0]]]],
+    [1, [['\\theta=-\\frac{\\pi}{4}'], ['=\\frac{7\\pi}{4}', [0]]]],
+    [1, [['\\frac{9\\pi}{4}'], ['=\\frac{\\pi}{4}', [0]]]],
+    [1, [['-45'], ['=315', [0]]]],
+    [1, [['2x=-\\frac{\\pi}{3}+2\\pi n'], ['2x=\\frac{5\\pi}{3}+2\\pi n', [0]]]],
+    [1, [['2\\theta=\\frac{\\pi}{2}'], ['2\\theta=\\frac{5\\pi}{2}', [0]]]],
+  ]],
+  ['degrees to radians', [
+    [1, [['60'], ['=\\frac{\\pi}{3}', [0]]]],
+  ]],
+  ['an approximation inside an equation', [
+    [1, [['\\frac{1}{(1-x)^{2}}=1.02'], ['1+2x=1.02', [0]]]],
+    [1, [['\\frac{F}{m}=\\frac{k}{(1-x)^{2}}'], ['F=mk(1+2x)', [0]]]],
+    [1, [['\\frac{F}{m}=k(e^{x}-1)'], ['F=mkx', [0]]]],
+    [1, [['ma=\\frac{k}{(1-x)^{2}}-k'], ['a=\\frac{2kx}{m}', [0]]]],
+    [1, [['ma=k(1+x)^{5}-k'], ['a=\\frac{5kx}{m}', [0]]]],
+    [1, [['\\frac{y}{k}=e^{-x}'], ['y=k(1-x)', [0]]]],
+    [1, [['\\frac{g}{G}=\\frac{M}{(R+h)^{2}}'], ['g=\\frac{GM}{R^{2}}\\left(1-\\frac{2h}{R}\\right)', [0]]]],
+    [1, [['2y=\\frac{1}{r-d}-\\frac{1}{r+d}'], ['y=\\frac{d}{r^{2}}', [0]]]],
+    [1, [['\\frac{x(0.1+x)}{0.1-x}=0.00002'], ['x=0.00002', [0]]]],
+  ]],
+  ['the first terms of the series for e', [
+    [1, [['e'], ['=1+1+\\frac{1}{2}', [0]]]],
+    [1, [['e^{2}'], ['=1+2+\\frac{4}{2}+\\frac{8}{6}', [0]]]],
+  ]],
+  ['a whole number, rounded', [
+    [1, [['1234'], ['=1230', [0]]]],
+    [1, [['37\\cdot 41'], ['=1520', [0]]]],
+    [1, [['25\\cdot 25'], ['=630', [0]]]],
+    [1, [['147'], ['=150', [0]]]],
+    [1, [['F=25\\cdot 25'], ['F=630', [0]]]],
+    [1, [['2F=1250'], ['F=630', [0]]]],
+  ]],
+  ['a second condition, not a consequence', [
+    [1, [['2x+1>5'], ['3x-2<10', [0]]]],
+    [1, [['2x+5\\geq 1'], ['9-x\\geq 2', [0]]]],
+    [1, [['4x-1>3'], ['x+2<9', [0]]]],
+  ]],
+];
+for (const [why, cases] of found) {
+  for (const [at, lines] of cases) {
+    test(`quiet, ${why}: ${lines.map(([latex]) => latex).join('  |  ')}`, () => {
+      for (const i of lines.keys()) {
+        assert.notEqual(onPage(lines, i), 'slip', `line ${i}, found at ${at}`);
+      }
+    });
+  }
+}
+
+// Close to the cases above, but wrong.
+const stillSlips = [
+  // This is no answer of a line further up.
+  [3, [['(3x-1)(2x+5)=0'], ['3x-1=0', [0]], ['3x=1', [1]], ['2x-5=0', [2]]]],
+  // The other answer is missing, or what is beside it isn't one.
+  [1, [['x^{2}-4x-5=0'], ['x=5', [0]], ['x=-2\\text{ m}', [1]]]],
+  [1, [['x^{2}-4x-5=0'], ['x=5', [0]], ['\\left(5,3\\right)', [1]]]],
+  [1, [['x(x-1)(x+1)=0'], ['x=0', [0]], ['x=1\\text{ or}', [1]]]],
+  [2, [['\\text{Solve for }t'], ['t^{2}-4t-5=0'], ['t=5', [1]]]],
+  [2, [['\\text{Question 3}'], ['t^{2}-4t-5=0'], ['t=5', [1]]]],
+  // Words excuse a missing answer, not a wrong one.
+  [2, [['\\text{time can\'t be negative}'], ['t^{2}-4t-5=0'], ['t=6', [1]]]],
+  [2, [['y=\\sqrt{t+5}'], ['t^{2}-4t-5=0'], ['t=5', [1]]]],
+  [1, [['(1-\\lambda)(2-\\lambda)-6'], ['=\\lambda^{2}-3\\lambda+4=0', [0]]]],
+  [1, [['x^{2}-4'], ['=(x-2)(x+2)=1', [0]]]],
+  [2, [['x^{2}=x+1'], ['x^{3}'], ['=x(x-1)', [1]]]],
+  [2, [['a+b=5'], ['\\frac{1}{a}+\\frac{1}{b}'], ['=\\frac{6}{ab}', [1]]]],
+  [1, [['20-T=Ae^{-t}'], ['T=-20+Ae^{-t}', [0]]]],
+  [1, [['1-2y=Ae^{-2x}'], ['y=1-Ae^{-2x}', [0]]]],
+  [1, [['\\left|x+3\\right|'], ['=-x+3', [0]]]],
+  [1, [['\\left|x^{2}-5x+6\\right|'], ['=x^{2}-5x-6', [0]]]],
+  [1, [['\\left|x-2\\right|+\\left|x-5\\right|'], ['=x+2+5-x', [0]]]],
+  [1, [['\\sqrt{x^{2}y}'], ['=-xy', [0]]]],
+  [1, [['-\\frac{\\pi}{4}'], ['=\\frac{3\\pi}{4}', [0]]]],
+  [1, [['60'], ['=\\frac{\\pi}{4}', [0]]]],
+  [1, [['\\frac{F}{m}=\\frac{k}{(1-x)^{2}}'], ['F=mk(1-2x)', [0]]]],
+  [1, [['\\frac{1}{(1-x)^{2}}=1.02'], ['1-2x=1.02', [0]]]],
+  [1, [['\\frac{y}{k}=e^{-x}'], ['y=k(1+x)', [0]]]],
+  [1, [['e'], ['=1+1+\\frac{1}{3}', [0]]]],
+  [1, [['37\\cdot 41'], ['=1540', [0]]]],
+  [1, [['37\\cdot 41'], ['=1510', [0]]]],
+  [1, [['98'], ['=100', [0]]]],
+  [1, [['2x+4>6'], ['x+2>5', [0]]]],
+  [1, [['2x+1>5'], ['2x-1>5', [0]]]],
+  [1, [['2x+1>5'], ['2x>6', [0]]]],
+  // 180 was there already, so nobody rounded to it.
+  [1, [['x+47+68=180'], ['x+116=180', [0]]]],
+  [1, [['2(x+2)+x=180'], ['2x+2+x=180', [0]]]],
+  [1, [['x-2=250'], ['x+2=250', [0]]]],
+  // An area or a volume isn't an angle.
+  [1, [['A=\\pi\\cdot4^{2}'], ['A=8\\pi', [0]]]],
+  [1, [['V=9\\pi-4\\pi'], ['V=13\\pi', [0]]]],
+  [1, [['C=2\\pi\\cdot2'], ['C=2\\pi', [0]]]],
+  [1, [['V=3\\pi-\\pi'], ['V=4\\pi', [0]]]],
+  // Multiplied by -3, with one wrong sign.
+  [1, [['-\\frac{x}{3}+2<5'], ['x-6<-15', [0]]]],
+  [1, [['\\frac{x}{7}-2<5'], ['x+14<35', [0]]]],
+  // What else is on the page has nothing to do with these.
+  [2, [['0<x<10'], ['x+7=13'], ['x=10', [1]]]],
+  [2, [['2p+3>5'], ['9p=4p+10'], ['13p=10', [1]]]],
+  // No number meets both conditions, so they belong to two problems or two cases.
+  [3, [['x>0'], ['x<0'], ['2(x+3)'], ['=2x+3', [2]]]],
+  [3, [['x\\ge0'], ['x<0'], ['2(x+3)'], ['=2x+3', [2]]]],
+  [3, [['x>3'], ['x<1'], ['2(x+3)'], ['=2x+3', [2]]]],
+  [3, [['\\text{Case 1: }x>0'], ['\\text{Case 2: }x<0'], ['2(x+3)'], ['=2x+3', [2]]]],
+  [5, [['2x>6'], ['x>3', [0]], ['4x<4'], ['x<1', [2]], ['2(x+3)'], ['=2x+3', [4]]]],
+  [3, [['x>y'], ['y>x'], ['2(x+3y)'], ['=2x+3y', [2]]]],
+  [4, [['x>0'], ['y>0'], ['y<0'], ['2(x+3y)'], ['=2x+3y', [3]]]],
+  // Both are only true for 0, and nobody means that by two cases.
+  [3, [['x\\ge0'], ['x\\le0'], ['(x+3)^{2}'], ['=x^{2}+9', [2]]]],
+  // What kind of number a letter is explains a missing answer at most, and here none is missing.
+  [2, [['n\\in\\mathbb{Z}'], ['2(n+3)'], ['=2n+3', [1]]]],
+  [2, [['n\\in\\mathbb{N}'], ['n+7=9'], ['n=16', [1]]]],
+  [2, [['n\\in\\mathbb{Z}'], ['n^{2}=4'], ['n=2', [1]]]],
+  [2, [['x\\in[0,1]'], ['2(x+3)'], ['=2x+3', [1]]]],
+  [2, [['x\\in(-5,5)'], ['x^{2}=4'], ['x=2', [1]]]],
+  [2, [['x>1,000'], ['2(x+3)'], ['=2x+3', [1]]]],
+  [2, [['x\\text{-intercepts}'], ['x^{2}-4=0'], ['x=2', [1]]]],
+  [2, [['x\\text{ increases}'], ['x^{2}-4=0'], ['x=2', [1]]]],
+  [2, [['x_{2}>0'], ['x_{1}^{2}=4'], ['x_{1}=2', [1]]]],
+  [2, [['x>0'], ['2(x_{1}+3)'], ['=2x_{1}+3', [1]]]],
+  // 135 rounds to 140, never to 130.
+  [1, [['15\\cdot9'], ['=130', [0]]]],
+  [1, [['x+20=155'], ['x=130', [0]]]],
+  [1, [['-15\\cdot9'], ['=-130', [0]]]],
+  // Only the number in front of the letter is wrong.
+  [1, [['4x+8<20'], ['2x+2<5', [0]]]],
+  [1, [['\\frac{2x}{3}+4<6'], ['6x+12<18', [0]]]],
+  [1, [['6x-4>10'], ['2x-2>5', [0]]]],
+  // Right only where x and y are the same, which is no region.
+  [1, [['\\sqrt{x^{2}-y^{2}}'], ['=x-y', [0]]]],
+  [1, [['\\left|x-y\\right|'], ['=2\\left|x-y\\right|', [0]]]],
+  [1, [['\\sqrt{4x-4y}'], ['=4\\sqrt{x-y}', [0]]]],
+  [1, [['\\left|a-b\\right|'], ['=-\\left|b-a\\right|', [0]]]],
+  [2, [['x-3=0'], ['(x-3)^{2}'], ['=x^{2}-9', [1]]]],
+  [2, [['x+1=0'], ['2(x+3)'], ['=x+5', [1]]]],
+  [2, [['\\text{Find the value of }t\\text{.}'], ['t^{2}-4t-5=0'], ['t=5', [1]]]],
+  // The other answer of the first line, but reached with a wrong sign.
+  [3, [['x^{2}-9=0'], ['2x-6=0', [0]], ['2x=6', [1]], ['x=-3', [2]]]],
+  // A is what the writer looks for here, not a constant.
+  [1, [['A-vt=0'], ['A=-vt', [0]]]],
+  [1, [['y-B=8x'], ['y=8x-B', [0]]]],
+  [1, [['y-A=2x'], ['y=2x-A', [0]]]],
+  [1, [['y=2x-B'], ['y-B=2x', [0]]]],
+  [1, [['y=-2x+B'], ['y+B=-2x', [0]]]],
+  [1, [['3x-A=y'], ['3x=y-A', [0]]]],
+  [1, [['2x-A=3y'], ['2x=3y-A', [0]]]],
+  [1, [['y=2x-B'], ['x=\\frac{y-B}{2}', [0]]]],
+  [1, [['2(x-A)=y'], ['2x-A=y', [0]]]],
+  [1, [['y=\\frac{x-A}{3}'], ['y=\\frac{x}{3}-A', [0]]]],
+];
+for (const [at, lines] of stillSlips) {
+  test(`still a slip: ${lines.map(([latex]) => latex).join('  |  ')}`, () => assert.equal(onPage(lines, at), 'slip'));
+}
 
 // Each condition on a page gives another reading of the step, and for this step each one is a lot of work.
 const heavyStep = [['(a+b+c+d)^{3}<(a+b+c+d)^{2}'], ['a^{3}+b^{3}+c^{3}+d^{3}>(a+b+c+d)^{2}', [0]]];

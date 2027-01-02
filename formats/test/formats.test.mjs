@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { checkProblems, decode, pageProblems, rangeProblem } from '../validate.mjs';
-import { definition, lettersUsed } from '../latex.mjs';
+import { conditions, definitions, insideRootsAndLogs, lettersUsed, numbersIn, remarks } from '../latex.mjs';
 
 const read = (name) => JSON.parse(readFileSync(new URL(`../examples/${name}.json`, import.meta.url), 'utf8'));
 const otherId = '00000000-0000-4000-8000-000000009999';
@@ -135,6 +135,10 @@ const unlinked = [
   ['{v}_{1}=5', '2v', '=10=11'],
   ['\\text{Let }a=5', '2a', '=10=11'],
   [' a = 5', '2a', '=10=11'],
+  // Turned around, in a list or a system, or with more than one value.
+  ...['5=a', 'b=3,a=5', 'a=5;b=3', 'b=a=5', '\\begin{cases}a=5\\\\b=3\\end{cases}', 'a=\\pm2', 'a=2\\lor a=3', 'a\\approx5', 'a:=5', '\\text{Let }b=3,a=5', '(a=5)', 'a=5\\text{ m}'].map(
+    (written) => [written, '2a', '=10=11'],
+  ),
 ];
 for (const [definition, before, after] of unlinked) {
   test(`catches ${before} when ${definition} is not linked`, () => {
@@ -166,6 +170,11 @@ const unrelated = [
   ['x(x+1)=6', '2x'],
   ['a(b+c)=6', '2a'],
   ['x<5', '2x'],
+  ['5>x', '2x'],
+  ['b=3,x<5', '2x'],
+  ['x+2=x', '2x'],
+  ['P(X=2)=0.3', '2X'],
+  ['\\sum_{x=1}^{5}x=b', '2x'],
   ['a=5\\ne6', '2a'],
   ['\\text{a}=5', '2a'],
 ];
@@ -178,9 +187,37 @@ for (const [definition, before] of unrelated) {
 test('very long or half-written names are not a problem', () => {
   const many = 20000;
   for (const name of ['\\vec'.repeat(many), '\\vec{'.repeat(many), 'x_{'.repeat(2000), '{'.repeat(many), 'x_', 'x^', 'f(', 'f()', '\\vec', '}', '']) {
-    assert.doesNotThrow(() => definition(`${name}=5`));
+    assert.doesNotThrow(() => definitions(`${name}=5`));
+    assert.doesNotThrow(() => conditions(`${name}>5`));
     assert.doesNotThrow(() => lettersUsed([name]));
   }
+});
+
+test('a long list of names or brackets is quick to read', () => {
+  const many = 20000;
+  const start = Date.now();
+  for (const line of [`${'a,'.repeat(many)}a>0`, `${'a='.repeat(many)}5`, `${'('.repeat(many)}a>0${')'.repeat(many)}`, `a=${'\\pm'.repeat(many)}5`, 'a>0,'.repeat(many)]) {
+    definitions(line);
+    conditions(line);
+  }
+  const time = Date.now() - start;
+  assert.ok(time < 5000, `${time} ms`);
+});
+test('a remark in brackets counts', () => {
+  assert.deepEqual(conditions('x=2\\ (x>0)').map(({ latex }) => latex), ['x>0']);
+  assert.deepEqual(conditions('x=2\\quad\\left(x>0\\right)').map(({ latex }) => latex), ['x>0']);
+  assert.deepEqual(definitions('P(X=2)=0.3').map(({ letter }) => letter), []);
+});
+test('a condition says which letters it is about', () => {
+  const about = (latex) => conditions(latex).map(({ letters, latex: plain }) => [letters.map(({ letter }) => letter).join(), plain]);
+  assert.deepEqual(about('\\text{Let }x\\,>0'), [['x', 'x\\,>0']]);
+  assert.deepEqual(about('0\\leqslant x<5'), [['x', '0\\le x<5']]);
+  assert.deepEqual(about('x,y>0'), [['x', 'x>0'], ['y', 'y>0']]);
+  assert.deepEqual(about('x<y'), [['x,y', 'x<y']]);
+  // Not x: f(x) is positive, not x itself.
+  assert.deepEqual(about('f(x)>0'), [['f', 'f(x)>0']]);
+  assert.deepEqual(about('a=5'), []);
+  assert.deepEqual(about('x\\in\\mathbb{R}'), []);
 });
 
 /** The more-slips page, with its a=5 swapped for another definition that its step does not follow. */
@@ -249,4 +286,75 @@ test('a range covers whole commands and closed braces', () => {
   assert.match(rangeProblem([2, 11], latex), /in half/);
   assert.match(rangeProblem([5, 7], latex), /open/);
   assert.match(rangeProblem([0, 15], '\\begin{pmatrix}1\\end{pmatrix}'), /open/);
+});
+
+test('remarks says what the words in a line are about', () => {
+  const about = (latex) => {
+    const { words, letters, hasNoLetter } = remarks(latex);
+    return [words, [...letters].join(), hasNoLetter];
+  };
+  assert.deepEqual(about('t\\text{ is positive}'), ['ispositive', 't', false]);
+  assert.deepEqual(about('\\text{length}>0'), ['length', '', true]);
+  assert.deepEqual(about('x=-2\\text{ m}'), ['m', '', false]);
+  assert.deepEqual(about('x=-2'), ['', '', false]);
+  // These only begin like is or in.
+  assert.deepEqual(about('x\\text{-intercepts}'), ['-intercepts', '', false]);
+  assert.deepEqual(about('x\\text{ increases}'), ['increases', '', false]);
+});
+
+test('numbersIn reads a list, a point or a set, and nothing else', () => {
+  assert.deepEqual(numbersIn('-1'), ['-1']);
+  assert.deepEqual(numbersIn('\\left(-1,3\\right)'), ['-1', '3']);
+  assert.deepEqual(numbersIn('\\left\\{2,\\frac{1}{2}\\right\\}'), ['2', '\\frac{1}{2}']);
+  for (const latex of ['x=1', '1+2', '(x,3)', '']) {
+    assert.deepEqual(numbersIn(latex), [], latex);
+  }
+});
+
+test('insideRootsAndLogs finds what may not be negative', () => {
+  assert.deepEqual(insideRootsAndLogs('y=\\sqrt{t}+\\ln\\left(x-1\\right)'), ['t', 'x-1']);
+  assert.deepEqual(insideRootsAndLogs('y=\\sqrt[3]{t}'), []);
+  assert.deepEqual(insideRootsAndLogs('y=\\sqrt{'), []);
+});
+
+test('conditions gives every number that is ruled out', () => {
+  const about = (latex) => conditions(latex).map(({ latex: plain, isChoice }) => [plain.replace(/[ +]/g, ''), isChoice]);
+  for (const latex of ['x\\ne2,-2', 'x\\ne\\pm2', 'x\\ne2\\text{ or }-2', 'x\\ne2\\lor x\\ne-2']) {
+    assert.deepEqual(about(latex), [['x\\ne2', false], ['x\\ne-2', false]], latex);
+  }
+  assert.deepEqual(about('x>2\\lor x<-2'), [['x>2', true], ['x<-2', true]]);
+});
+
+test('conditions reads a set as the numbers in it', () => {
+  const about = (latex) => conditions(latex).map(({ latex: plain, isKind }) => [plain.replace(/ /g, ''), isKind]);
+  assert.deepEqual(about('x\\in(0,5]'), [['0<x\\le5', false]]);
+  assert.deepEqual(about('x\\in\\left[0,\\infty\\right)'), [['0\\lex', false]]);
+  assert.deepEqual(about('x\\in(-\\infty,2)'), [['x<2', false]]);
+  assert.deepEqual(about('x\\in(-\\infty,\\infty)'), []);
+  assert.deepEqual(about('x\\notin\\{1,2\\}'), [['x\\ne1', false], ['x\\ne2', false]]);
+  assert.deepEqual(about('n\\in\\mathbb{Z}'), [['n\\in\\mathbb{Z}', true]]);
+  // This is more than a kind of number, and nothing here can read it.
+  assert.deepEqual(about('x\\in\\mathbb{Z}^{+}'), [['x\\in\\mathbb{Z}^{+}', false]]);
+  assert.deepEqual(about('x\\in(0,1)\\cup(2,3)'), [['x\\in(0,1)\\cup(2,3)', false]]);
+});
+
+test('conditions keeps a number whole, and two conditions apart', () => {
+  const about = (latex) => conditions(latex).map(({ latex: plain }) => plain);
+  assert.deepEqual(about('x>1,000'), ['x>1000']);
+  assert.deepEqual(about('x>2,5'), ['x>2.5']);
+  assert.deepEqual(about('x>0,5<y'), ['x>0', '5<y']);
+  assert.deepEqual(about('x>0,y>5'), ['x>0', 'y>5']);
+  assert.deepEqual(about('x\\ne2,300'), ['x\\ne2', 'x\\ne300']);
+  assert.deepEqual(about('x>0\\ y>0'), ['x>0', 'y>0']);
+  // Here the 2 belongs to the x.
+  assert.equal(about('0<2\\ x<5').length, 1);
+});
+
+test('a line of roots that never close is quick to read', () => {
+  const start = performance.now();
+  assert.deepEqual(insideRootsAndLogs('\\sqrt{'.repeat(20000)), []);
+  remarks('\\text{'.repeat(20000));
+  conditions('\\text{'.repeat(20000));
+  conditions('x\\ne('.repeat(20000));
+  assert.ok(performance.now() - start < 1000);
 });
