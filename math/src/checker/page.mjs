@@ -1,15 +1,19 @@
 // Finds the step that ends at one line of a page, and checks it.
-import { definition, isContinued, isStatement, lettersUsed, mattersTo, tokens } from '../../../formats/latex.mjs';
+import { conditions, definition, equationsIn, isContinued, isStatement, lettersUsed, mattersTo, tokens } from '../../../formats/latex.mjs';
 import { attempt, isOutOfSteps } from '../attempt.mjs';
+import { spend } from '../rational.mjs';
 import { check, idMaker } from './check.mjs';
+import { areAnswers, missingAnswers, ruleOutAll } from './conditions.mjs';
 import { readLine } from './line.mjs';
 
 const unsure = { verdict: 'unsure' };
 // All the other readings of a page share this much work, which is about a second. A page can have many lines
-// that need one, and with a limit for each they would add up.
+// that need one, and with a limit for each they would add up. All the conditions on a page share as much again.
 const mostSteps = 250000;
 // One reading may not spend all of it on explaining. No step in our test sets needs more than 60000.
 const mostToExplain = 100000;
+// For each symbol in a line that may hold a condition.
+const stepsToRead = 10;
 
 /** Checks one line of a page in the shared format against the lines it follows. */
 export function checkLine(page, id, options) {
@@ -21,7 +25,7 @@ export function checkLine(page, id, options) {
   if (answer.verdict !== 'slip') return answer;
   // Something else on the page may show what the writer had in mind. If the step isn't a slip
   // once that is counted, stay quiet.
-  if (mayBeExcused(page, step, options)) {
+  if (mayBeExcused(page, step, options) || mayBeRuledOut(page, step)) {
     return unsure;
   }
   return answer;
@@ -61,6 +65,88 @@ function mayBeExcused(page, step, { onError, explainSteps = mostToExplain } = {}
   }
   // Too much work in between gives a problem instead of an answer.
   return excused !== false;
+}
+
+/** Whether the step only leaves out answers that conditions elsewhere on the page rule out, or might. */
+function mayBeRuledOut(page, step) {
+  const ruledOut = attempt(() => {
+    // If the answers take too much work to find, the step keeps its verdict.
+    const missing = attempt(() => missingAnswers(step));
+    if (missing === null || missing.problem) {
+      return false;
+    }
+    return ruleOutAll(missing, conditionsBeside(page, step));
+  }, mostSteps);
+  // As above, too much work gives a problem instead of an answer.
+  return ruledOut !== false;
+}
+
+/**
+ * What `conditions` gives for each line that isn't part of the step. A list such as x\in\{2,3\} is left out if it
+ * may be the answers of another problem: if it follows an equation, or if all its numbers fit one on the page.
+ */
+function* conditionsBeside(page, step) {
+  const quotes = [...step.from, ...(step.earlier ?? []), ...(step.beside ?? []), step.to];
+  const isInStep = (line) => quotes.some((quote) => quote.line === line.id);
+  const below = linesBelow(page, step.to.line);
+  const lines = new Map(page.lines.map((line) => [line.id, line]));
+  // The equations in each line, by its id. Most pages have no such list, so this waits for one.
+  const known = new Map();
+  const equationsOf = (line) => {
+    if (!known.has(line.id)) {
+      const { latex } = line.reading;
+      spend(latex.length * stepsToRead);
+      known.set(line.id, equationsIn(latex));
+    }
+    return known.get(line.id);
+  };
+  for (const line of page.lines) {
+    if (!line.reading || isInStep(line)) {
+      continue;
+    }
+    const found = conditions(line.reading.latex);
+    if (found === null) {
+      continue;
+    }
+    // Reading is work too.
+    spend(line.reading.latex.length * stepsToRead);
+    // What follows from a step can't explain it.
+    if (below.has(line.id)) {
+      continue;
+    }
+    if (!found.some(({ isList }) => isList)) {
+      yield found;
+      continue;
+    }
+    const others = found.filter(({ isList }) => !isList);
+    if (!followsEquation(lines, line, equationsOf)) {
+      const equations = page.lines.filter((other) => other.reading && !isInStep(other)).flatMap(equationsOf);
+      others.push(...found.filter((part) => part.isList && !areAnswers(part, equations)));
+    }
+    yield others;
+  }
+}
+
+/** Whether a line further up the same work has an equation, or is on another page, where we can't see it. */
+function followsEquation(lines, line, equationsOf) {
+  const seen = new Set();
+  const queue = [...line.follows];
+  while (queue.length > 0) {
+    const next = queue.pop();
+    if (next.page) {
+      return true;
+    }
+    if (seen.has(next.line)) {
+      continue;
+    }
+    seen.add(next.line);
+    const above = lines.get(next.line);
+    if (above?.reading && equationsOf(above).length > 0) {
+      return true;
+    }
+    queue.push(...(above?.follows ?? []));
+  }
+  return false;
 }
 
 /**
@@ -162,4 +248,28 @@ function isBelow(page, line, id, seen = new Set()) {
   if (seen.has(line?.id)) return false;
   seen.add(line?.id);
   return Boolean(line?.follows.some((ref) => ref.line === id || isBelow(page, page.lines.find((other) => other.id === ref.line), id, seen)));
+}
+
+/** The ids of all lines that `isBelow` is true for, found in one go. */
+function linesBelow(page, id) {
+  const next = new Map();
+  for (const line of page.lines) {
+    for (const ref of line.follows) {
+      if (!next.has(ref.line)) {
+        next.set(ref.line, []);
+      }
+      next.get(ref.line).push(line.id);
+    }
+  }
+  const below = new Set();
+  const queue = [id];
+  while (queue.length > 0) {
+    for (const line of next.get(queue.pop()) ?? []) {
+      if (!below.has(line)) {
+        below.add(line);
+        queue.push(line);
+      }
+    }
+  }
+  return below;
 }

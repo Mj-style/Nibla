@@ -34,6 +34,19 @@ The whole explanation has one limit on its work, as big as the one for the verdi
 
 `page.mjs` finds the step on a page. It also looks at the rest of the page before it marks anything: a condition such as x > 0, a value worked out elsewhere, or the other answer written further down. All these other readings share one limit, again as big as the one for the verdict, so a long page can't add up to a long wait. If it runs out before every reading is checked, the answer is `unsure`, because the reading that explains the step may be among the rest.
 
+**Conditions, however they are written** (`conditions.mjs`). After x² = 4, the line x = 2 leaves out -2. If `0<x` or `x\in(0,5]` stands elsewhere on the page, that is fine, so the answer is `unsure`. There is one rule: the step leaves out answers, adds none, and the conditions rule out every answer it leaves out. So it is only about equations in one letter, and these conditions excuse nothing else.
+
+- A condition has to be about that letter alone. One on `x_{i}` counts for `x_{1}` too.
+- A condition that also rules out an answer the step keeps explains nothing. If it belongs to this problem, the kept answer is wrong.
+- A condition we can't read in full, such as `\ln x>0`, may rule out any answer.
+- Each number in the new line stands for one old answer. After (2x - 3)(x - 2) = 0, x = 2 is not also 3/2 rounded to a whole number, so 3/2 is left out. A new number counts as an old answer rounded if it is off by less than one in its last digit, or by at most 2%. A whole number has to be within 2% of a fraction, because nobody rounds 5/4 to 1. Any other new number is an added answer.
+- If we can't find every answer of the new line, the step keeps its verdict. For the old line, the answers we can find decide. So a left-out answer we can't find, such as the one near 1.67 in (x² - 4)(x³ - x - 3) = 0, stays hidden.
+- A list such as `x\in\{2,3\}` may be a condition or the answers of another problem. It counts as answers if it follows an equation, or if all its numbers fit an equation elsewhere on the page.
+- It can't tell which problem a condition belongs to. So a condition of another problem on the page can hide a forgotten answer.
+- All the conditions on a page share one limit on their work, as big as the one for the other readings. If it runs out, the answer is `unsure`.
+
+An older and wider rule in `page.mjs` still reads the plainest conditions, such as `x>0` and `x\ne0`. It may excuse other steps too.
+
 [Decision 7](../../../docs/adr/0007-the-checker-stays-quiet-about-habits.md) explains steps 4 and 6 with examples.
 
 ## What the caller must do
