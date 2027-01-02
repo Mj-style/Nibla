@@ -17,6 +17,7 @@ Never commit a file made with --lines. It holds real handwriting.
 import argparse
 import importlib.util
 import json
+import math
 import os
 import random
 
@@ -40,6 +41,16 @@ def zigzag(left, top, legs, width=1.0, height=1.0):
             points.append([left, top])
     points[-1][1] = top + height
     return points
+
+
+def shaky_circle(chance, x, y, radius, points, amount):
+    """A circle with many points, each moved a little by a hand that shakes."""
+    stroke = []
+    for place in range(points):
+        angle = 2 * math.pi * place / (points - 1)
+        stroke.append([round(x + radius * math.cos(angle) + chance.gauss(0, amount), 3),
+                       round(y + radius * math.sin(angle) + chance.gauss(0, amount), 3)])
+    return stroke
 
 
 def unlucky_limit():
@@ -81,6 +92,46 @@ def edge_cases():
     add("empty strokes", [[], [[0, 0], [9, 4]], [], [], [[12, 0], [12, 9]], []])
     add("no strokes", [])
     add("only empty strokes", [[], []])
+
+    # Crowded points. The limit is 2.9% of the size, and the size is 100 here.
+    for name, far in [("just nearer than the limit", 2.8999999), ("exactly at the limit", 2.9), ("just past the limit", 2.9000001)]:
+        add(name, [[[0, 0], [far, 0], [50, 40], [100, 0]]])
+    add("crowded near the end", [[[0, 0], [99, 1], [99.5, 0.5], [100, 0]], [[7, 9], [7, 10], [8, 9]], [[3, 3]]])
+    add("drifting away slowly", [[[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [90, 100]]])
+    # Every digit is under 15% of the bar, so it looks like a dot to the normal size.
+    bar = [[[0, 50], [2000, 50]]]
+    for place in range(8):
+        bar.append(shaky_circle(random.Random(place), place * 200, 0, 40, 60, 0))
+    add("a long bar over digits", bar)
+    for name, digits in [("a long bar hides a line that is too long", 60), ("a long bar over a line that fits", 30)]:
+        strokes = [[[0, 60], [6000, 60]]]
+        for place in range(digits):
+            strokes.append(shaky_circle(random.Random(place), place * 100, 0, 40, 12, 0))
+        add(name, strokes)
+    for count, left_out in [(4, "a quarter"), (5, "under a quarter")]:
+        sizes = [[[0, 0], [1000, 0]]]
+        for place in range(count - 1):
+            sizes.append([[0, 20 * place], [1, 20 * place], [60, 20 * place]])
+        add("one long stroke that is " + left_out + " of them", sizes)
+    add("mostly dots", [[[0, 0], [1, 0], [60, 0]], [[70, 0]], [[80, 0]], [[90, 0]], [[95, 0]], [[99, 0]]])
+    for name, seed, amount in [("no shake", 1, 0), ("a small shake", 2, 0.5), ("a large shake", 3, 1)]:
+        chance = random.Random(seed)
+        strokes = []
+        for place in range(2):
+            strokes.append(shaky_circle(chance, place * 100, 0, 40, 160, amount))
+        add("dense ink with " + name, strokes)
+    chance = random.Random(4)
+    rested = [[0, 0], [40, 80]]
+    for _ in range(60):
+        rested.append([round(40 + chance.gauss(0, 0.5), 3), round(80 + chance.gauss(0, 0.5), 3)])
+    add("a resting pen", [rested])
+    for unit in [0.01, 1, 100]:
+        line = []
+        for place in range(1001):
+            line.append([place * unit, 0])
+        for place in range(1, 101):
+            line.append([1000 * unit, place * unit])
+        add("29 steps are exactly the limit, in units of " + str(unit), [line])
 
     # A stroke 1 wide and 2 long wants exactly 25 steps of 0.08. Under 1e-9 of a step is forgiven.
     for name, extra in [("exactly 25 steps", 0), ("25 steps and a forgiven bit", 4e-11), ("just over 25 steps", 1.6e-10)]:
@@ -131,11 +182,36 @@ def edge_cases():
     add("one stroke too many", [[[0, 0], [1, 1]]], [1025, 1.5, 0])
     # At a spacing of 80.8 each has 3 points, and at 101 each has 2. That fits, but over 100 is refused.
     add("fits only when it is too wide", [zigzag(0, 0, 90)], [1000, 1.5, 0])
+
+    # Numbers, but the 32-bit answer wouldn't be one.
+    add("too wide for the network", [[[0, 0], [1, 0]], [[1e39, 0]]])
+    add("too high for the network", [[[0, 0], [1, 0]], [[0, 1e300]]])
+    add("wider than any number", [[[-1.7e308, 0], [1.7e308, 0]]])
+    add("so small that its place is endless", [[[1e300, 0], [1e300, 1e-100], [1e300, 2e-100]]])
     return cases
+
+
+def invented_dense_line(chance):
+    """Circles drawn slowly by a hand that shakes, sometimes with a long bar."""
+    unit = chance.choice([0.01, 1, 1, 37.5])
+    amount = chance.choice([0, 0.25, 0.5, 1, 2])
+    strokes = []
+    for place in range(chance.randint(1, 8)):
+        circle = shaky_circle(chance, place * 90, chance.randint(-30, 30), chance.randint(5, 50),
+                              chance.randint(2, 300), amount)
+        stroke = []
+        for x, y in circle:
+            stroke.append([x * unit, y * unit])
+        strokes.append(stroke)
+    if chance.random() < 0.3:
+        strokes.append([[0, 60 * unit], [chance.randint(100, 3000) * unit, 60 * unit]])
+    return strokes
 
 
 def invented_line(chance):
     """Ink that means nothing. Whole numbers, so that exact ties happen often."""
+    if chance.random() < 0.3:
+        return invented_dense_line(chance)
     strokes = []
     unit = chance.choice([1, 1, 5, 0.1, 0.37])
     left = chance.randint(-500, 500)
@@ -190,6 +266,11 @@ def answer(original, case, every_row):
     except ValueError as problem:
         case["error"] = str(problem)
         return
+    try:
+        original.prepare_to_read(copied(case))
+    except original.TooLong as problem:
+        # Training takes this line, but a reader must refuse it.
+        case["too_long"] = problem.points
     case["points"] = len(features)
     rows = []
     for row in range(len(features)):

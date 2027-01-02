@@ -4,9 +4,11 @@
 //! ones. The order of the sums matters too: a rounding difference can add or remove a
 //! point. `tests/prepare_answers.py` runs the original, to compare with.
 //!
-//! There is one difference on purpose. Python lets through points that aren't numbers, and
-//! the network would then answer with nonsense. Here they are refused.
+//! To read ink, use `prepare_to_read`. `prepare` also takes lines that are too long to read
+//! well, because the network was trained on a few of them.
 
+/// Points nearer than this to the last kept one are dropped, in writing sizes.
+const THINNING: f64 = 0.029;
 /// Distance between points, in typical stroke sizes.
 const SPACING: f64 = 0.08;
 /// A very long stroke gets wider spacing instead of more points.
@@ -43,6 +45,9 @@ pub enum Refused {
     NoInk,
     /// A point is not a number, or is too far away to be written as a 32-bit one.
     BadPoint,
+    /// The line needs this many points, which is more than the network takes. With fewer,
+    /// most of its math would be lost, so the writer should hear "couldn't read this".
+    TooLong { points: usize },
     /// The strokes don't fit in the network, however few points each one gets.
     TooManyStrokes,
 }
@@ -73,10 +78,26 @@ impl Bounds {
     }
 }
 
-/// Strokes in any unit, with y growing downward, become the network's input.
+/// Strokes in any unit, with y growing downward, become the network's input. A line that is
+/// too long is refused. Every program that reads ink should call this one.
+pub fn prepare_to_read(strokes: &[Vec<Point>]) -> Result<Prepared, Refused> {
+    let strokes = lay_out(strokes)?;
+    // The spacing follows `typical_size`. Beside one long bar that is far too wide for the
+    // digits, which hides a long line, so this counts by `writing_size`.
+    let mut size = writing_size(&strokes);
+    if size <= 0.0 || size > 1.0 {
+        size = 1.0;
+    }
+    let points = count(&resample(&strokes, SPACING * size));
+    if points > MAX_POINTS {
+        return Err(Refused::TooLong { points });
+    }
+    Ok(describe(&resample(&strokes, SPACING)))
+}
+
+/// The same, but a line that is too long gets wider spacing and loses detail, as in training.
 pub fn prepare(strokes: &[Vec<Point>]) -> Result<Prepared, Refused> {
-    let mut strokes = clean(strokes)?;
-    move_and_scale(&mut strokes)?;
+    let strokes = lay_out(strokes)?;
 
     let mut spacing = SPACING;
     let mut spaced = resample(&strokes, spacing);
@@ -89,6 +110,15 @@ pub fn prepare(strokes: &[Vec<Point>]) -> Result<Prepared, Refused> {
         }
     }
     Ok(describe(&spaced))
+}
+
+/// Cleaned, scaled, thinned and moved strokes, before they are spaced.
+fn lay_out(strokes: &[Vec<Point>]) -> Result<Vec<Vec<Point>>, Refused> {
+    let mut strokes = clean(strokes)?;
+    scale(&mut strokes)?;
+    thin(&mut strokes);
+    move_to_start(&mut strokes)?;
+    Ok(strokes)
 }
 
 fn count(strokes: &[Vec<Point>]) -> usize {
@@ -138,6 +168,11 @@ fn typical_size(strokes: &[Vec<Point>]) -> f64 {
     }
     sizes.retain(|&size| size >= 0.15 * largest);
     sizes.sort_by(f64::total_cmp);
+    middle_of(&sizes)
+}
+
+/// The median of sorted sizes.
+fn middle_of(sizes: &[f64]) -> f64 {
     let half = sizes.len() / 2;
     if sizes.len() % 2 == 1 {
         sizes[half]
@@ -146,20 +181,73 @@ fn typical_size(strokes: &[Vec<Point>]) -> f64 {
     }
 }
 
-/// Makes a typical stroke 1 long, and moves the ink so that x starts at 0 and y is 0
-/// halfway down.
-fn move_and_scale(strokes: &mut [Vec<Point>]) -> Result<(), Refused> {
+/// The stroke size that thinning follows. Never more than `typical_size`.
+///
+/// It is the same sum, except that dots are under 15% of the stroke a quarter of the way
+/// down from the largest. One long fraction bar or root makes `typical_size` as long as the
+/// bar itself, and thinning by that would take points away from every digit.
+fn writing_size(strokes: &[Vec<Point>]) -> f64 {
+    let mut sizes = Vec::with_capacity(strokes.len());
+    for stroke in strokes {
+        sizes.push(Bounds::around(stroke).longer_side());
+    }
+    sizes.sort_by(f64::total_cmp);
+    let large = sizes[(sizes.len() - 1) * 3 / 4];
+    sizes.retain(|&size| size >= 0.15 * large);
+    middle_of(&sizes)
+}
+
+/// Drops points that are crowded together. Both ends of a stroke are kept.
+///
+/// A slow or resting pen gives many points that only shake. Every shake makes the stroke
+/// longer, so it would get far more points than the thinned ink the network learned from.
+fn thin(strokes: &mut [Vec<Point>]) {
+    let limit = THINNING * writing_size(strokes);
+    if limit <= 0.0 {
+        return;
+    }
+    // The tiny bit forgives rounding, so the same ink in another unit keeps the same points.
+    let nearest = limit * (1.0 - 1e-9);
+    let nearest = nearest * nearest;
+    for stroke in strokes {
+        let end = stroke.len() - 1;
+        let mut kept = vec![stroke[0]];
+        let mut last = stroke[0];
+        for (at, &point) in stroke.iter().enumerate().skip(1) {
+            let across = point.0 - last.0;
+            let down = point.1 - last.1;
+            if at == end || across * across + down * down >= nearest {
+                kept.push(point);
+                last = point;
+            }
+        }
+        *stroke = kept;
+    }
+}
+
+/// Makes a typical stroke 1 long.
+fn scale(strokes: &mut [Vec<Point>]) -> Result<(), Refused> {
     let size = typical_size(strokes);
     // Ink wider than the largest number has an endless size, and everything over it is 0.
     if !size.is_finite() {
         return Err(Refused::BadPoint);
     }
-    let mut all = Vec::new();
     for stroke in strokes.iter_mut() {
         for point in stroke.iter_mut() {
             *point = (point.0 / size, point.1 / size);
-            all.push(*point);
+            if !point.0.is_finite() || !point.1.is_finite() {
+                return Err(Refused::BadPoint);
+            }
         }
+    }
+    Ok(())
+}
+
+/// Moves the ink so that x starts at 0 and y is 0 halfway down.
+fn move_to_start(strokes: &mut [Vec<Point>]) -> Result<(), Refused> {
+    let mut all = Vec::new();
+    for stroke in strokes.iter() {
+        all.extend_from_slice(stroke);
     }
     let bounds = Bounds::around(&all);
     let left = bounds.low.0;
